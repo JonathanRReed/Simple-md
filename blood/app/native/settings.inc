@@ -71,7 +71,7 @@ void sm_default_button(uint32_t status) {
         defaultButton.hidden=status==0;
         defaultButton.enabled=status==2;
         defaultButton.title=status==1 ? @"Default app for Markdown" :
-            status==3 ? @"Setting default…" : @"Open .md files with SimpleMD Blood";
+            status==3 ? @"Setting default…" : @"Set Default for Markdown and MDX";
         if (changed) refitGeneral();
     }
 }

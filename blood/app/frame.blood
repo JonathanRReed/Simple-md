@@ -112,47 +112,38 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let x = std.f32.floor((p.w-w)*0.5)
     let home = p.path == ""
     let offer=home && (p.import_offer!="" || p.offer!=.Hidden)
-    let extra=if offer { 44.0f32 } else { 0.0 }
-    let more=home && count>5 && p.h-p.top-extra>=272.0
-    let rows = std.num.min(std.num.min(5u64,count), (std.num.max(p.h-p.top-extra-if more { 228.0 } else { 184.0 },0.0)/44.0).to_u64())
-    let height = extra+if rows==0 { 100.0 } else { 144.0+rows.to_f32()*44.0+if more { 44.0 } else { 0.0 } }
-    let y = p.top+std.f32.floor(std.num.max(24.0,(p.h-p.top-height)*0.45))
+    let space = p.h-p.top
+    let more = home && count>5 && space>=272.0
+    let slots = (std.num.max(space-184.0,0.0)/44.0).to_u64()
+    let rows = std.num.min(std.num.min(5u64,count),if more { slots-1 } else { slots })
+    // A default-app reply can arrive under the pointer. Reserve the line
+    // below the list and tighten the gaps on short windows, never drop a row.
+    let footer = if home { 44.0f32 } else { 0.0 }
+    let height = footer+if rows==0 { 100.0 } else { 144.0+rows.to_f32()*44.0+if more { 44.0 } else { 0.0 } }
+    let compact = home && space<height+24.0
+    let y = p.top+std.f32.floor(std.num.max(if compact { 12.0 } else { 24.0 },(space-height)*0.45))
     let _ = p.stage.say(if home { "SimpleMD Blood" } else { p.words.0.clone() },x,y+TITLE,TITLE,600,ink,box(x,y,w,ROW),false)
     if !home { let _ = p.stage.say(p.words.1,x,y+48.0,LABEL,400,muted,all,false) }
-    let action = y+if home { 48.0 } else { 64.0 }
+    let action = y+if compact { 40.0 } else if home { 48.0 } else { 64.0 }
     let half = (w-PANEL)*0.5
-    if home { p.start_action(box(x,action,half,40.0),"New","⌘N","square.and.pencil",.New) }
-    if !home && p.pinned && !p.checking && p.open_problem is .Some(_) {
+    if home {
+        p.start_action(box(x,action,half,40.0),"New File","⌘N","square.and.pencil",.New)
+        p.start_action(box(x+half+PANEL,action,half,40.0),"Open File…","⌘O","folder",.Panel)
+    } else if p.pinned && !p.checking && p.open_problem is .Some(_) {
         p.start_action(box(x,action,half,40.0),"Retry","","arrow.clockwise",.Open { path:p.path.clone() })
-    } else { p.start_action(box(if home { x+half+PANEL } else { x },action,half,40.0),"Open…","⌘O","folder",.Panel) }
+    } else { p.start_action(box(x,action,half,40.0),"Open…","⌘O","folder",.Panel) }
     if !home && p.open_problem is .Some(why) {
         let known=for item in recent { if item.path==p.path { break true } } else { false }
         let forget=why==.Missing && known
         p.start_action(box(x+half+PANEL,action,half,40.0),if forget { "Remove from Recents" } else { "OK" },"",
             if forget { "minus.circle" } else { "checkmark" },.OpenProblem { forget })
     }
-    if home && p.import_offer!="" {
-        let rect=box(x,action+48.0,w-60.0,36.0)
-        let skip=box(x+w-54.0,rect.y,54.0,36.0)
-        let _=p.stage.say(p.import_offer,x,rect.y+23.0,13.0,500,page.solid(p.theme.link,255),rect,false)
-        let _=p.stage.say("Skip",skip.x+20.0,skip.y+23.0,13.0,400,muted,skip,false)
-        p.buttons.push(Press { at:rect,act:.ImportSettings })
-        p.buttons.push(Press { at:skip,act:.SkipImport })
-    } else if offer {
-        let setting=p.offer==.Pending
-        let rect=box(x,action+48.0,w-72.0,36.0)
-        let hide=box(x+w-60.0,rect.y,60.0,36.0)
-        let _=p.stage.say(if setting { "Setting default…" } else { "Open .md files with SimpleMD Blood" },
-            x,rect.y+23.0,13.0,500,if setting { muted } else { page.solid(p.theme.link,255) },rect,false)
-        let _=p.stage.say("Hide",hide.x+24.0,hide.y+23.0,13.0,400,muted,hide,false)
-        if !setting { p.buttons.push(Press { at:rect,act:.MakeDefault }) }
-        p.buttons.push(Press { at:hide,act:.HideOffer })
-    }
     if rows==0 {
-        if home && !offer { let _ = p.stage.say("Drop a Markdown file here to read it.",x,action+72.0,LABEL,400,muted,all,false) }
+        if offer { p.start_offer(x,action+48.0,w,muted) }
+        else if home { let _ = p.stage.say("Drop a Markdown file here",x,action+72.0,LABEL,400,muted,all,false) }
         return
     }
-    let top = action+84.0+extra
+    let top = action+if compact { 76.0 } else { 84.0 }
     let _ = p.stage.say("Recent",x,top-12.0,CAPTION,600,muted,all,false)
     let shown = 0u64
     for item in recent {
@@ -174,6 +165,30 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     }
     if more {
         p.start_action(box(x,top+4.0,w,40.0),"Open Quickly…","⇧⌘O","magnifyingglass",.MoreRecent)
+        top+=44.0
+    }
+    if offer { p.start_offer(x,top+INSET,w,muted) }
+}
+
+fn Pane.start_offer(mut p: Pane, x: f32, top: f32, w: f32, muted: u32) needs { page.Shaper } {
+    if p.import_offer!="" {
+        let rect=box(x,top,w-60.0,36.0)
+        let skip=box(x+w-54.0,rect.y,54.0,36.0)
+        let _=p.stage.say(p.import_offer,x,rect.y+23.0,13.0,500,page.solid(p.theme.link,255),rect,false)
+        let _=p.stage.say("Skip",skip.x+20.0,skip.y+23.0,13.0,400,muted,skip,false)
+        p.buttons.push(Press { at:rect,act:.ImportSettings })
+        p.buttons.push(Press { at:skip,act:.SkipImport })
+    } else {
+        let setting=p.offer==.Pending
+        let label=if setting { "Setting default…" } else { default_action_label() }
+        let color=if setting { muted } else { page.solid(p.theme.link,255) }
+        let width=p.stage.measure(label,13.0,500,color)
+        let rect=box(x,top,std.num.min(w-72.0,width+INSET),36.0)
+        let hide=box(x+w-60.0,rect.y,60.0,36.0)
+        let _=p.stage.say(label,x,rect.y+23.0,13.0,500,color,rect,false)
+        let _=p.stage.say("Hide",hide.x+24.0,hide.y+23.0,13.0,400,muted,hide,false)
+        if !setting { p.buttons.push(Press { at:rect,act:.MakeDefault }) }
+        p.buttons.push(Press { at:hide,act:.HideOffer })
     }
 }
 
