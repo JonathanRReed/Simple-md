@@ -74,7 +74,7 @@ def notes():
 
 
 # People mostly start an app that has run before. With this on, an app keeps its data folder between
-# launches, one for each note and one for typing. Everything stays inside the run's own folder.
+# launches, one for each note. Everything stays inside the run's own folder.
 KEEP = bool(os.environ.get('KEEP_PROFILES'))
 
 
@@ -82,8 +82,10 @@ KEEP = bool(os.environ.get('KEEP_PROFILES'))
 def profile(a, kind, body, typing=False):
     # Fail on a stale profile. Keep the socket path short enough for VS Code.
     path = f'{RUN}/{a}/profile'
-    kept = f'{RUN}/{a}/kept-{kind}' + ('-typing' if typing else '')
-    if KEEP and os.path.isdir(kept):
+    # Typing leaves unsaved words, which an app may open again. It always starts with an empty folder.
+    keep = KEEP and not typing
+    kept = f'{RUN}/{a}/kept-{kind}'
+    if keep and os.path.isdir(kept):
         if os.path.exists(path):
             raise FileExistsError(path)
         os.rename(kept, path)
@@ -93,7 +95,7 @@ def profile(a, kind, body, typing=False):
         write(note(a, kind), body)
         yield
     finally:
-        if KEEP:
+        if keep:
             os.rename(path, kept)
         else:
             shutil.rmtree(path)
