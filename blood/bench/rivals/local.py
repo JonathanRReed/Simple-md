@@ -144,6 +144,12 @@ def collect(data, measure, checkpoint):
         if mode in ('typing', 'scroll') and app in data['skipped'][mode]:
             continue
         row = measure(app, kind, mode, times.get((kind, app), 0))
+        # A notification can take the focus for a moment. Try the letters twice more, and keep what failed.
+        for _ in range(2):
+            if mode != 'typing' or row['outcome'] in ('ok', 'dialog'):
+                break
+            data.setdefault('failed_tries', []).append(dict(row, round=number, app=app))
+            row = measure(app, kind, mode, times.get((kind, app), 0))
         row.update(round=number, app=app, kind=kind, mode=mode)
         runs.append(row)
         if row['outcome'] == 'dialog' or row.get('covered'):

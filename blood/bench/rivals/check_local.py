@@ -37,6 +37,23 @@ class Local(unittest.TestCase):
         self.assertEqual([row[2] for row in keys[::18]][:3], apps)
         self.assertFalse(any(k[-1] == 'scroll' for k in local.plan(apps, False)))
 
+    def test_typing_again(self):
+        def data():
+            return dict(apps=['ours'], runs=[], left_out={}, missing={'small': {}, 'five': {}},
+                        skipped={'typing': {}, 'scroll': {}}, scroll=False)
+        def measure(app, kind, mode, after):
+            if mode == 'typing':
+                tries.append(1)
+                if len(tries) in bad:
+                    return dict(outcome='editor lost focus')
+            return dict(outcome='ok', word_ms=10)
+        for bad, failed, skipped in (((2, 3), 2, {}), ((1, 2, 3), 3, {'ours': 'editor lost focus'})):
+            tries, d = [], data()
+            local.collect(d, measure, lambda: None)
+            self.assertEqual(d['skipped']['typing'], skipped)
+            # The last failure of a skipped app is an ordinary row.
+            self.assertEqual(len(d['failed_tries']), min(failed, 2))
+
     def test_summary(self):
         data = dict(apps=['ours'], runs=[], left_out={}, missing={'small': {}, 'five': {}},
                     skipped={'typing': {}, 'scroll': {}}, scroll=True)
