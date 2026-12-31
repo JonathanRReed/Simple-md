@@ -117,3 +117,31 @@ test "portable wrapped inline code keeps both insets and linked hit positions on
         }
     }
 }
+
+test "metadata title and rows use the same line breaks as the parser" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for nl in ["\n","\r\n","\r"] {
+            let raw="---\ntitle: Voyage\nport: Alexandria\ndate: Monday\n---\n\n# Ferry".replace("\n",nl)
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            assert p.settle(tree,doc.text())
+            assert summarize(raw).title_of("note.md")=="Voyage"
+            let closed:view Shown=p.blocks[0].laid.shown
+            assert closed.plain(0,closed.here())=="Voyage · Monday"
+            p.fold(tree,doc.text(),0)
+            assert p.settle(tree,doc.text())
+            let opened:view Shown=p.blocks[0].laid.shown
+            if opened.pieces[0].part is .Front { cells,.. } {
+                assert cells.len()==6
+                assert opened.plain(cells[3].from,cells[3].to)=="Alexandria"
+                assert opened.source_of(cells[3].from,false)==raw.find("Alexandria")?
+            } else { assert false }
+        }
+    }
+}

@@ -9,3 +9,23 @@ prove([
     ("quoted", [table], ["menu 59", f"writing-select {len(table)} {len(table)}", "no-block >", "at one",
                          "at two", "click", f"carets {table.index('two')+1},{table.index('two')+1}", source(table)]),
 ])
+
+# Follow a link in the rendered table, change its definition and follow it again.
+# Moving between the last cells must respect both the quote and the review lock.
+cases = []
+for i, nl in enumerate(("\n", "\r\n", "\r")):
+    raw = nl.join(["> | Place | Time |", "> | --- | --- |", "> | [Pier][map] | Noon |",
+                   "", '[map]: https://example.test/east', '  "Harbor"', "", "End"])
+    at = raw.index("east")
+
+    def follow(where):
+        return [f"writing-select {len(raw)} {len(raw)}", "reader-idle", "at Pier",
+                "command-click", "clipboard-is open https://example.test/"+where]
+
+    cases.append((f"map{i}", [raw], [
+        "menu 44", "review 1", "menu 59", "key 9 0", "key 9 2", "review 1", "in-read", source(raw),
+        "menu 44", "review 0", "menu 59", *follow("east"), f"writing-select {at} {at+4}", "type west",
+        *follow("west"), source(raw.replace("east", "west")), "menu 54", *follow("east"),
+        "at Noon", "click", "key 9 0", source(raw.replace("Noon |", "Noon |"+nl+"> |  |  |")),
+        "menu 54", source(raw)]))
+prove(cases)

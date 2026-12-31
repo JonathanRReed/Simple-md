@@ -279,7 +279,10 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
     if part.old_blocks!=1 || part.blocks!=1 || part.old_block!=part.block { return false }
     let here=p.index.holding(e.at)
     let stop=here.from+here.entry.len
-    if here.entry.kind!=markdown.PARA.to_u8() || here.entry.flags & (COUNTS | GONE)!=COUNTS ||
+    // The parser has already compared the markers, including a setext
+    // underline. MDX headings can also supply labels for component steps.
+    let heading=here.entry.kind==markdown.HEADING.to_u8() && !tree.options.mdx
+    if (!heading && here.entry.kind!=markdown.PARA.to_u8()) || here.entry.flags & (COUNTS | GONE)!=COUNTS ||
         here.from!=part.old.from || here.from!=part.now.from || here.entry.len>=SLICE ||
         e.at<=here.from || e.at+e.gone>=stop || here.entry.len+e.added-e.gone>=SLICE ||
         part.old.to>stop || part.now.to+e.gone!=part.old.to+e.added { return false }
