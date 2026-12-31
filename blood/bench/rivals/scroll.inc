@@ -1,6 +1,7 @@
 // ScreenCaptureKit sends a new picture when the window changes. Count refreshes
 // on the display clock, including the ones for which no new picture arrived.
-enum { Hz = 120, Ticks = 5 * Hz };
+static int Hz = 120;
+#define Ticks (5 * Hz)
 static double hostMS(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) * 1000; }
 
 @interface ScrollPictures : Pictures
@@ -73,7 +74,7 @@ static double hostMS(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHo
         else { still++; run++; longest = MAX(longest, run); }
         empty += blank;
     }
-    return @{@"refreshes": @(Ticks), @"still": @(still), @"still_share": @(still/(double)Ticks),
+    return @{@"refreshes": @(Ticks), @"hz": @(Hz), @"still": @(still), @"still_share": @(still/(double)Ticks),
              @"standstill_ms": @(longest*1000.0/Hz), @"empty_share": @(empty/(double)Ticks),
              @"frames": _samples};
 }
@@ -88,8 +89,9 @@ static void scrollNote(BOOL calibration, BOOL split, double after) {
     if (!window) finish(@"no window", nil);
     CGRect frame = window.frame;
     NSScreen *main = NSScreen.screens.firstObject;
-    if (main.maximumFramesPerSecond != Hz || !CGRectContainsRect(CGDisplayBounds(CGMainDisplayID()), frame))
-        finish(@"needs a 120 Hz main screen", nil);
+    Hz = (int)main.maximumFramesPerSecond;
+    if ((Hz != 60 && Hz != 120) || !CGRectContainsRect(CGDisplayBounds(CGMainDisplayID()), frame))
+        finish(@"needs a 60 or 120 Hz main screen", nil);
     ScrollPictures *pictures = [ScrollPictures new];
     pictures.center = split ? .25 : .5;
     dispatch_queue_t queue = dispatch_queue_create("scroll", DISPATCH_QUEUE_SERIAL);
@@ -101,23 +103,32 @@ static void scrollNote(BOOL calibration, BOOL split, double after) {
         if (!pictures.previous) pictures.failure = @"no initial scrolling picture";
         start = pictures.start = hostMS() + 50;
     });
+    // The wheel has its own thread: looking after the focus can take longer than one picture.
     NSMutableArray *events = [NSMutableArray new];
-    for (int i = 0; i < Ticks && !pictures.failure; i++) { @autoreleasepool {
-        if (!(i % 12)) ensureEditor(wanted);
-        double due = start + i*1000.0/Hz;
-        double wait = due - hostMS();
-        if (wait > 0) usleep((useconds_t)(wait*1000));
-        if (hostMS() - due >= 1000.0/Hz) finish(@"wheel schedule missed", nil);
-        if (!calibration) {
+    __block NSString *missed = nil;
+    CGPoint place = CGPointMake(frame.origin.x + pictures.center*frame.size.width, CGRectGetMidY(frame));
+    dispatch_queue_t wheel = dispatch_queue_create("wheel", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    dispatch_group_t turning = dispatch_group_create();
+    dispatch_group_async(turning, wheel, ^{
+        for (int i = 0; i < Ticks && !told; i++) { @autoreleasepool {
+            double due = start + i*1000.0/Hz;
+            double wait = due - hostMS();
+            if (wait > 0) usleep((useconds_t)(wait*1000));
+            double late = hostMS() - due;
+            if (late >= 1000.0/Hz) { missed = [NSString stringWithFormat:@"wheel %d came %.0f ms late", i, late]; return; }
+            if (calibration) continue;
             CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -40);
-            if (!e) finish(@"wheel unavailable", nil);
-            CGEventSetLocation(e, CGPointMake(frame.origin.x + pictures.center*frame.size.width, CGRectGetMidY(frame)));
+            if (!e) { missed = @"wheel unavailable"; return; }
+            CGEventSetLocation(e, place);
             CGEventSetFlags(e, 0);
             [events addObject:@(hostMS() - start)];
             CGEventPostToPid(app, e);
             CFRelease(e);
-        }
-    } }
+        } }
+    });
+    do ensureEditor(wanted);
+    while (dispatch_group_wait(turning, dispatch_time(DISPATCH_TIME_NOW, 100*NSEC_PER_MSEC)));
+    if (missed) finish(@"wheel schedule missed", missed);
     rest(100);
     ensureEditor(wanted);
     stopStream(stream, pictures, queue);

@@ -1,0 +1,117 @@
+name: Rehearse a night of measurements
+
+on:
+  push:
+    branches: [blood]
+    paths: [blood/bench/rivals/REHEARSAL]
+
+permissions:
+  contents: read
+
+jobs:
+  request:
+    name: Check changed files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      requested: ${{ steps.files.outputs.requested }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the run file
+        id: files
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          file=blood/bench/rivals/REHEARSAL
+          [[ -f "$file" && ! -L "$file" && -s "$file" ]] || exit 0
+          [[ $(wc -c < "$file") -le 128 ]] || exit 0
+          changed=$(git diff --no-renames --name-only "$BEFORE" "$GITHUB_SHA")
+          if [[ "$changed" == "$file" ]]; then
+            echo 'requested=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  apart:
+    name: One round on one Mac
+    needs: request
+    if: needs.request.outputs.requested == 'true'
+    runs-on: macos-26
+    timeout-minutes: 200
+    env:
+      MAC_SLOT_HELD: ci
+      BLOOD_NO_VERDICT_CACHE: '1'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare tools
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/simplemd-blood-root"
+          echo "SIMPLEMD_BLOOD_ROOT=$root" >> "$GITHUB_ENV"
+          notes=$(mktemp -d /tmp/notes.XXXXXXXX)
+          echo "COMPARE_DIR=$notes" >> "$GITHUB_ENV"
+          dest="$root/toolchain/blood-0.0.23-f3fc22cb0/bin"
+          mkdir -p "$dest" "$root/cache"
+          archive="$RUNNER_TEMP/blood.tar.gz"
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz -o "$archive"
+          echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$dest"
+      - name: Check the unpacker
+        run: |
+          for tool in hdiutil ditto codesign; do
+            command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+          done
+      - name: Build SimpleMD Blood
+        working-directory: blood
+        run: |
+          ./bloodw pkg fetch
+          ./app/alone pkg fetch
+          ./app/build-app
+      - name: Check the measurement tools
+        working-directory: blood/bench/rivals
+        run: |
+          python3 -B check.py
+          python3 -B check_rounds.py
+          ./check-native
+          python3 -B check_local.py
+          python3 -B check_apart.py
+      - name: Install the tools of the window checks
+        run: |
+          brew install poppler imagemagick
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow pymupdf
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Open the small note and check the home folder
+        working-directory: blood/bench/rivals
+        run: |
+          mkdir "$RUNNER_TEMP/apps"
+          PLAIN_APPS="$RUNNER_TEMP/apps" python3 -B apart.py
+          cp "$COMPARE_DIR/apart/apart.json" "$RUNNER_TEMP/apps/"
+      - name: Save app copies and home folder checks
+        if: ${{ !cancelled() && env.COMPARE_DIR != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apart
+          path: ${{ env.COMPARE_DIR }}/apart/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: One round of everything
+        working-directory: blood/bench/rivals
+        run: ./rehearse
+      - name: Save the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rehearsal
+          path: |
+            /tmp/night/*.json
+            /tmp/night/*.log
+            /tmp/night/steps/
+            /tmp/night/pictures/
+          retention-days: 2
+          if-no-files-found: warn

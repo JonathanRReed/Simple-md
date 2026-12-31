@@ -14,6 +14,14 @@ static BOOL quiet(void) {
     io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"));
     NSNumber *n = CFBridgingRelease(IORegistryEntryCreateCFProperty(s, CFSTR("HIDIdleTime"), NULL, 0));
     IOObjectRelease(s);
+    // Events our tools send to their own test app reset that time. With PERSON set, only what a keyboard,
+    // mouse or trackpad really did counts: moves, drags, clicks, keys, modifiers, scrolling.
+    if (getenv("PERSON")) {
+        const int kinds[] = {1,2,3,4,5,6,7,10,11,12,22,25,26,27};
+        double least = 1e9;
+        for (int i = 0; i < 14; i++) least = MIN(least, CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kinds[i]));
+        n = @((unsigned long long)(least * 1e9));
+    }
     NSDictionary *d = CFBridgingRelease(CGSessionCopyCurrentDictionary());
     return n && d && n.unsignedLongLongValue >= 900000000000ull && !CGDisplayIsAsleep(CGMainDisplayID()) &&
         ![d[@"CGSSessionScreenIsLocked"] boolValue];

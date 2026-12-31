@@ -118,13 +118,16 @@ def quiet(deadline):
         raise Pause('Mac in use, locked or asleep')
 
 
-def plan(apps, scroll):
+def plan(apps, scroll, part='all'):
+    """Every launch in its order. `open` leaves typing and scrolling out. `scroll` opens the big note once, then scrolls it."""
     for number in range(rounds.ROUNDS+1):
         for index, kind in enumerate(KINDS):
             offset = (number+index) % len(apps)
             for app in apps[offset:] + apps[:offset]:
                 modes = ['word', 'memory']
-                if kind == 'five':
+                if part == 'scroll':
+                    modes = [] if kind != 'five' else ['scroll'] if number else ['word', 'scroll']
+                elif part == 'all' and kind == 'five':
                     modes.append('typing')
                     if scroll:
                         modes.append('scroll')
@@ -137,7 +140,7 @@ def collect(data, measure, checkpoint):
     runs = data['runs']
     seen = {(r['round'], r['kind'], r['app'], r['mode']) for r in runs}
     times = {(r['kind'], r['app']): r['word_ms'] for r in runs if r['mode'] == 'word' and r['outcome'] == 'ok'}
-    for key in plan(list(data['apps']), data['scroll']):
+    for key in plan(list(data['apps']), data['scroll'], data.get('part', 'all')):
         number, kind, app, mode = key
         if key in seen or app in data['left_out'] or app in data['missing'][kind]:
             continue
@@ -173,9 +176,10 @@ def summarize(data):
     for kind in KINDS:
         result[kind] = {}
         for app in data['apps']:
-            stats = tables.summary(data, kind, app)
+            # The scrolling set has one opening per app, only to know when the note stands.
+            stats = {} if data.get('part') == 'scroll' else tables.summary(data, kind, app)
             result[kind][app] = stats
-            if kind == 'five' and stats and data['scroll'] and app not in data['skipped']['scroll']:
+            if kind == 'five' and (stats or data.get('part') == 'scroll') and app not in data['left_out'] and data['scroll'] and app not in data['skipped']['scroll']:
                 samples = [r for r in data['runs'] if r['app'] == app and r['mode'] == 'scroll'
                            and r['outcome'] == 'ok' and r['round']]
                 if sorted(r['round'] for r in samples) != list(range(1, rounds.ROUNDS+1)):
@@ -193,7 +197,7 @@ def running():
     return [n for n in names if any(n in p and not p.startswith(lib.RUN+'/') for p in paths)]
 
 
-def run(directory, shipping, minutes, copies, only=(), previews=False):
+def run(directory, shipping, minutes, copies, only=(), previews=False, part='all'):
     deadline = time.monotonic() + minutes*60
     ready = load(directory/'ready.json')
     if ready['recipe'] != recipe():
@@ -242,9 +246,12 @@ def run(directory, shipping, minutes, copies, only=(), previews=False):
     machine = rounds.machine()
     data = load(result) if result.exists() else dict(
         apps=apps, machine=machine, commit=ready['commit'], reader='picture', kept_profiles=lib.KEEP, runs=[], left_out={},
-        missing={k: {} for k in KINDS}, skipped={'typing': {}, 'scroll': {}}, scroll=True,
+        missing={k: {} for k in KINDS}, skipped={mode: {} if part in ('all', mode) else dict.fromkeys(apps, 'not part of this set')
+                                              for mode in ('typing', 'scroll')}, scroll=part != 'open', part=part, rounds=rounds.ROUNDS,
         calibrations=[], complete_through=-1, started=datetime.now(timezone.utc).isoformat(),
         notes={k: hashlib.sha256(texts[k].encode()).hexdigest() for k in KINDS})
+    if data.get('part', 'all') != part or data.get('rounds', 10) != rounds.ROUNDS:
+        raise SystemExit('Another set was started here')
     if data['apps'] != apps or data['machine']['boot'] != machine['boot']:
         raise SystemExit('Different apps or Mac session')
     rounds.select_apps(data)
@@ -356,6 +363,8 @@ def main():
             sub.add_argument('--app', type=Path, required=True)
             sub.add_argument('--copies', type=Path, required=True)
             sub.add_argument('--only', nargs='+', default=[], choices=list(homes.IDS))
+            sub.add_argument('--part', choices=('all', 'open', 'scroll'), default='all')
+            sub.add_argument('--rounds', type=int, default=10, help='fewer only to rehearse')
             sub.add_argument('--previews', action='store_true', help='also start apps that bring a Finder preview')
     args = parser.parse_args()
     directory = args.path.resolve()
@@ -372,7 +381,8 @@ def main():
     elif args.command == 'clean':
         clean(directory)
     else:
-        run(directory, args.app.resolve(), args.minutes, args.copies.resolve(), args.only, args.previews)
+        rounds.ROUNDS = tables.ROUNDS = args.rounds
+        run(directory, args.app.resolve(), args.minutes, args.copies.resolve(), args.only, args.previews, args.part)
 
 
 if __name__ == '__main__':

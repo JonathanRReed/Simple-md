@@ -97,3 +97,9 @@ python3 -B local.py state before.json
 The Mac needs power, an unlocked display, permission to capture windows and permission to post events. The idle check at `~/.t3/projects/simple-md-blood/compare-3/quiet` must report 15 minutes without input. Input stops the run. Repeat the run command on the same boot to resume at the interrupted launch. Each view has one warm-up round and ten counted rounds on the two Markdown notes. Only complete sets enter the summary in `DIR/local.json`. The typing test skips a nonempty clipboard. The runner doesn't start while one of the apps is already open.
 
 Run the state command once to save a baseline and again to list differences. The runner also saves its own before and after inventories. It records only metadata for protected profiles, without opening them. Cleanup unregisters the test copies. It removes a file only when it is new and still matches the after inventory. macOS protects sandbox containers, so MarkEdit's stays and is listed. It leaves the results and app copies in DIR.
+
+## A night on a Mac in use
+
+`night.sh DIR APP CHECKED` runs everything that opens a window, one step after the other: two sets of openings and memory, the window checks of one version, then scrolling. It waits for 15 quiet minutes, stops at the first key, click or movement, and goes on where it was when it is called again. A set only counts when SimpleMD Blood is in every round. Typing isn't part of it.
+
+A push that changes only `REHEARSAL` runs the same script on one hosted Mac with one round per app, a few window checks and short calls, so stopping and going on is tried too. That run also makes the checked app copies for the real night.

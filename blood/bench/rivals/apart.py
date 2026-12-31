@@ -25,7 +25,10 @@ def seal(archive):
     subprocess.run(['/usr/bin/openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', lib.HERE+'/apart.pub',
                     '-pkeyopt', 'rsa_padding_mode:oaep', '-out', str(archive)+'.key'],
                    input=env['APART_KEY'].encode(), check=True, timeout=30)
-    archive.unlink()
+    if plain := os.environ.get('PLAIN_APPS'):  # The rehearsal unpacks them on this same Mac.
+        archive.replace(Path(plain, archive.name))
+    else:
+        archive.unlink()
 
 
 def unseal(directory, key):
