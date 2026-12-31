@@ -59,3 +59,28 @@ test "Live heading edits shift code, table and task command targets" {
         assert targets==["hello","A\nB","- [ ] Go"]
     }
 }
+
+test "Live heading edits keep empty table cells clickable after a color change" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Port\n\n| A |\n|---|\n|  |"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let next=grow_heading(mut p,tree,mut doc)?
+        defer next.close()
+        let before=p.blocks[1].laid.cell_boxes[1].source
+        assert before==raw.len()-1+3
+        p.change(next,doc.text(),Theme.make(true,1.0).for_writing(),560.0,260.0)
+        while !p.settle(next,doc.text()) {}
+        let cell=p.blocks[1].laid.cell_boxes[1]
+        let x=p.left+cell.rect.x+1.0
+        let y=p.blocks[0].laid.height+cell.rect.y+cell.rect.h/2.0-p.into
+        let at=p.cell_hit(x,y) ?? { assert false; return }
+        assert at==before
+    }
+}
