@@ -31,6 +31,16 @@ void sm_background(uint32_t hidden) {
     if (hidden && !offscreen)
         register_desktop();
 }
+void sm_about(const uint8_t *version, size_t n) {
+    if (!dialogs()) return;
+    g_autofree char *number = g_strndup((const char *)version, n);
+    GtkWidget *panel = gtk_about_dialog_new();
+    gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(panel), "SimpleMD Blood");
+    gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(panel), number);
+    gtk_about_dialog_set_copyright(GTK_ABOUT_DIALOG(panel), "Jonathan Ray Reed\nMIT License");
+    gtk_dialog_run(GTK_DIALOG(panel));
+    gtk_widget_destroy(panel);
+}
 uint64_t sm_licenses(uint32_t show) {
     g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
     if (!exe) return 0;

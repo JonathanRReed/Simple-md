@@ -240,10 +240,10 @@ static bool find_key(Surface &s,u64 host,int key,int mods) {
     auto &f=s.find;
     auto &v=f.replace?f.replacement:f.query;
     if (key==VK_ESCAPE) command(host,79);
-    else if (key==VK_RETURN || ((mods&1) && key=='G')) command(host,mods&2?81:80);
+    else if (key==VK_RETURN || (mods==3 && key=='G')) command(host,mods&2?81:80);
     else if (key==VK_TAB) { f.replace=!f.replace; f.all=true; }
-    else if ((mods&1) && key=='A') f.all=true;
-    else if ((mods&1) && (key=='C' || key=='X' || key=='V')) sm_field_action(host,key=='C'?10:key=='X'?57:12);
+    else if (mods==1 && key=='A') f.all=true;
+    else if ((mods==1 && (key=='C' || key=='X' || key=='V')) || (mods==3 && key=='V')) sm_field_action(host,key=='C'?10:key=='X'?57:12);
     else if (key==VK_BACK || key==VK_DELETE) {
         if (f.all) v.clear();
         if (!v.empty()) {

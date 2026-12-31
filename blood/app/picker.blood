@@ -83,12 +83,19 @@ fn shortcut_label(key: str) -> str {
 
 fn MenuEntry.hint(e: MenuEntry) -> str {
     if e.key == "" { return "" }
-    if std.os.target_os()==2u8 && e.tag==NEXT { return "F3" }
+    if std.os.target_os()!=1u8 && e.tag==NEXT { return "F3" }
     let out = ""
     if e.keys & 8 != 0 { out.push("⌃") }
     if e.keys & 4 != 0 { out.push("⌥") }
     if e.keys & 2 != 0 { out.push("⇧") }
     if e.keys & 1 != 0 { out.push("⌘") }
+    if std.os.target_os()!=1u8 {
+        if e.tag==LAST_TAB || e.tag==FOCUS_TABS { return "${out}F6" }
+        if e.tag==FOCUS_OTHER { return "${out}→" }
+        if e.tag==PREV_TAB { return "${out}[" }
+        if e.tag==NEXT_TAB { return "${out}]" }
+        if e.tag==STACK_READ { return "${out}\\" }
+    }
     out.push(if e.tag == TOP || e.tag == PREV_CHANGE { "↑" } else if e.tag == BOTTOM || e.tag == NEXT_CHANGE { "↓" } else { e.key.upper() })
     out
 }
@@ -98,6 +105,10 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
     let editing = state.editing
     for e in menu_book(editable).entries {
         let t = e.tag
+        if std.os.target_os()!=1u8 && !state.tab_enabled(t) { continue }
+        if std.os.target_os()!=1u8 && (t==RECREATE || t==SAVE_AS || t==KEEP || t==ACCEPT || t==COMPARE) {
+            if for item in p.items { if item.tag==t { break true } } else { false } { continue }
+        }
         if (t==FORMAT_TABLE || (t>=ROW_ABOVE && t<=ALIGN_NONE)) && (!editing || !state.table) { continue }
         if !state.source && (t==UNDO_SELECTION || t==REDO_SELECTION || (t>=ADD_NEXT && t<=COLUMN_BELOW)) { continue }
         if t==CLOSE_PIN || (t==TASK && !editing) {
@@ -176,10 +187,19 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             }
             continue
         }
+        if std.os.target_os()!=1u8 {
+            if t==LOCK && state.missing && !state.locked { continue }
+            if state.missing_reader && (t==EDIT || t==LIVE || t==SIDE || t==SOURCE || t==MOVE || t==SAVE) { continue }
+            if t==COMPARE || t==KEEP || t==ACCEPT {
+                if state.conflict && (!state.locked || t==COMPARE) { p.items.push(Choice { title:e.label.clone(),hint:"",tag:t }) }
+                continue
+            }
+            if t==REVERT && (state.missing || state.conflict) { continue }
+        }
         if t == REVERT && !state.saved { continue }
         if state.locked && t >= EDIT { continue }
         if t == REOPEN_TAB && !state.closed { continue }
-        if t <= 0 || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }
+        if t <= 0 || t == ABOUT || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }
         if (t == BACK && !state.back) || (t == FORWARD && !state.forward) || ((t == NEXT || t == PREVIOUS) && !state.found) { continue }
         if !ready && (t == PIN || t == SECTION || t == TASKS || t == RELOAD || t == REVEAL || t == SIBLINGS || t == FIND || t == FIND_SELECTED || t == TOP || t == BOTTOM || t == OUTLINE || t == COPY_SOURCE || t >= EDIT) { continue }
         if !editing && t >= EDIT && t != LIVE && t != EDIT && t != SIDE && t != SOURCE { continue }
@@ -329,8 +349,10 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
         }
         if d.panes[k].editor.conflict {
             picker.items.push(Choice { title:"Compare Versions",hint:"This file",tag:COMPARE })
-            picker.items.push(Choice { title:"Keep My Edits",hint:"This file",tag:KEEP })
-            picker.items.push(Choice { title:"Use Disk Version",hint:"This file",tag:ACCEPT })
+            if std.os.target_os()==1u8 || !d.panes[k].locked {
+                picker.items.push(Choice { title:"Keep My Edits",hint:"This file",tag:KEEP })
+                picker.items.push(Choice { title:"Use Disk Version",hint:"This file",tag:ACCEPT })
+            }
         }
         if d.panes[k].missing {
             picker.items.push(Choice { title:"Recreate File",hint:"This file",tag:RECREATE })

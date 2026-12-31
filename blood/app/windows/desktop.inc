@@ -61,6 +61,7 @@ static void update_menu(Surface &s) {
     for (auto &section : menus) {
         HMENU popup = CreatePopupMenu();
         for (auto &item : section.items) {
+            if (shortcut_only(item.tag,item.mods,item.key)) continue;
             UINT flags = item.title.empty() ? MF_SEPARATOR : MF_STRING;
             if (!item.enabled || item.tag <= 0)
                 flags |= MF_GRAYED;
@@ -272,8 +273,6 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
         }
-        // Ctrl+G opens Go to Line outside the Find field. Keep Find Next
-        // reachable from the reader with the standard Windows F3 key.
         if (wp==VK_F3 && !m) {
             command(host,s.find.open?80:15);
             return 0;
@@ -290,9 +289,6 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 command(host, 52);
                 return 0;
             }
-            // Find owns Ctrl+G while its field is open. Elsewhere map
-            // Control to the command book's Mac Control modifier.
-            if (key == 'g' && m == 1) m = 8;
             if (key == 9)
                 m = (m & 2) | 8;
             for (auto &section : menus)

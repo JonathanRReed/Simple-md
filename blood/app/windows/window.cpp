@@ -500,7 +500,7 @@ void sm_item(int tag, const u8 *title, size_t n, const u8 *key, size_t m, u32 mo
         s.menu_dirty = true;
     auto code = wide(key, m);
     (building == -2 ? popup : menus[building]).items.push_back(
-        {tag, code.empty() ? 0 : towlower(code[0]), mods, wide(title, n), !(mods & 32), false});
+        {tag, code.empty() ? 0 : desktop_key(towlower(code[0]), mods), mods, wide(title, n), !(mods & 32), false});
 }
 void sm_state(int tag, u32 enabled, u32 on) {
     if (tag <= 0)
@@ -508,6 +508,9 @@ void sm_state(int tag, u32 enabled, u32 on) {
     for (auto &section : menus)
         for (auto &item : section.items) {
             if (item.tag == tag) {
+                // Win32 copied the labels when it built each window's menu.
+                if ((tag == 194 || tag == 44 || tag == 39) && item.checked != bool(on))
+                    for (auto &[id, s] : windows) s.menu_dirty = true;
                 if (tag == 194) item.title = on ? L"Hide Tab Sidebar" : L"Show Tab Sidebar";
                 if (tag == 44) item.title = on ? L"Unlock Tab" : L"Lock for Review";
                 if (tag == 39) item.title = on ? L"Unpin Tab" : L"Pin Tab";
@@ -556,6 +559,10 @@ void sm_status_menu(u32 enabled,u32 mode,u32 theme,u32 login) {
 }
 u32 sm_menu_proof(u32 which,u32 index,const u8 *title,size_t n,int tag,u32 enabled) {
     if (!offscreen) return 0;
+    if (which==7 && index<popup.items.size()) {
+        const auto &row=popup.items[index];
+        return enabled==1 && row.enabled && row.tag==tag && row.title==wide(title,n);
+    }
     if (status_enabled && which==2 && index<ARRAYSIZE(status_actions))
         return status_actions[index].tag==tag && wide(title,n)==status_actions[index].label;
     if (status_enabled && which==3 && index<3 && tag==8)

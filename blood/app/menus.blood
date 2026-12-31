@@ -27,6 +27,7 @@ const NUMBER_TAB: i32 = 108
 const NEW_DOCUMENT:i32 = 309
 const LATEST_VERSION: i32 = 331
 const LICENSES: i32 = 332
+const ABOUT: i32 = 333
 const RELEASES: str = "https://github.com/JonathanRReed/Simple-md/releases"
 pub const NEW_TAB: i32 = 3
 pub const RELOAD: i32 = 4
@@ -205,8 +206,9 @@ fn menu_book(editable: bool) -> MenuBook { platform_menu(editable,std.os.target_
 
 fn platform_menu(editable: bool,os: u8) -> MenuBook {
     let book = MenuBook {}
+    let mac=os==1
     book.menu_again("SimpleMD Blood")
-    book.item(-1, "About SimpleMD Blood", "", 0)
+    book.item(if os==1 { -1 } else { ABOUT }, "About SimpleMD Blood", "", 0)
     book.item(SETTINGS, "Settings…", ",", CMD)
     if os==1 { book.item(-6, "Install Command…", "", 0) }
     book.item(QUIT, "Quit SimpleMD Blood", "q", CMD)
@@ -267,9 +269,12 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
         book.item(INLINE_CODE, "Inline Code", "", 0)
         book.item(LINK, "Link", "k", CMD)
         book.item(COMPLETE_LINK, "Complete Link", "", 0)
-        book.item(HEADING, "Heading 1", "1", CMD | 8)
-        for level in 2..=6 { book.item(BODY+level.to_i32(), "Heading $level", "$level", CMD | 8) }
-        book.item(BODY, "Body", "0", CMD | 8)
+        // Ctrl+Alt+0 through 3 already switch views on Linux and Windows.
+        for level in 1..=6 {
+            let tag=if level==1 { HEADING } else { BODY+level.to_i32() }
+            book.item(tag,"Heading $level",if mac { "$level" } else { "" },if mac { CMD | 8 } else { 0 })
+        }
+        book.item(BODY,"Body",if mac { "0" } else { "" },if mac { CMD | 8 } else { 0 })
         book.item(BULLETS, "Bulleted List", "", 0)
         book.item(NUMBERS, "Numbered List", "", 0)
         book.item(TASK_LIST, "Task List", "", 0)
@@ -300,7 +305,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
         book.item(ALIGN_NONE, "No Alignment", "", 0)
         book.menu_again("Edit")
         book.item(REPLACE, "Find and Replace…", "f", CMD | ALT)
-        book.item(GOTO, "Go to Line…", "g", 8)
+        book.item(GOTO, "Go to Line…", "g", if mac { 8 } else { CMD })
         book.item(VIM_KEYS, "Vim Mode", "", 0)
         book.item(SPELL, "Check Spelling", "", 0)
     }
@@ -313,7 +318,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(0, "", "", 0)
     book.item(FIND, "Find…", "f", CMD)
     book.item(REGEX, "Use Regular Expressions", "", 0)
-    book.item(NEXT, "Find Next", "g", CMD)
+    book.item(NEXT, "Find Next", if mac { "g" } else { "\u{F706}" }, if mac { CMD } else { 0 })
     book.item(PREVIOUS, "Find Previous", "G", CMD | SHIFT)
     book.item(FIND_SELECTED, "Use Selection for Find", "e", CMD | ALT)
     book.menu("View", 3, 0)
@@ -360,7 +365,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(HEADING_LINK, "Copy Heading Link", "C", CMD | SHIFT)
     book.item(OUTLINE, "Outline", "O", CMD | ALT | SHIFT)
     book.item(0, "", "", 0)
-    book.item(LARGER, "Zoom In", "+", CMD)
+    book.item(LARGER, "Zoom In", if mac { "+" } else { "=" }, if mac { CMD } else { CMD | SHIFT })
     book.item(LARGER, "Zoom In", "=", CMD | HIDDEN)
     book.item(SMALLER, "Zoom Out", "-", CMD)
     book.item(ACTUAL, "Actual Size", "0", CMD)
@@ -377,8 +382,10 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(SYSTEM, "Match System", "", 0)
     book.item(LIGHT, "Light", "", 0)
     book.item(DARK, "Dark", "", 0)
-    book.item(0, "", "", 0)
-    book.item(-4, "Enter Full Screen", "f", CMD | 8)
+    if os==1 {
+        book.item(0, "", "", 0)
+        book.item(-4, "Enter Full Screen", "f", CMD | 8)
+    }
     book.menu("Go", 4, 0)
     book.item(BACK, "Back", "[", CMD)
     book.item(FORWARD, "Forward", "]", CMD)
@@ -386,8 +393,10 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(TOP, "Top", "\u{F700}", CMD)
     book.item(BOTTOM, "Bottom", "\u{F701}", CMD)
     book.menu_again("Window")
-    book.item(-5,"Bring All to Front","",0)
-    book.item(0, "", "", 0)
+    if os==1 {
+        book.item(-5,"Bring All to Front","",0)
+        book.item(0, "", "", 0)
+    }
     book.item(PIN, "Pin Tab", "", 0)
     book.item(CLOSE_PIN, "Close Pinned Tab", "", 0)
     book.item(CLOSE_OTHERS, "Close Other Tabs", "", 0)
@@ -395,7 +404,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(PREV_TAB, "Show Previous Tab", "{", CMD | SHIFT)
     book.item(NEXT_TAB, "Show Next Tab", "}", CMD | SHIFT)
     book.item(LAST_TAB,"Switch to Last Active Tab","\u{F709}",CMD | SHIFT)
-    book.item(FOCUS_TABS,"Focus Tab Bar","\u{F709}",8)
+    book.item(FOCUS_TABS,"Focus Tab Bar","\u{F709}",if mac { 8 } else { CMD })
     book.item(MOVE_LEFT,"Move Tab Left","",0)
     book.item(MOVE_RIGHT,"Move Tab Right","",0)
     book.item(DETACH,"Move Tab to New Window","",0)
@@ -412,6 +421,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
 pub struct MenuState {
     panel: bool = false
     field: bool = false
+    field_history: bool = false
     diagram: bool = false
     web: bool = false
     wrap: bool = true
@@ -424,6 +434,8 @@ pub struct MenuState {
     watch: bool = false
     waiting: bool = false
     missing: bool = false
+    missing_reader: bool = false
+    conflict: bool = false
     damaged: bool = false
     locked: bool = false
     following: bool = false
@@ -433,6 +445,13 @@ pub struct MenuState {
     git_compare: bool = false
     closed: bool = false
     pinned: bool = false
+    multiple_tabs: bool = false
+    other_window: bool = false
+    last_tab: bool = false
+    close_others: bool = false
+    close_right: bool = false
+    move_left: bool = false
+    move_right: bool = false
     has_path: bool = false
     writable: bool = false
     saved: bool = false
@@ -461,27 +480,44 @@ pub struct MenuState {
     pub theme: u32 = 9
 }
 
+fn MenuState.tab_enabled(s: MenuState, tag: i32) -> bool {
+    match tag {
+        PREV_TAB | NEXT_TAB | DETACH => s.multiple_tabs
+        FOCUS_TABS => s.multiple_tabs || (s.page && s.tab_list)
+        LAST_TAB => s.last_tab
+        MERGE => s.other_window
+        CLOSE_OTHERS => s.close_others
+        CLOSE_RIGHT => s.close_right
+        MOVE_LEFT => s.move_left
+        MOVE_RIGHT => s.move_right
+        _ => true
+    }
+}
+
 fn MenuState.can_write(s: MenuState) -> bool { s.editing && !s.locked && !s.panel }
 fn MenuState.can_toggle(s: MenuState) -> bool { s.can_write() || (!s.panel && !s.locked && s.reader && s.writable) }
 fn MenuState.can_fold(s: MenuState) -> bool { s.source || s.reader }
-fn MenuState.can_save_as(s: MenuState) -> bool { !s.damaged && (!s.locked || s.missing) }
+fn MenuState.can_save_as(s: MenuState) -> bool { s.page && !s.damaged && (!s.locked || s.missing || (std.os.target_os()!=1u8 && s.conflict)) }
 
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
+    let mac=std.os.target_os()==1u8
     if first || was.folders!=now.folders || was.folder_menu!=now.folder_menu {
         // 2 hides a command entirely. Without a document, keep it visible but disabled.
         let enabled=if !now.folder_menu { 2u32 } else if now.folders { 1u32 } else { 0u32 }
         for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,enabled,0) }
     }
-    if first || was.page != now.page { for t in [INFO, RELOAD, REVEAL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    if first || was.page != now.page { for t in [INFO, FIND, OUTLINE, TOP, BOTTOM, READ_MODE, HEADING_LINK, PROJECT_HEADING] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.page!=now.page { for t in [COPY_SOURCE,COPY_RICH,COPY_HTML] { Mac.state(t,if now.page { 1 } else { 0 },0) } }
+    let path=now.page && (mac || now.has_path || now.split)
+    for tag in [RELOAD,REVEAL] { Mac.state(tag,if path { 1 } else { 0 },0) }
     Mac.state(COPY,if now.field || now.diagram || (!now.panel && now.picked) { 1 } else { 0 },0)
     Mac.state(ALL,if now.field || (!now.panel && now.page) { 1 } else { 0 },0)
     Mac.state(FIND_SELECTED,if now.picked { 1 } else { 0 },0)
-    for tag in [CUT,PASTE] { Mac.state(tag,if now.field || (!now.panel && !now.locked) { 1 } else { 0 },0) }
-    Mac.state(UNDO,if now.field || (!now.panel && !now.locked && (!now.reader || now.words_taken)) { 1 } else { 0 },0)
-    Mac.state(REDO,if now.field || (!now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
+    for tag in [CUT,PASTE] { Mac.state(tag,if now.field || (now.page && !now.panel && !now.locked && (mac || now.editing)) { 1 } else { 0 },0) }
+    Mac.state(UNDO,if now.field_history || (now.page && !now.panel && !now.locked && (!now.reader || now.words_taken)) { 1 } else { 0 },0)
+    Mac.state(REDO,if now.field_history || (now.page && !now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     Mac.state(VIEW_SOURCE,if now.inspectable && !now.panel { 1 } else { 2 },if now.inspecting { 1 } else { 0 })
     let writing=now.can_write()
@@ -515,20 +551,33 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
     for tag in [COPY_PATH,RELATIVE_PATH] { Mac.state(tag,if now.has_path { 1 } else { 0 },0) }
     Mac.state(RECREATE,if now.missing { 1 } else { 0 },0)
-    Mac.state(REVERT,if now.saved && !now.locked && !now.missing { 1 } else { 0 },0)
-    if first || was.locked != now.locked {
-        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE,MOVE,KEEP,ACCEPT,REPLACE] {
-            Mac.state(tag,if now.locked { 0 } else { 1 },0)
+    let versions=now.page && (mac || now.conflict)
+    Mac.state(COMPARE,if versions { 1 } else { 0 },0)
+    for tag in [KEEP,ACCEPT] { Mac.state(tag,if versions && !now.locked { 1 } else { 0 },0) }
+    Mac.state(REVERT,if now.saved && !now.locked && !now.missing && (mac || !now.conflict) { 1 } else { 0 },0)
+    if first || was.page != now.page || was.locked != now.locked || was.missing_reader!=now.missing_reader {
+        // A reader has no edit session to resume if the original has disappeared.
+        let unlocked=now.page && !now.locked
+        Mac.state(DUPLICATE,if unlocked { 1 } else { 0 },0)
+        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,MOVE] {
+            Mac.state(tag,if unlocked && (mac || !now.missing_reader) { 1 } else { 0 },0)
         }
     }
+    let can_search=now.page && !now.locked && (mac || now.editing || now.writable || now.split)
+    for tag in [REPLACE,GOTO] { Mac.state(tag,if can_search { 1 } else { 0 },0) }
     Mac.state(STOP_WAIT,if now.waiting { 1 } else { 0 },0)
     Mac.state(SAVE_AS,if now.can_save_as() { 1 } else { 0 },0)
-    Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
+    Mac.state(LOCK, if now.watch && (mac || !now.missing || now.locked) { 1 } else { 0 }, if now.locked { 1 } else { 0 })
     for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
     Mac.state(SHOW_DELETED, if (now.reader || now.preview || (now.editing && !now.source)) && (now.changed || now.has_removals) { 1 } else { 0 }, if now.show_deleted { 1 } else { 0 })
     Mac.state(GIT_COMPARE, if now.saved && now.reader { 1 } else { 0 }, if now.git_compare { 1 } else { 0 })
     Mac.state(FOLLOW, if now.watch { 1 } else { 0 }, if now.following { 1 } else { 0 })
+    if !mac {
+        for t in [PREV_TAB,NEXT_TAB,DETACH,FOCUS_TABS,LAST_TAB,MERGE,CLOSE_OTHERS,CLOSE_RIGHT,MOVE_LEFT,MOVE_RIGHT] {
+            if first || was.tab_enabled(t)!=now.tab_enabled(t) { Mac.state(t,if now.tab_enabled(t) { 1 } else { 0 },0) }
+        }
+    }
     Mac.state(CLOSE_PIN,if now.pinned { 1 } else { 0 },0)
     Mac.state(PIN, if now.saved { 1 } else { 0 }, if now.pinned { 1 } else { 0 })
     Mac.state(TASKS,if now.reader || now.editing { 1 } else { 0 },0)

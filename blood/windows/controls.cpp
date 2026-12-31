@@ -8,6 +8,9 @@
 int main() {
 #ifndef BEFORE
     check_panel_layout();
+    assert(shortcut_only(20,17,'=') && shortcut_only(108,17,'1'));
+    assert(!shortcut_only(309,17,'n') && !shortcut_only(312,16,0));
+    assert(desktop_key('{',3)=='[' && desktop_key('}',3)==']' && desktop_key('|',3)=='\\');
     assert(menu_title(L"SimpleMD Blood")==wstring(L"SimpleMD"));
     assert(menu_title(L"Open Recent")==wstring(L"Recent"));
     assert(menu_label({70,'g',8,L"Go to Line…",true,false})==L"Go to Line…\tCtrl+G");
@@ -46,6 +49,18 @@ int main() {
     }
 #endif
     Surface &s=windows[1];
+#ifndef BEFORE
+    sm_menu((const u8 *)"View",4,0,0);
+    sm_item(194,(const u8 *)"Show Tab Sidebar",16,(const u8 *)"b",1,5);
+    sm_item(185,(const u8 *)"Close Tabs to the Right",23,nullptr,0,0);
+    s.menu_dirty=false;
+    sm_state(194,1,1);
+    assert(s.menu_dirty && menus.back().items[0].title==L"Hide Tab Sidebar" &&
+           menus.back().items[1].title==L"Close Tabs Below");
+    s.menu_dirty=false;
+    sm_state(194,1,1);
+    assert(!s.menu_dirty);
+#endif
     s.scale=2;
     for (int dark=0;dark<2;dark++) for (int test=0;test<7;test++) {
 #ifdef BEFORE
@@ -62,6 +77,8 @@ int main() {
         s.back=back;
         s.ink=dark?0xeeeeec:0x272726;
         s.tabs[0].title=L"North · Plan.md";
+        s.tabs[0].flags=1;
+        s.tabs[1].flags=2;
         s.tabs[1].title=L"South · Plan.md";
         sm_toolbar(1,0,1,1);
         if (test==0) assert(!strip(s).compact);
@@ -88,6 +105,15 @@ int main() {
         paint(s,dc);
         GdiFlush();
 #ifndef BEFORE
+        if (test==0) {
+            // Missing Segoe UI glyphs used to leave two hollow boxes.
+            int width=strip(s).width;
+            for (int i=1;i<=2;i++) {
+                int center=2*(i*width-17);
+                auto expected=dark?0xa1a5abu:0x676867u;
+                assert((((uint32_t *)pixels)[32*s.w+center]&0xffffff)==expected);
+            }
+        }
         if (test==3) check_panel_pixels((const uint32_t *)pixels,s.w,back,s.ink);
 #endif
         char file[80];
@@ -114,6 +140,8 @@ int main() {
     while (sm_matches(1,0,pairs,4)==UINT64_MAX) Sleep(1);
     assert(sm_search_ready(1) && sm_matches(1,0,pairs,4)==2);
     assert(pairs[0]==4 && pairs[1]==8 && pairs[2]==9 && pairs[3]==13);
+    assert(!find_key(s,1,'C',5) && !find_key(s,1,'C',3) && !find_key(s,1,'X',3));
+    assert(!find_key(s,1,'G',1));
     find_key(s,1,VK_TAB,0);
     find_character(s,1,'x');
     u8 value[32];
