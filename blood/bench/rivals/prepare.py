@@ -25,13 +25,17 @@ def compile_measure(idle=None):
                     '-o', RUN+('/measure-test' if idle else '/measure')], check=True)
 
 
+class ArchiveError(ValueError):
+    """A public reason for rejecting an archive."""
+
+
 def verify(path, expected=None):
     digest = hashlib.sha256()
     with path.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024*1024), b''):
             digest.update(chunk)
     if expected and digest.hexdigest() != expected:
-        raise ValueError(f'Checksum mismatch for {path.name}')
+        raise ArchiveError(f'Checksum mismatch for {path.name}')
     return digest.hexdigest()
 
 
@@ -42,35 +46,57 @@ def prepare(app):
     if app == 'ours':
         version, source = None, os.environ['GITHUB_SHA']
         archive = Path(RUN, 'SimpleMD Blood.zip')
-        subprocess.run(['ditto', '-c', '-k', '--keepParent', path, archive], check=True)
+        subprocess.run(['ditto', '-c', '-k', '--keepParent', path, archive], check=True, timeout=90)
         digest = verify(archive)
     else:
         version, source, expected = SOURCES[app]
         archive = Path(RUN, app + ('.zip' if app == 'vscode' else '.dmg'))
-        subprocess.run(['curl', '-fsSL', '--retry', '3', '--proto', '=https', source, '-o', archive], check=True)
+        subprocess.run(['curl', '-fsSL', '--retry', '3', '--proto', '=https', source, '-o', archive],
+                       check=True, timeout=240)
         digest = verify(archive, expected)
         if archive.suffix == '.zip':
-            subprocess.run(['ditto', '-x', '-k', archive, dest], check=True)
+            subprocess.run(['ditto', '-x', '-k', archive, dest], check=True, timeout=90)
         else:
             # Read HFS/APFS directly. Ignore the alias to Applications.
             subprocess.run(['7zz', 'x', '-y', '-xr!Applications', '-o'+str(dest), archive],
-                           check=True, stdout=subprocess.DEVNULL)
+                           check=True, timeout=90, stdout=subprocess.DEVNULL)
             extracted, = dest.rglob(path.name)
             if extracted != path:
                 extracted.rename(path)
-    subprocess.run(['codesign', '--verify', '--deep', '--strict', path], check=True)
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', path], check=True, timeout=90)
     info = plistlib.loads((path/'Contents/Info.plist').read_bytes())
     if version and info['CFBundleShortVersionString'] != version:
-        raise ValueError(f'Unexpected {app} version')
+        raise ArchiveError(f'Unexpected {app} version')
     PROGRAM[app] = info['CFBundleExecutable']
     if not os.access(path/'Contents/MacOS'/PROGRAM[app], os.X_OK):
-        raise ValueError(f'Missing executable for {app}')
+        raise ArchiveError(f'Missing executable for {app}')
     return dict(name=path.stem, version=info['CFBundleShortVersionString'], executable=PROGRAM[app],
                 source=source, archive=archive.name, sha256=digest, download_bytes=archive.stat().st_size,
                 installed_bytes=sum(p.stat().st_size for p in path.rglob('*') if not p.is_symlink() and p.is_file()))
 
 
+def prepare_all():
+    apps = {}
+    for app in APPS:
+        try:
+            apps[app] = prepare(app)
+            continue
+        except subprocess.TimeoutExpired as e:
+            reason = f'{e.cmd[0]} timed out'
+        except subprocess.CalledProcessError as e:
+            reason = f'{e.cmd[0]} failed ({e.returncode})'
+        except ArchiveError as e:
+            reason = str(e)
+        except (OSError, KeyError, ValueError, plistlib.InvalidFileException) as e:
+            reason = f'app preparation failed ({type(e).__name__})'
+        apps[app] = dict(name=Path(bundle(app)).stem, error=reason)
+        if app in SOURCES:
+            version, source, expected = SOURCES[app]
+            apps[app].update(requested_version=version, source=source, expected_sha256=expected)
+    return apps
+
+
 if __name__ == '__main__':
     require_runner()
     compile_measure()
-    Path(RUN, 'apps.json').write_text(json.dumps({a: prepare(a) for a in APPS}))
+    Path(RUN, 'apps.json').write_text(json.dumps(prepare_all()))

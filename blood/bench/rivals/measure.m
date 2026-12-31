@@ -22,6 +22,7 @@ static NSMutableDictionary *out;
 static NSString *word = @"Sunflower";
 static BOOL question(NSString *text) {
     NSString *pattern = @"\\btrial\\b|licen[sc]e (agreement|key|code)|\\bactivate\\b|\\b(sign|log)[ -]?in\\b|"
+                         "terms (of (service|use)|and conditions)|\\beula\\b|\\bi agree\\b|accept (the )?terms|"
                          "purchase|trust the authors|a question|allow access|would you like|do you want|"
                          "check for updates automatically|\\?$|(can.t|cannot|could ?n.t|could not) (be )?open";
     return [text rangeOfString:pattern options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].length > 0;
@@ -43,6 +44,7 @@ static NSMutableSet<NSNumber *> *family(void) {
     static pid_t (*owner)(pid_t);
     if (!owner) owner = dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid");
     pid_t all[8192]; int n = proc_listallpids(all, sizeof all);
+    if (n <= 0 || n >= 8192) return nil;
     NSMutableDictionary *parent = [NSMutableDictionary new];
     NSMutableSet *set = [NSMutableSet setWithObject:@(app)];
     for (int i = 0; i < n; i++) {
@@ -288,9 +290,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     posix_spawnattr_t a; posix_spawnattr_init(&a);
     // Its own responsible program, as when Finder starts it: macOS then charges WebKit's helpers to it.
     int (*disclaim)(posix_spawnattr_t *, int) = dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
-    if (memory && (!disclaim || !dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid")))
+    BOOL separate = disclaim && !disclaim(&a, 1);
+    if (memory && (!separate || !dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid")))
         finish(@"helper accounting unavailable", nil);
-    if (disclaim) disclaim(&a, 1);
     posix_spawn_file_actions_t f; posix_spawn_file_actions_init(&f);
     posix_spawn_file_actions_addopen(&f, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_addopen(&f, 1, log, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -315,19 +317,20 @@ int main(int argc, char **argv) { @autoreleasepool {
             NSRunningApplication *r = [NSRunningApplication runningApplicationWithProcessIdentifier:app];
             if (r) handed = r.active || [r activateFromApplication:NSRunningApplication.currentApplication options:0];
         }
-        int n = windows(NULL);
-        if (!seen && n) out[@"window_ms"] = @(round((seen = now()) - t0));
+        BOOL blocked = NO;
+        int n = windows(&blocked);
         if (n > 1) finish(@"dialog", @"more than one window");
-        if (n && screen) {
-            double stamp = 0, start = now();
+        if (n && !blocked && !seen) out[@"window_ms"] = @(round((seen = now()) - t0));
+        if (n && !blocked && screen) {
+            double stamp = 0;
             if (picture(&stamp)) {
                 read = stamp;
                 out[@"word_ms"] = @(round(read - t0));
                 out[@"word_step_ms"] = @(round(read - (before ?: seen)));
             }
-            if (stamp) before = start;
+            if (stamp) before = stamp;
         }
-        if (seen && ax) {
+        if (n && !blocked && ax) {
             AXUIElementSetAttributeValue(ax, CFSTR("AXManualAccessibility"), kCFBooleanTrue);   // Electron; others refuse it
             double start = now();
             if (readable(ax)) {
@@ -362,6 +365,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     if (n != 1) finish(n ? @"dialog" : @"no window", n ? @"more than one window" : @"it closed again");
     NSMutableDictionary *c0 = [NSMutableDictionary new], *c1 = [NSMutableDictionary new];
     NSSet *all = family();
+    if (!all) finish(@"incomplete process list", nil);
     out[@"memory_mb"] = @(round(footprint(all, c0) * 10) / 10); out[@"processes"] = @(all.count); out[@"programs"] = names(all);
     if (c0.count != all.count) finish(@"incomplete footprint", nil);
     double from = now();
@@ -369,7 +373,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     do { @autoreleasepool {
         rest(MIN(500, from + 10000 - now()));
         systemPrompt();
-        footprint(family(), c1);
+        NSSet *sample = family();
+        if (!sample) finish(@"incomplete process list", nil);
+        footprint(sample, c1);
     } } while (now() - from < 10000);
     if (!c1[@(app)]) finish(@"incomplete CPU sample", nil);
     double took = now() - from, cpu = 0;

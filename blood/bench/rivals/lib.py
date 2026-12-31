@@ -4,7 +4,7 @@ import json, os, re, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.environ.get('COMPARE_DIR', '')
-ID = 'com.jonathanrreed.simplemd-compare'
+ID = 'org.example.markdown-measurements'
 WORD = 'Sunflower'
 SOURCE = {'ours': 'SimpleMD Blood.app', 'markedit': 'MarkEdit.app',
           'obsidian': 'Obsidian.app', 'vscode': 'Visual Studio Code.app'}
@@ -70,8 +70,9 @@ def real_files(r):
     return [x for x in r.get('outside',[]) if re.search('obsidian|markedit|vscode|/Code/|simplemd',x,re.I)]
 def env(a):
     h=home(a); e={'HOME':h,'CFFIXED_USER_HOME':h,'TMPDIR':f'{RUN}/{a}/profile/t/','USER':os.environ['USER'],'LOGNAME':os.environ['USER'],
-      'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','SHELL':'/bin/zsh','LANG':'en_US.UTF-8'}     # nothing else: T3 Code's own Electron settings would reach the apps
-    if a=='ours': e['SIMPLEMD_BLOOD_HOME']=h+'/blood'
+      'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','SHELL':'/bin/zsh','LANG':'en_US.UTF-8'}
+    # SIMPLEMD_BLOOD_HOME would skip normal startup work such as checking login items.
+    if a.startswith('standin-'): e['RUNNER_ENVIRONMENT']=os.getenv('RUNNER_ENVIRONMENT', '')
     return e
 def command(a,kind):
     """Puts the app's own settings back as they were and gives the command line."""
@@ -91,7 +92,7 @@ def command(a,kind):
         write(d+'/User/settings.json',{'workbench.editorAssociations':{'*.md':'vscode.markdown.preview.editor'},'telemetry.telemetryLevel':'off','telemetry.feedback.enabled':False,
           'update.mode':'none','update.showReleaseNotes':False,'extensions.autoUpdate':False,'extensions.autoCheckUpdates':False,'workbench.startupEditor':'none','workbench.enableExperiments':False,
           'workbench.welcomePage.experimentalOnboarding':False,'workbench.welcomePage.walkthroughs.openOnInstall':False,
-          'window.restoreWindows':'none','chat.disableAIFeatures':True,'editor.accessibilitySupport':'off','npm.fetchOnlinePackageInfo':False})
+          'window.restoreWindows':'none','chat.disableAIFeatures':True,'npm.fetchOnlinePackageInfo':False})
         return [p,'--user-data-dir='+d,f'--extensions-dir={RUN}/{a}/profile/x','--use-mock-keychain','--use-inmemory-secretstorage','--skip-welcome','--skip-release-notes','--disable-telemetry','--disable-updates','--skip-add-to-recently-opened','--new-window',n]
     if a=='markedit': write(h+'/Documents/settings.json',{'general.checksForUpdates':False})
     if a=='markedit': return [p,n,*COCOA]

@@ -8,13 +8,22 @@ import platform
 import signal
 import subprocess
 import sys
+import time
 
 from lib import APPS, KINDS, NO_RECENTS, PROGRAM, RUN, STAND, WORD, command, env, notes, profile, require_runner
 
 ROUNDS = 10
 
 
-def collect(data, apps, measure, offset, trial=False):
+def select_apps(data):
+    for app, info in data['apps'].items():
+        if 'error' in info:
+            data['left_out'][app] = info['error']
+        else:
+            PROGRAM[app] = info['executable']
+
+
+def collect(data, apps, measure, offset, trial=False, deadline=None):
     rows = data['runs']
     excluded = data['left_out']
     missing = data.setdefault('missing', {k: {} for k in KINDS})
@@ -29,7 +38,15 @@ def collect(data, apps, measure, offset, trial=False):
                     if any(r['round'] == i and r['mode'] == mode for r in prior):
                         continue
                     after = max((r['word_ms'] for r in prior if r['mode'] == 'word'), default=0)
-                    row = measure(app, kind, mode, after)
+                    if deadline is not None and time.time() >= deadline:
+                        missing[kind][app] = 'time limit'
+                        break
+                    try:
+                        row = measure(app, kind, mode, after)
+                    except subprocess.TimeoutExpired:
+                        row = dict(outcome='measurement timed out')
+                    except (OSError, subprocess.CalledProcessError, ValueError) as e:
+                        row = dict(outcome='measurement failed', why=type(e).__name__)
                     row.update(app=app, kind=kind, mode=mode, round=i)
                     rows.append(row)
                     if row['outcome'] in ('no word', 'no window'):
@@ -57,15 +74,26 @@ def launch(app, kind, mode, after, reader, body):
     with profile(app, kind, body):
         for k, v in env(app).items():
             args += ['--env', f'{k}={v}']
-        p = subprocess.Popen(args + ['--'] + command(app, kind), stdout=subprocess.PIPE, text=True)
+        p = subprocess.Popen(args + ['--'] + command(app, kind), stdout=subprocess.PIPE,
+                             text=True, start_new_session=True)
         try:
             output = p.communicate(timeout=130)[0]
+            if p.returncode:
+                raise subprocess.CalledProcessError(p.returncode, p.args)
         except BaseException:
-            p.terminate()
-            p.wait(10)
+            # Let the native tool close the app first. Reap its group if the tool hung or crashed.
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(10)
+                except subprocess.TimeoutExpired:
+                    pass
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.wait()
             raise
-        if p.returncode:
-            raise SystemExit(p.returncode)
         row = json.loads(output)
         row.pop('program', None)
         row.pop('outside', None)
@@ -98,8 +126,7 @@ def main():
                 runs=[], left_out={})
     if not args.standins:
         data['apps'] = json.loads(Path(RUN, 'apps.json').read_text())
-        for app, info in data['apps'].items():
-            PROGRAM[app] = info['executable']
+        select_apps(data)
     elif args.out.exists():
         data = json.loads(args.out.read_text())
 
@@ -107,7 +134,9 @@ def main():
         return launch(app, kind, mode, after, reader, texts[kind])
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    collect(data, args.standins or APPS, measure, int(os.getenv('MAC_NUMBER', 1))-1, args.trial)
+    # The Mac creates RUN before the build. Reserve time for the last launch and upload.
+    deadline = Path(RUN).stat().st_birthtime + 140 * 60
+    collect(data, args.standins or APPS, measure, int(os.getenv('MAC_NUMBER', 1))-1, args.trial, deadline)
     args.out.write_text(json.dumps(data, indent=2))
 
 
