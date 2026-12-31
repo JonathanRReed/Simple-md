@@ -11,11 +11,29 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+static atomic_int g_hook_fd = -1;
+static atomic_int g_hook_armed = 0;
+static int g_hook_cmd = -1, g_hook_ack = -1;
+
+static int hooked_fstat(int fd, struct stat *st) {
+    int rc = fstat(fd, st);
+    if (fd == atomic_load(&g_hook_fd) && atomic_load(&g_hook_armed) > 0) {
+        if (atomic_fetch_sub(&g_hook_armed, 1) == 1) {
+            char c = 'T';
+            (void)write(g_hook_cmd, &c, 1);
+            (void)read(g_hook_ack, &c, 1);
+        }
+    }
+    return rc;
+}
+
+#define fstat(fd, st) hooked_fstat((fd), (st))
 #ifdef __APPLE__
 #include "files.c"
 #else
 #include "linux.c"
 #endif
+#undef fstat
 
 static atomic_int g_stop = 0;
 
@@ -100,8 +118,80 @@ static void test_due_race(void) {
     rmdir(dir);
 }
 
+static void test_stale_less(void) {
+    char dir[PATH_MAX], note[PATH_MAX], staged[PATH_MAX];
+    make_temp_dir(dir, sizeof dir, "late-less");
+    snprintf(note, sizeof note, "%s/note.md", dir);
+    snprintf(staged, sizeof staged, "%s/simplemd-conflict-1", dir);
+
+    const char *orig = "one\ntwo\nthree\nfour\nfive\n";
+    int fd = open(note, O_CREAT | O_RDWR | O_TRUNC, 0600);
+    assert(fd >= 0 && write(fd, orig, strlen(orig)) == (ssize_t)strlen(orig));
+    close(fd);
+
+    int p_cmd[2], p_ack[2];
+    assert(pipe(p_cmd) == 0 && pipe(p_ack) == 0);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(p_cmd[1]); close(p_ack[0]);
+        int wfd = open(note, O_RDWR);
+        assert(wfd >= 0);
+        char c;
+        assert(read(p_cmd[0], &c, 1) == 1);
+        assert(ftruncate(wfd, 0) == 0);
+        assert(pwrite(wfd, "one\n", 4, 0) == 4);
+        assert(write(p_ack[1], "K", 1) == 1);
+        (void)read(p_cmd[0], &c, 1);
+        close(wfd);
+        _exit(0);
+    }
+    close(p_cmd[0]); close(p_ack[1]);
+    usleep(50000);
+
+    int sf = open(staged, O_CREAT | O_RDWR | O_TRUNC, 0600);
+    assert(sf >= 0 && write(sf, "mine\none\ntwo\nthree\nfour\nfive\n", 29) == 29);
+    close(sf);
+    struct stat st;
+    assert(lstat(note, &st) == 0);
+    Identity exp = identity(st);
+    assert(smd_publish(staged, strlen(staged), note, strlen(note), 1) == 0);
+    assert(smd_remove_version(staged, strlen(staged), &exp) == 0);
+
+    pthread_mutex_lock(&late_lock);
+    assert(late != NULL);
+    atomic_store(&g_hook_fd, late->fd);
+    pthread_mutex_unlock(&late_lock);
+    g_hook_cmd = p_cmd[1];
+    g_hook_ack = p_ack[0];
+    // On macOS, written() calls fstat once before late_look's fstat; on Linux written() does not.
+    atomic_store(&g_hook_armed,
+#ifdef __APPLE__
+        2
+#else
+        1
+#endif
+    );
+
+    char out_note[PATH_MAX];
+    uint64_t sizes[3];
+    uint64_t w = smd_late_next(1, out_note, sizeof out_note, sizes, 3);
+    assert(w != 0);
+    assert(sizes[0] == 24 && sizes[1] == 4);
+    assert(sizes[2] == 1);
+    smd_late_done(w, 1);
+
+    atomic_store(&g_hook_fd, -1);
+    (void)write(p_cmd[1], "Q", 1);
+    close(p_cmd[1]); close(p_ack[0]);
+    waitpid(child, NULL, 0);
+    unlink(note);
+    rmdir(dir);
+}
+
 int main(void) {
     test_due_race();
+    test_stale_less();
     printf("late_tests ok\n");
     return 0;
 }

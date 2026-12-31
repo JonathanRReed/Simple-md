@@ -189,7 +189,7 @@ static int late_look(Late *e, int last) {
     if (!e->now) { e->due = now + LATE_SOON; return last || (!open && e->size > (int64_t)LATE_NOTE) ? -1 : 0; }
     e->now_len = st.st_size;
     e->last = last;
-    if (e->now_len && (e->now_len != e->old_len || memcmp(e->now, e->old, e->old_len))) return last && open && less ? 2 : 1;
+    if (e->now_len && (e->now_len != e->old_len || memcmp(e->now, e->old, e->old_len))) return last && open && e->now_len < e->old_len ? 2 : 1;
     if (!open || last) return -1;
     e->fresh = 0;
     e->due = late_pause(e, now);
