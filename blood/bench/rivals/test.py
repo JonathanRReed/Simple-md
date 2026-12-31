@@ -17,6 +17,7 @@ S=["standin-"+k for k in STAND]
 subprocess.run(['clang','-fobjc-arc','-framework','Cocoa','-framework','WebKit',HERE+'/standin.m','-o',RUN+'/standin'],check=True)
 for a in S: standin(a, notes())
 compile_measure()
+reader = subprocess.check_output([RUN+'/measure','--reader'],text=True).strip()
 T=RUN+'/test-idle'
 compile_measure(T)
 bad=0
@@ -24,6 +25,7 @@ def say(name,ok,r):
     global bad; bad+=not ok; r.pop('program',None); print('ok  ' if ok else 'BAD ',name,r,flush=True)
 def start(a,*o,tool='measure'):
     c=[RUN+'/'+tool,'--word',WORD,'--limit','5','--pids',RUN+'/pids',*o]+(['--no-recents'] if a in NO_RECENTS else [])
+    if reader == 'picture' and '--memory' not in o: c.append('--picture')
     for k,v in env(a).items(): c+=['--env',f'{k}={v}']
     return subprocess.Popen(c+['--']+command(a,'small'),stdout=subprocess.PIPE,text=True)
 def recent():
