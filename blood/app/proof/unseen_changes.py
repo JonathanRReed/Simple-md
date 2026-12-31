@@ -35,8 +35,16 @@ class Notes:
     def write(self, text, replace=False):
         to = self.folder/"o.tmp" if replace else self.note
         to.write_bytes(text.encode())
-        if replace:
-            os.replace(to, self.note)
+        # Windows refuses to replace a file that the app is just reading. Other programs try again too.
+        end = time.monotonic() + 2
+        while replace:
+            try:
+                os.replace(to, self.note)
+                break
+            except PermissionError:
+                if not windows or time.monotonic() > end:
+                    raise
+                time.sleep(0.01)
 
     def refuse(self, on):
         if windows:

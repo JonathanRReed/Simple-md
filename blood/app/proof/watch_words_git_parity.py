@@ -46,7 +46,11 @@ def run(root, steps, actions=None, autosave=False, output=False):
                         fn()
                         if touch:
                             done.touch()
-            out.append(child.communicate(timeout=30)[1])
+            try:
+                out.append(child.communicate(timeout=30)[1])
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise AssertionError("no end after 30 s: " + child.communicate()[1][-1500:]) from None
             assert idx == len(queue), (idx, len(queue), "".join(out))
             return child.returncode, "".join(out)
         finally:

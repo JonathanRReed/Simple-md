@@ -58,7 +58,7 @@ fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, 
             let s = text.Selection.caret(a)
             papers[0].writing[0].place.selection = s
             let u = papers[0].writing[0].insert("x", .Other, ui.WindowHost.now_ns()/1_000_000) ?? { assert false; continue }
-            if u is .Some(update) { desk.panes[0].updated(papers[0].writing[0],update) }
+            if u is .Some(update) { desk.panes[0].updated(papers[0].writing[0],update,[]) }
             let _ = i
         }
         let text = papers[0].content()
