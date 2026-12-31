@@ -145,3 +145,25 @@ test "metadata title and rows use the same line breaks as the parser" {
         }
     }
 }
+
+priv fn closed_title(raw: str) -> str needs { Shaper } fails { text.Refused } {
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let p=new_page(tree,doc.text())
+    defer p.forget_all()
+    while !p.settle(tree,doc.text()) {}
+    let s:view Shown=p.blocks[0].laid.shown
+    s.plain(0,s.here())
+}
+
+test "Closed metadata shows the folded title instead of the YAML marker" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="---\rtitle: >-\r  Ferry\r  Times\r---\r# Heading"
+        assert summarize(raw).title_of("note.md")=="Ferry Times"
+        assert closed_title(raw)?=="Ferry Times"
+    }
+}
