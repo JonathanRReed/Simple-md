@@ -66,9 +66,32 @@ struct Face {
     IDWriteTextFormat *format;
     Font metrics;
 };
+// DirectWrite can combine adjacent runs with identical font attributes.
+// Give it a drawing effect at each change of ink so a single glyph run
+// cannot pick up the color of an earlier word.
+struct RunColor final : IUnknown {
+    const u32 rgba;
+    std::atomic<ULONG> refs{1};
+    explicit RunColor(u32 value) : rgba(value) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (id != IID_IUnknown) return E_NOINTERFACE;
+        *out = this;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG left = --refs;
+        if (!left) delete this;
+        return left;
+    }
+};
 struct Text {
     IDWriteTextLayout *layout = nullptr;
-    vector<u32> bytes, ends, colors;
+    vector<u32> bytes;
+    u32 ink = 255;
     vector<Line> lines;
     vector<float> bases, top, advances;
     vector<float> slices;
@@ -229,8 +252,13 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
             layout->SetInlineObject(box, range);
             box->Release();
         }
-        t->ends.push_back(end);
-        t->colors.push_back(r.rgba);
+        if (!from) t->ink = r.rgba;
+        if (r.rgba != t->ink) {
+            auto color = new RunColor(r.rgba);
+            HRESULT result = layout->SetDrawingEffect(color, range);
+            color->Release();
+            if (FAILED(result)) return 0;
+        }
         from = end;
     }
     UINT32 total = 0;
@@ -428,12 +456,10 @@ struct Renderer final : IDWriteTextRenderer {
     }
     HRESULT STDMETHODCALLTYPE DrawGlyphRun(void *, float x, float y, DWRITE_MEASURING_MODE mode,
                                            const DWRITE_GLYPH_RUN *run,
-                                           const DWRITE_GLYPH_RUN_DESCRIPTION *desc, IUnknown *) override {
+                                           const DWRITE_GLYPH_RUN_DESCRIPTION *, IUnknown *effect) override {
         if (std::abs(y - base) > .5f)
             return S_OK;
-        size_t i = std::upper_bound(text->ends.begin(), text->ends.end(), desc ? desc->textPosition : 0) -
-                   text->ends.begin();
-        u32 c = i < text->colors.size() ? text->colors[i] : 255;
+        u32 c = effect ? static_cast<RunColor *>(effect)->rgba : text->ink;
         if (!(c & 255))
             return S_OK;
         if (paper) pdf_glyphs(*run,x,y,scale/2,c);

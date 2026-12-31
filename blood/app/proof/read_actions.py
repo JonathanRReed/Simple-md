@@ -1,9 +1,12 @@
 """Read the in-flight Find label and follow native tab orders through the desk."""
+import os
 from drive_cases import prove, source
 
 # More than two regex slices even on a fast machine, with one final match.
 text = "The ferry leaves at noon.\n\n"*4200 + "Dock 9"
-prove([("pending", [text], ["menu 14", "menu 87", "pending-pattern Dock [0-9]",
+# The Windows matcher supports a wildcard and anchors, but no character classes.
+pattern = "^Dock .$" if os.name=="nt" or os.getenv("SIMPLEMD_WINE_CLI") else "Dock [0-9]"
+prove([("pending", [text], ["menu 14", "menu 87", f"pending-pattern {pattern}",
                              "match 1 0", "info-has 1 of 1", "info-lacks Searching…"])])
 
 prove([

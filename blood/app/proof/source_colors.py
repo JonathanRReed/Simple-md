@@ -42,11 +42,11 @@ with tempfile.TemporaryDirectory() as tmp:
         (home/"config").write_text("writing-font-size=20\nwriting-line-height=1.5\nappearance=light\n"
                                   "source-line-numbers=false\nui-motion=off\n")
         (home/"state").write_text("window = 0 0 540 1450\n")
-        steps.write_text(f"open {note}\nmenu 51\nshot {root}/light.png\nmenu 25\nshot {root}/dark.png\n")
+        steps.write_text(f"open {note}\nmenu 51\nshot {root}/{name}-light.png\nmenu 25\nshot {root}/{name}-dark.png\n")
         subprocess.run([sys.argv[1], "--headless-drive", steps], env=env, timeout=20, check=True)
         assert note.read_text() == body
         for mode, palette in inks.items():
-            with Image.open(root/f"{mode}.png") as image:
+            with Image.open(root/f"{name}-{mode}.png") as image:
                 view = image.convert("RGB")
             scale = view.width/540
             assert view.height == 1450*scale
