@@ -36,19 +36,19 @@ def names(parent):
     return [n.name for n in parent]
 def has_focus(obj):
     return obj.getState().contains(at.STATE_FOCUSED)
+focus=[]
+def on_focus(event):
+    if event.detail1 and event.source.get_process_id()==p.pid:
+        focus.append(event.source.name)
+def expect(obj):
+    pump(.25)
+    assert has_focus(obj) and focus and focus[-1]==obj.name,(obj.name,focus,has_focus(obj))
+    focus.clear()
+def press(obj):
+    assert obj.queryAction().doAction(0),obj.name
+    pump(.3)
 def menus(editor, wid, note):
-    events=[]
-    def changed(event):
-        if event.detail1 and event.source.get_process_id()==p.pid:
-            events.append(event.source.name)
-    def expect(obj):
-        pump(.25)
-        assert has_focus(obj) and events and events[-1]==obj.name,(obj.name,events,has_focus(obj))
-        events.clear()
-    def press(obj):
-        assert obj.queryAction().doAction(0),obj.name
-        pump(.25)
-    at.Registry.registerEventListener(changed,"object:state-changed:focused")
+    at.Registry.registerEventListener(on_focus,"object:state-changed:focused")
     try:
         call("xdotool","mousemove","--window",wid,"100","16","click","1")
         pump(.3)
@@ -142,7 +142,7 @@ def menus(editor, wid, note):
         assert [n for n in objects(at.Registry.getDesktop(0)) if n.getRole()==at.ROLE_MENU_BAR]==[bar]
         print("AT-SPI menu bar, rows, focus events, commands, context menu, changing rows and two windows passed")
     finally:
-        at.Registry.deregisterEventListener(changed,"object:state-changed:focused")
+        at.Registry.deregisterEventListener(on_focus,"object:state-changed:focused")
 
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
@@ -238,3 +238,118 @@ with tempfile.TemporaryDirectory() as tmp:
         at.Registry.deregisterEventListener(received,"object:announcement")
         p.terminate()
         p.wait(5)
+
+# Start with two clean tabs and quit normally to exercise GTK teardown.
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    note,peer=root/"Pier.md",root/"Bay.md"
+    note.write_text("Boat boat boat\n")
+    peer.write_text("Shore\n")
+    profile=root/"profile"
+    profile.mkdir()
+    (profile/"config").write_text("autosave = false\n")
+    env=dict(os.environ,HOME=tmp,SIMPLEMD_BLOOD_HOME=str(profile),LANG="C.UTF-8")
+    p=subprocess.Popen([sys.argv[1],note,peer],env=env)
+    focus.clear()
+    def selected(obj):
+        return obj.getState().contains(at.STATE_SELECTED)
+    def field(obj,value):
+        text=obj.queryText()
+        assert obj.getRole()==at.ROLE_ENTRY and text.getText(0,-1)==value
+        assert text.caretOffset==text.characterCount==len(value)
+    def find_checks():
+        key("ctrl+f")
+        find=target("Find")
+        expect(find)
+        assert not has_focus(editor)
+        bar=find.parent
+        assert names(bar)[3:]==["In selection","Whole words","Match case","Regular expression",
+                                "Find previous","Find next","Replace","Replace all","Done"],names(bar)
+        assert not bar[3].getState().contains(at.STATE_ENABLED)
+        call("xdotool","type","boat")
+        target("1 of 3")
+        field(find,"boat")
+        press(bar[8])
+        target("2 of 3")
+        for i in (4,5,6):
+            button=bar[i]
+            assert button.getRole()==at.ROLE_TOGGLE_BUTTON and not button.getState().contains(at.STATE_CHECKED)
+            press(button)
+            assert button.getState().contains(at.STATE_CHECKED)
+        target("1 of 2")
+        key("Tab")
+        expect(bar[1])
+        call("xdotool","type","ship")
+        pump(.25)
+        field(bar[1],"ship")
+        key("Tab")
+        expect(find)
+        key("ctrl+v")
+        target("No matches")
+        field(find,"🐈")
+        key("Escape")
+        expect(editor)
+        assert not any(n.getRole()==at.ROLE_ENTRY for n in objects(editor))
+        key("ctrl+alt+f")
+        find=target("Find")
+        expect(find)
+        call("xdotool","type","boat")
+        target("2 of 3")
+        press(find.parent[1])
+        expect(find.parent[1])
+        call("xdotool","type","ship")
+        press(find.parent[10])
+        assert editor.queryText().getText(0,-1)=="ship ship ship\n"
+        press(target("Done"))
+        expect(editor)
+        key("ctrl+z")
+        assert editor.queryText().getText(0,-1)==note.read_text()
+        print("AT-SPI Find, Replace, Unicode caret, results, controls and focus passed")
+    def tab_checks():
+        tabs=target("Tabs")
+        assert tabs.getRole()==at.ROLE_PAGE_TAB_LIST and names(tabs)==["Pier.md","Bay.md"],names(tabs)
+        assert all(t.getRole()==at.ROLE_PAGE_TAB for t in tabs)
+        assert selected(tabs[0]) and not selected(tabs[1]) and not any(map(has_focus,tabs))
+        key("ctrl+F6")
+        expect(tabs[0])
+        key("Right")
+        expect(tabs[1])
+        assert selected(tabs[0]) and not has_focus(editor)
+        key("Escape")
+        expect(editor)
+        press(tabs[1])
+        assert selected(tabs[1]) and not selected(tabs[0])
+        assert "Shore" in target("Markdown").queryText().getText(0,-1)
+        press(tabs[0])
+        assert selected(tabs[0]) and not any(map(has_focus,tabs))
+        assert not set(focus).intersection(names(tabs)),focus
+        key("ctrl+F6")
+        expect(tabs[0])
+        press(tabs[1])
+        assert selected(tabs[1]) and not any(map(has_focus,tabs))
+        press(tabs[0])
+        press(target("Window"))
+        press(target("Pin Tab"))
+        assert names(tabs)==["Pier.md, Pinned","Bay.md"],names(tabs)
+        key("x")
+        assert "Edited" in tabs[0].name,tabs[0].name
+        key("ctrl+z")
+        assert "Edited" not in tabs[0].name
+        print("AT-SPI tab order, state, switching and keyboard focus passed")
+    at.Registry.registerEventListener(on_focus,"object:state-changed:focused")
+    try:
+        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD Blood").splitlines()[0]
+        call("xdotool","windowfocus",wid)
+        target("Markdown")
+        key("ctrl+1","ctrl+alt+3")
+        editor=target("Editor")
+        subprocess.run(["xclip","-selection","clipboard"],input="🐈".encode(),check=True)
+        find_checks()
+        tab_checks()
+        key("ctrl+q")
+        assert p.wait(10)==0
+    finally:
+        at.Registry.deregisterEventListener(on_focus,"object:state-changed:focused")
+        if p.poll() is None:
+            p.terminate()
+            p.wait(5)
