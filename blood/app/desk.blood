@@ -47,6 +47,8 @@ pub struct Office {
     headless_close_choices: Vec<str> = []
     headless_close_asked: Vec<str> = []
     headless_reads: Vec<str> = []
+    /// Another app has the keyboard, for tests.
+    behind: bool = false
     pending_notice: str = ""
     close_queue: Vec<u64> = []
     has_backed_on_quit: bool = false
@@ -197,13 +199,14 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
         let w = if f[2] > 200.0 && f[3] > 150.0 { f[2] } else { INITIAL_WIDTH }
         let theme = d.theme()
         let m = theme.measures(std.num.max(w - theme.side * 2.0, 80.0))
-        Mac.watch(id.to_i32(), path)
+        let unsure = Mac.watch(id.to_i32(), path)
         let _ = jobs.send(.Read { pane: id, turn: 1, path: path.clone(), measures: m, know: .None })
         if d.open_window(0) == 0 {
             Mac.unwatch(id.to_i32())
             return
         }
         d.panes[0].editor.authorized = true
+        d.panes[0].unsure = unsure
         if path.starts_with("/") { d.office.last_folder = folder_of(path) }
         d.panes[0].begin_read(d.office.settings, path)
         return
@@ -222,7 +225,7 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
 /// Sends a worker for a file and shows it in window `k` when it comes.
 pub fn Pane.read(mut p: Pane, settings: Settings, path: str, jobs: std.sync.Channel<Job>) needs { Mac } {
     p.begin_read(settings, path)
-    Mac.watch(p.id.to_i32(), path)
+    p.unsure = Mac.watch(p.id.to_i32(), path)
     ask(p, jobs)
 }
 
@@ -250,7 +253,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.settle_at = 0
     p.early = false
     p.unread_since = 0
-    p.follow_poll_at = 0
+    p.look_at = 0
     p.watch_retry_at = 0
     p.watch_delay_ms = 0
     p.missing = false
@@ -284,6 +287,24 @@ fn Pane.written(mut p: Pane, shown: bool, now: u64) {
     if p.unread_since == 0 { p.unread_since = now }
     p.quiet_at = now + 80_000_000
     p.check_at = if shown && !p.editor.active { std.num.min(p.quiet_at, p.unread_since + 120_000_000) } else { p.quiet_at }
+}
+
+/// Where nobody tells of a change, the app looks itself while the note is on the screen: at once when
+/// it comes there or its window gets the keyboard, then every few seconds. It returns when to go on.
+fn Pane.look(mut p: Pane, on_screen: bool, in_front: bool, now: u64) -> u64 needs { Mac } {
+    let arrived = (on_screen && !p.on_screen) || (in_front && !p.in_front)
+    p.on_screen = on_screen
+    p.in_front = in_front
+    // Windows is silent about a program that keeps the file open and writes a line now and then.
+    let unsure = p.unsure != 0 || (p.following && std.os.target_os() == 2u8)
+    if !unsure || p.path == "" || !(on_screen || p.following) { p.look_at = 0; return IDLE }
+    // What the running read finds is newer.
+    if p.checking || p.part { return IDLE }
+    if arrived || now >= p.look_at {
+        let known = if p.missing { store.Identity {} } else { p.identity.clone() ?? store.Identity {} }
+        p.look_at = now + Mac.look(p.id.to_i32(), p.path, known) * 1_000_000
+    }
+    p.look_at.saturating_sub(now) / 1_000_000 + 1
 }
 
 /// Another program wrote the same text again, or only touched the file. The page, its selection and its marks stay.
@@ -429,7 +450,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             p.missing = false
             p.tab_changed = true
             if p.selected { Mac.title(p.host, p.summary.title_of(name_of(p.path)), p.path) }
-            Mac.watch(p.id.to_i32(), p.path)
+            p.unsure = Mac.watch(p.id.to_i32(), p.path)
             if n.moved_unsynced { p.tell("Moved to ${name_of(n.path)}, but the folder could not be synced to disk.",.SaveFailed) }
         } else if n.error is .Some(e) {
             p.tell(session.reason(e),.SaveFailed)
@@ -1078,6 +1099,8 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             }
             ORDER_REOPEN => d.reopen(o.tag==2)
             ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
+                // Windows gives no more news of this folder.
+                if o.host == 1 { d.panes[k].unsure = d.panes[k].unsure | 2 }
                 if ((d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0) ||
                     (d.panes[k].picker.kind == TAB_LIST && d.panes[k].picker.section.path != "" && !d.panes[k].picker.section.closed)) &&
                     d.panes[k].picker.deadline == 0 {
@@ -1142,6 +1165,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             if old.paths.is_empty() || !recent.is_empty() { "Import SimpleMD settings" } else { "Import SimpleMD settings and recents" }
         } else if recent.is_empty() && !old.paths.is_empty() { "Import SimpleMD recents" } else { "" }
     } else { "" }
+    // Notes that show in the other half of a window.
+    let halves: Vec<u64> = []
+    for p in d.panes { if p.selected && !p.suspended && p.split.id != 0 { halves.push(p.split.id) } }
     for p in mut d.panes {
         if p.checking && (!p.ready || p.part) && p.path!="" {
             wait=std.num.min(wait,p.opening_tick(ui.WindowHost.now_ns()))
@@ -1194,7 +1220,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                     d.office.list_recent()
                 }
             }
-            Mac.watch(p.id.to_i32(), p.path)
+            p.unsure = Mac.watch(p.id.to_i32(), p.path)
             ask(p, jobs)
             p.reread = false
         }
@@ -1249,15 +1275,19 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             wait=std.num.min(wait,if p.web.pending { 1 } else { 40 })
         }
         if p.selected { if at is .Some(i) { busy = p.work(papers[i], papers, now) } }
-        if !p.editor.active && !p.checking && !p.part && (p.missing || p.open_problem is .Some(_)) && p.path != "" {
-            if p.watch_retry_at == 0 {
+        if !p.checking && !p.part && p.path != "" && (p.unsure & 2 != 0 || (!p.editor.active && (p.missing || p.open_problem is .Some(_)))) {
+            if p.watch_retry_at == 0 || now >= p.watch_retry_at {
+                let again = p.watch_retry_at != 0
                 p.watch_delay_ms = next_watch_delay(p.watch_delay_ms)
                 p.watch_retry_at = now + p.watch_delay_ms * 1_000_000
-            } else if now >= p.watch_retry_at {
-                p.watch_delay_ms = next_watch_delay(p.watch_delay_ms)
-                p.watch_retry_at = now + p.watch_delay_ms * 1_000_000
-                Mac.watch(p.id.to_i32(), p.path)
+                if again {
+                    let failed = p.unsure & 2 != 0
+                    p.unsure = Mac.watch(p.id.to_i32(), p.path)
+                    // Until this moment nobody told of a change.
+                    if failed && p.unsure & 2 == 0 { p.check_at = 1 }
+                }
             }
+            if p.unsure & 2 != 0 { wait = std.num.min(wait, p.watch_retry_at.saturating_sub(now) / 1_000_000 + 1) }
         } else { p.watch_retry_at = 0; p.watch_delay_ms = 0 }
         if p.git_compare && p.ready && !p.checking && !p.git_polling && p.editor.client == 0 && p.path != "" {
             let now_ms = now / 1_000_000
@@ -1281,18 +1311,11 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             p.git_pending_stamp = ""
             p.git_polling = false
         }
-        if !p.editor.active && !p.checking && !p.part && p.following && p.path != "" {
-            if p.follow_poll_at == 0 { p.follow_poll_at = now + 4_000_000_000 }
-            else if now >= p.follow_poll_at {
-                p.follow_poll_at = now + 4_000_000_000
-                if p.check_at == 0 { p.check_at = 1 }
-            }
-            wait = std.num.min(wait, p.follow_poll_at.saturating_sub(now) / 1_000_000 + 1)
-        } else { p.follow_poll_at = 0 }
         let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
-        let focused = visible && (d.office.headless || Mac.key() == p.host)
+        let focused = visible && if d.office.headless { !d.office.behind } else { Mac.key() == p.host }
         let returning = visible && p.suspended
         p.suspended = !visible
+        wait = std.num.min(wait, p.look(visible || halves.contains(p.id), focused, now))
         if returning {
             if p.git_compare { p.git_poll_at = 1 }
             if !p.git_compare && p.changes_seen_ready && p.page.changed is .Some(_) {

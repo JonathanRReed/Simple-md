@@ -112,6 +112,26 @@ def other(s, replace, saved=True, seen=False):
     assert text == ("ABbase\ntheirs\n" if saved else "Bbase\ntheirs\n") or (s.drafts() and code), (code, text, said, s.left())
 
 
+def reading(s, replace):
+    """A note that is only being read. The page has their words within four seconds, and an unchanged note is not read again."""
+    def writes():
+        text = s.real.read_text()+"theirs\n"
+        if replace:
+            (s.back/"o.tmp").write_text(text)
+            os.replace(s.back/"o.tmp", s.real)
+        else:
+            s.real.write_text(text)
+    code, said = s.play(f"open {s.note}", "reader-idle", "say-reads", writes, "stay 4500", "say-reads", writes, "behind", "in-front", "stay 1000", "say-reads", "stay 9000", "say-reads", "menu 7", "quit?")
+    shown, now = [], []
+    for x in said:
+        if x.startswith("read "):
+            now.append(x.split("[", 1)[1][:-1].replace("␊", "\n"))
+        elif x == "reads done":
+            shown.append(now)
+            now = []
+    assert code == 0 and shown[1:] == [["base\ntheirs\n"], ["base\ntheirs\ntheirs\n"], []], (code, shown, said)
+
+
 def move(s):
     """A move takes the note along. A file that somebody has just put there stays, though this computer still thinks the name is free."""
     there, real = s.at/"moved.md", s.back/"moved.md"
@@ -186,7 +206,7 @@ def silent(s):
 
 cases = [("saves", saves), ("written into with the same length", same_length), ("written into by another", lambda s: other(s, False)), ("replaced by another", lambda s: other(s, True)),
          ("written into before our first save", lambda s: other(s, False, False)), ("replaced before our first save", lambda s: other(s, True, False)),
-         ("written into while both have it open", lambda s: other(s, False, False, True)), ("moved", move), ("other capitals", capitals), ("changed at any moment of a save", during)]
+         ("written into while both have it open", lambda s: other(s, False, False, True)), ("read, written into", lambda s: reading(s, False)), ("read, replaced", lambda s: reading(s, True)), ("moved", move), ("other capitals", capitals), ("changed at any moment of a save", during)]
 if program:
     cases.append(("a silent server", silent))
 cases = [c for c in cases if os.environ.get("SHARE_CASE", "") in c[0]]*int(os.environ.get("SHARE_TIMES", "1"))

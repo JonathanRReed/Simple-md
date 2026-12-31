@@ -210,6 +210,24 @@ priv fn preview(pane: u64, turn: u64, path: str, measures: page.Measures, out: s
     tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: .Some(move tree), read: .Some(read), part: true, id, problem: .None, photo: .None }, out)
 }
 
+/// A note with NUL characters in it, as a crash can leave one behind, with one mark for every row of them.
+/// None when the rest isn't words either.
+fn words_around_zeros(d: [u8]) -> Option<Vec<u8>> {
+    let out = Vec.with_capacity<u8>(d.len())
+    let words = false
+    for i in 0..d.len() {
+        let b = d[i]
+        if b == 0 {
+            if i == 0 || d[i-1] != 0 { out.push_bytes("\u{FFFD}") }
+            continue
+        }
+        if b < 32 && (b < 9 || b > 13) && b != 27 { return .None }
+        if b > 32 { words = true }
+        out.push(b)
+    }
+    if words && std.bytes.is_valid_utf8(out) { .Some(move out) } else { .None }
+}
+
 priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity>, out: std.sync.Channel<News>) needs { store.Disk, store.Native, Bell, std.tasks.Tasks } {
     if know is .None { preview(pane, turn, path, measures, out) }
     let file = match try store.open(path) {
@@ -226,9 +244,12 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
     }
     // CoreText needs valid scalars. This copy is for display only. The editor
     // always opens the original bytes, which the session rejects if damaged.
-    if bytes.contains(0) { return failed(pane, turn, path, .Binary, out) }
-    let damaged = !std.bytes.is_valid_utf8(bytes)
-    if damaged { bytes = std.bytes.of_str(std.text.from_utf8_lossy(bytes)) }
+    let zeros = bytes.contains(0)
+    if zeros {
+        bytes = words_around_zeros(bytes) ?? { return failed(pane, turn, path, .Binary, out) }
+    }
+    let damaged = zeros || !std.bytes.is_valid_utf8(bytes)
+    if damaged && !zeros { bytes = std.bytes.of_str(std.text.from_utf8_lossy(bytes)) }
     let doc = match try text.Document.open(move bytes, text.Options {}) {
         .Ok(d) => move d
         .Err(_) => return failed(pane, turn, path, .Huge, out)

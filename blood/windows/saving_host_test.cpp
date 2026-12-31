@@ -13,6 +13,9 @@ static void post(int kind, int32_t, u64) {
     if (kind == 5) InterlockedIncrement(&posted_events);
 }
 
+extern "C" u64 smd_look(int32_t, const char *, size_t, const void *, void (*)(int32_t)) { return 4000; }
+extern "C" void smd_look_away(int32_t) {}
+
 static wstring picked_folder, picked_name, picked_filter, picked_ending;
 static BOOL fake_save_name(OPENFILENAMEW *p) {
     picked_folder = p->lpstrInitialDir ? p->lpstrInitialDir : L"";

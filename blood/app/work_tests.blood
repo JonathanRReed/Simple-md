@@ -48,3 +48,13 @@ test "a thousand separate small edits survive undo and redo with the app default
     }
     assert !doc.can_redo() && source_string(doc.text(),5,1005)=="ab".repeat(500)
 }
+
+fn shown(d: [u8]) -> str { if words_around_zeros(d) is .Some(x) { std.text.from_utf8_lossy(x) } else { "refused" } }
+
+test "a note with NUL characters shows its words, and binary data doesn't" {
+    assert shown(b"# North\n\nA\0B \xC3\xA9\n\0\0\0\0")=="# North\n\nA\u{FFFD}B \u{E9}\n\u{FFFD}"
+    assert shown(b"\0")=="refused" && shown(b"\0\n \0")=="refused"
+    assert shown(b"\0\x01\x02")=="refused" && shown(b"words \xFF\0")=="refused"
+    // A NUL inside a letter leaves two halves that are no words.
+    assert shown(b"a\xC3\0\xA9")=="refused"
+}

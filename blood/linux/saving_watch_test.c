@@ -23,6 +23,9 @@ void sm_frame(uint64_t host, float *out, size_t n) {}
 // The folders here are local, so their disk always answers.
 int smd_answers(const char *path, size_t n, int whole) { (void)path; (void)n; (void)whole; return 1; }
 void smd_let_go(int fd) { close(fd); }
+int smd_silent(const char *path, size_t n) { (void)path; (void)n; return 0; }
+uint64_t smd_look(int32_t id, const char *path, size_t n, const void *known, void (*changed)(int32_t)) { (void)id; (void)path; (void)n; (void)known; (void)changed; return 4000; }
+void smd_look_away(int32_t id) { (void)id; }
 
 #include "../app/linux/saving.inc"
 

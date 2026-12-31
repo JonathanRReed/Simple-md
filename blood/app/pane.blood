@@ -119,6 +119,11 @@ pub struct Pane {
     /// When the last write is long enough ago, and when the first write came that has not been read.
     quiet_at: u64 = 0
     unread_since: u64 = 0
+    /// Why a change can stay unnoticed, from `Mac.watch`, and when to look at the file ourselves.
+    unsure: i32 = 0
+    look_at: u64 = 0
+    on_screen: bool = false
+    in_front: bool = false
     /// The read that is running started while the file was still being written.
     early: bool = false
     pub buttons: Vec<Press>
@@ -152,7 +157,6 @@ pub struct Pane {
     settle_id: Option<store.Identity> = .None
     settle_bytes: Vec<u8> = []
     settle_at: u64 = 0
-    follow_poll_at: u64 = 0
     watch_retry_at: u64 = 0
     watch_delay_ms: u64 = 0
     following: bool = false

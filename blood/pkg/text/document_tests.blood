@@ -324,3 +324,55 @@ test "wide random edits cut through a tall tree" (seed: u64) {
     }
     d.close()
 }
+
+/// The bytes of a document as a string.
+fn whole(d: Document) -> str {
+    let out: Vec<u8> = []
+    d.text().read_file() { part => out.push_bytes(part) }
+    std.text.from_utf8_lossy(out)
+}
+
+fn swap_words(mut d: Document, from: u64, to: u64, words: str) { assert (try d.replace(from, to, words)) is .Ok(_) }
+
+test "the newest undo and the newest redo stay when one step alone is over the limit" {
+    // Each of the three big steps is over the limit alone: words put in, words taken out, words replaced.
+    let big = "0123456789".repeat(300)
+    let doc = Document.open(bytes_of("start"), Options { history_bytes: 1000 })?
+    let states: Vec<str> = [whole(doc)]
+    for i in 0..30 { swap_words(mut doc, 0, 0, "a$i "); states.push(whole(doc)) }
+    swap_words(mut doc, 3, 3, big)
+    states.push(whole(doc))
+    swap_words(mut doc, 3, 3+big.len(), "")
+    states.push(whole(doc))
+    swap_words(mut doc, 0, doc.text().len(), big.repeat(2))
+    states.push(whole(doc))
+    let last = states.len()-1
+    // Only the newest is left, and going back and forth never loses it.
+    for _ in 0..3 {
+        assert doc.can_undo()
+        let _ = doc.undo()
+        assert whole(doc) == states[last-1]
+        assert !doc.can_undo() && doc.can_redo()
+        let _ = doc.redo()
+        assert whole(doc) == states[last]
+        assert !doc.can_redo()
+    }
+    // Small steps after it push the big one out, and there is something to undo at every moment.
+    for i in 0..40 {
+        let was = whole(doc)
+        swap_words(mut doc, 0, 0, "b$i ")
+        let now = whole(doc)
+        assert doc.undo() is .Some(_)
+        assert whole(doc) == was
+        assert doc.redo() is .Some(_)
+        assert whole(doc) == now
+    }
+    // Taking back many steps keeps all of them for redo.
+    let end = whole(doc)
+    let n: u64 = 0
+    while doc.undo() is .Some(_) { n += 1 }
+    assert n >= 2
+    for _ in 0..n { assert doc.redo() is .Some(_) }
+    assert whole(doc) == end
+    doc.close()
+}

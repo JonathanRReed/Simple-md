@@ -122,6 +122,29 @@ test "local open nodes match the complete segment walk across page and container
     assert t.open_at(raw.len()+1) == open_across_segments(t,raw.len()+1)
 }
 
+test "a walk over the segments nearby finds what a walk over all of them finds" {
+    let raw = "- loose far below\n"
+    for i in 0u64..700 { raw.push("- item $i with some more words to it\n  > quoted $i\n") }
+    raw.push("\n- the blank line before this one makes it loose\n\nAfter.\n\n")
+    for i in 0u64..900 {
+        raw.push("## Title $i\n\nAn [address](a) and **bold** in a sentence.\n\n")
+        if i % 35 == 0 { raw.push("> - a\n> - b\n>\n>   end\n\n```\n${"code\n".repeat(if i%70==0 { 3000 } else { 2 })}```\n\n1. x\n   - y\n   - z\n\n     w\n") }
+    }
+    for modern in [true, false] {
+        let t = parse(raw, if modern { Options.for_path("a.mdx") } else { Options.github() })
+        defer t.close()
+        let at = 0u64
+        while at <= raw.len()+7 {
+            assert open_across_segments(t, at) == open_in(Nearby { list: share_segments(t), from: 0 }, at)
+            assert t.nodes_around(at) == nodes_in(Nearby { list: share_segments(t), from: 0 }, at)
+            at += 97
+        }
+    }
+    let none = parse("", Options.github())
+    defer none.close()
+    assert none.nodes_around(0).is_empty() && none.open_at(1).is_empty()
+}
+
 test "shown text clips a packed cell to the selected bytes" {
     let raw = "|a|b|\n|-|-|\n|abcdefgh|second|\n"
     let tree = parse(raw, Options.github())

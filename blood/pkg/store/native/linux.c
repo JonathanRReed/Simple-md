@@ -6,6 +6,7 @@
 #include <sys/ioctl.h>
 #include <sys/file.h>
 #include <sys/random.h>
+#include <sys/sysmacros.h>
 #include <linux/fs.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -192,6 +193,50 @@ static int open_on_server(const char *p, int flags) {
     posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     return fd;
 }
+
+// Whether this drive tells nobody here what another computer does on it: SMB, NFS, 9P, AFS, Ceph,
+// shared folders of a virtual machine, and FUSE unless a disk of this computer is behind it.
+static int silent_type(struct statfs fs, dev_t device) {
+    switch ((uint32_t)fs.f_type) {
+        case 0x6969: case 0x01021997: case 0x5346414F: case 0x73757245: case 0x00C36400: case 0x786F4256: case 0xBACBACBC: return 1;
+        case 0x65735546: return !major(device);
+    }
+    return share_type(fs);
+}
+int smd_silent(const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct statfs fs;
+    struct stat st;
+    if (!path(p, s, n)) return 0;
+    if (!statfs(p, &fs) && !stat(p, &st)) return silent_type(fs, st.st_dev);
+    char *last = strrchr(p, '/');
+    if (!last) return 0;
+    last[last == p] = 0;
+    return !statfs(p, &fs) && !stat(p, &st) && silent_type(fs, st.st_dev);
+}
+
+// The note as the drive has it now, all zeros if it is not there. 0 if the drive does not say.
+// Opening asks an SMB or NFS server. Anywhere else an open could fetch the text of a note from the cloud.
+static int look_at(const char *p, Identity *now) {
+    struct statfs fs;
+    struct stat st;
+    struct statx fresh;
+    int known = !statfs(p, &fs), share = known && share_type(fs), failed;
+    if (share || (known && fs.f_type == 0x6969)) {
+        int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY, fd = share ? open_on_server(p, flags) : open_note(p, flags);
+        failed = fd < 0 || fstat(fd, &st);
+        int e = errno;
+        if (fd >= 0) close(fd);
+        errno = e;
+    } else {
+        statx(AT_FDCWD, p, AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &fresh);
+        failed = stat(p, &st);
+    }
+    if (failed) return errno == ENOENT || errno == ENOTDIR;
+    if (S_ISREG(st.st_mode)) *now = identity(st, 0);
+    return 1;
+}
+#include "looks.h"
 
 #define FOLLOW_NAME 2
 

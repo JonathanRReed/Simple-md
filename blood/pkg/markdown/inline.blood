@@ -71,6 +71,8 @@ priv struct Inline {
     no_math: u64
     /// The start of the current line.
     line: u64
+    /// Where the last MDX tag or expression ends.
+    tagged: u64
     /// Labels that were looked up, found or not.
     wanted: Vec<u64>
     links: Vec<u32>
@@ -83,7 +85,7 @@ priv struct Inline {
 priv fn new_inline() -> Inline {
     Inline {
         events: [], spare: [], runs: [], last_run: NONE, brackets: [], spent: 0, ticks: [], ticks_known: false,
-        no_comment: false, no_process: false, no_declaration: false, no_cdata: false, mail: false, raw_code: 0, no_math: 0, line: 0,
+        no_comment: false, no_process: false, no_declaration: false, no_cdata: false, mail: false, raw_code: 0, no_math: 0, line: 0, tagged: 0,
         wanted: [], links: [], defs: [], text: std.bytes.Bytes.new(), places: [],
     }
 }
@@ -191,6 +193,7 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
     x.raw_code = 0
     x.no_math = 0
     x.line = from
+    x.tagged = 0
     let d = t[0..to]
     let i = if o.mdx { from } else { next_stop(t, from, to) }
     let flow = false
@@ -205,6 +208,7 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
                 }
                 add_bytes(mut x,if end==0 { MDX_ERROR } else { kind },i,last)
                 flow = i==x.line
+                x.tagged = last
                 i = last
                 continue
             }
@@ -248,7 +252,8 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
 }
 
 priv fn read_break(mut x: Inline, d: [u8], i: u64, o: Options) -> u64 {
-    let text_end = trim_end(d, x.line, i, o.modern)
+    // An unfinished MDX tag has the spaces after it already.
+    let text_end = trim_end(d, std.num.max(x.line, x.tagged), i, o.modern)
     add_bytes(mut x, SPACE, text_end, i)
     let hard = i >= x.line + 2 && d[i - 1] == ' ' && d[i - 2] == ' '
     let next = skip_eol(d, i)
