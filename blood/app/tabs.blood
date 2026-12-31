@@ -116,8 +116,8 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         let host = d.panes[k].host
         let group=d.tab_indices(host)
         if d.panes[k].picker.kind==TAB_LIST {
-            let tabs=d.sidebar_tabs(host)
-            let active=d.panes[k].id
+            let tabs=d.sidebar_tabs(k)
+            let active=d.panes[k].focused_id()
             d.panes[k].picker.update_tabs(move tabs,active)
             d.panes[k].dirty=true
         }
@@ -336,6 +336,10 @@ fn Desk.remember_tabs(mut d: Desk) needs { std.sys.Fs, Mac } {
             for p in d.panes {
                 if p.host!=group.host || !page.absolute(p.path) || !p.editor.authorized ||
                     p.path.contains("\n") || p.path.contains("\r") { continue }
+                if group.split.id==p.id {
+                    state.push(if group.split.stacked { "stacked" } else { "across" })
+                    state.push(if group.split.focused { " focused\n" } else { " other\n" })
+                }
                 state.push(if p.selected { "selected " } else { "tab " })
                 state.push("${p.path}\n")
             }
@@ -349,13 +353,24 @@ fn Desk.restore_tabs(mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.sys.E
     let state = std.text.from_utf8(bytes.view_of().to_vec()) ?? { return }
     let host = 0u64
     let selected = 0u64
+    let mode=""
+    let peer=0u64
+    let layout=""
     for line in state.lines() {
         if line == "window" {
-            if d.pane_of(selected,0) is .Some(k) { d.select_tab(k) }
+            d.restore_selection(selected,peer,layout)
             host = 0
             selected = 0
+            peer=0
+            mode=""
             continue
         }
+        // The marker applies only to the next regular tab. It never opens a path.
+        if line=="stacked focused" || line=="stacked other" || line=="across focused" || line=="across other" {
+            mode=line.clone()
+            continue
+        }
+        let marker=std.mem.take(mut mode)
         let (tag,raw) = cut(line,32)
         let path=stored_path(raw)
         if (tag!="tab" && tag!="selected") || !page.absolute(path) || path.contains("\u{0}") { continue }
@@ -369,8 +384,21 @@ fn Desk.restore_tabs(mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.sys.E
         // Only files the person opened are recorded.
         d.panes[k].editor.authorized = true
         if tag=="selected" { selected = id }
+        if tag=="tab" && marker!="" { peer=id; layout=marker }
     }
-    if d.pane_of(selected,0) is .Some(k) { d.select_tab(k) }
+    d.restore_selection(selected,peer,layout)
+}
+
+priv fn Desk.restore_selection(mut d:Desk,selected:u64,peer:u64,layout:str) needs { ui.WindowHost, Mac, page.Shaper } {
+    if selected==0 { return }
+    let k=d.pane_of(selected,0) ?? { return }
+    d.select_tab(k)
+    if peer==0 { return }
+    d.panes[k].split.pending=peer
+    d.panes[k].split.restore_focus=layout.ends_with(" focused")
+    d.panes[k].split.stacked=layout.starts_with("stacked ")
+    d.panes[k].split.ratio=d.office.settings.across
+    d.panes[k].split.vertical=d.office.settings.stacked
 }
 
 /// Match the strip without changing the order stored for the window.
@@ -439,7 +467,7 @@ fn Desk.restore_sidebar(mut d: Desk,papers: Vec<Paper>) needs { Mac } {
     for k in 0..d.panes.len() {
         let p: view Pane=d.panes[k]
         if !p.selected { continue }
-        if p.ready && p.split.id==0 && p.picker.kind==0 && !p.outline.open && !p.find.open && !p.zen {
+        if p.ready && p.picker.kind==0 && !p.outline.open && !p.find.open && !p.zen {
             d.pick(k,TAB_LIST,papers)
             d.panes[k].picker.focus=false
             Mac.picker(d.panes[k].host,0)
@@ -574,7 +602,8 @@ fn Desk.finish_pin_launch(mut d: Desk) needs { Mac,ui.WindowHost,page.Shaper } {
     }
 }
 
-fn Desk.sidebar_tabs(d:Desk,host:u64) -> Vec<Choice> {
+fn Desk.sidebar_tabs(d:Desk,k:u64) -> Vec<Choice> {
+    let host=d.panes[k].host
     let items:Vec<Choice>=[]
     let group=d.tab_indices(host)
     let paths:Vec<Recent>=[]
@@ -593,8 +622,11 @@ fn Desk.sidebar_tabs(d:Desk,host:u64) -> Vec<Choice> {
         let duplicate=(counts.get(title) ?? 0)>1
         let folder=if duplicate { display_path(recent_folder(tab.path,paths)) } else { name_of(folder_of(tab.path)) }
         let hint=if tab.editor.edited { "Edited" } else if tab.pinned { "Pinned" } else { folder.clone() }
-        if duplicate && (tab.editor.edited || tab.pinned) { title="$folder · $title" }
-        items.push(Choice { title,hint,host:tab.id,path:tab.path.clone(),pinned:tab.pinned,edited:tab.editor.edited })
+        let pane=if d.panes[k].split.id==0 { "" }
+            else if tab.id==d.panes[k].id { if d.panes[k].stacked() { "Top" } else { "Left" } }
+            else if tab.id==d.panes[k].split.id { if d.panes[k].stacked() { "Bottom" } else { "Right" } } else { "" }
+        if duplicate && (tab.editor.edited || tab.pinned || pane!="") { title="$folder · $title" }
+        items.push(Choice { title,hint,pane,host:tab.id,path:tab.path.clone(),pinned:tab.pinned,edited:tab.editor.edited })
     }
     items
 }

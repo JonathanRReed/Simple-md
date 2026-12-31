@@ -1,6 +1,7 @@
 namespace app
 
 struct Choice {
+    pane: str = ""
     deleted: bool = false
     unavailable: bool = false
     pinned: bool = false
@@ -288,13 +289,12 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
     if kind == SIBLINGS && !d.menu_for(k).folders { return }
     let picker = Picker { kind, home:d.office.home.clone(), everywhere:d.office.scopes.get(d.panes[k].host) ?? d.office.settings.prefs.everywhere }
     if kind==TAB_LIST {
-        if d.panes[k].split.id!=0 { return }
         d.panes[k].outline=Outline {}
         d.panes[k].close_find()
         picker.docked=true
         picker.width=d.office.settings.prefs.tab_width.to_f32()
         d.panes[k].sidebar=picker.width
-        picker.update_tabs(d.sidebar_tabs(d.panes[k].host),d.panes[k].id)
+        picker.update_tabs(d.sidebar_tabs(k),d.panes[k].focused_id())
     } else if kind == PALETTE {
         picker.revision = d.panes[k].revision
         for j in d.tab_indices(d.panes[k].host) {
@@ -561,10 +561,26 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             }
             d.panes[k].dismiss_picker()
             if d.pane_of(item.host,0) is .Some(j) {
-                d.select_tab(j)
-                d.pick(j,TAB_LIST,papers)
+                // A third note replaces the focused reader. An editing tab
+                // needs its own full view and keeps its cursor there.
+                if j!=k && !d.panes[k].split.right.is_empty() && item.host!=d.panes[k].split.id &&
+                    d.panes[j].ready && !d.panes[j].part && d.panes[j].editor.client==0 && d.panes[j].split.id==0 {
+                    if d.panes[k].split.focused {
+                        d.panes[k].split.clear()
+                        d.panes[k].split.id=item.host
+                        d.panes[k].split.focused=true
+                        d.panes[k].tab_changed=true
+                    } else {
+                        let split=std.mem.replace(mut d.panes[k].split,Split {})
+                        d.panes[j].split=move split
+                        d.panes[j].tab_changed=true
+                        d.select_tab(j)
+                    }
+                } else { d.choose_tab(j) }
+                let owner=d.pane_of(0,host) ?? { return }
+                d.pick(owner,TAB_LIST,papers)
                 if ev.kind==4 && (ev.mods>>16)&3==0 && picker.query=="" {
-                    d.panes[j].picker.tab_drag=TabDrag { source:item.host,y:ev.b.to_f32()/16.0 }
+                    d.panes[owner].picker.tab_drag=TabDrag { source:item.host,y:ev.b.to_f32()/16.0 }
                 }
             }
             return
@@ -703,8 +719,13 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
             continue
         }
         let right = r.x+r.w-18.0
+        if item.pane!="" {
+            let width=s.measure_hint(item.pane,muted)
+            let _=s.say(item.pane,right-width,y+20.0,CAPTION,400,muted,row,true)
+            right-=width+INSET
+        }
         let redundant_heading = grouped && item.heading && item.hint == "Heading"
-        let hint = if p.kind == SIBLINGS || item.hint=="" || redundant_heading || (shared && !item.edited && !item.pinned) { 0.0 } else { std.num.min(135.0,r.w*0.33) }
+        let hint = if p.kind == SIBLINGS || item.hint=="" || redundant_heading || ((shared || item.pane!="") && !item.edited && !item.pinned) { 0.0 } else { std.num.min(135.0,r.w*0.33) }
         let icon = if item.folder { "folder" } else if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }
         let marked = p.kind==PALETTE || p.kind==QUICK || p.kind==SIBLINGS
         let group = if item.heading { "Headings" } else if p.kind==PALETTE && item.host!=0 { "Open Tabs" } else if item.path=="" { "Commands" }

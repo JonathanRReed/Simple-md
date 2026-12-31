@@ -1,0 +1,57 @@
+/// Blank lines separate the passages used to keep a reader's place.
+namespace text
+
+pub const PASSAGE_INDEX_LIMIT:u64=524_288
+
+pub fn each_passage(data: [u8], visit: |u64,u64| -> ()) {
+    let i: u64 = 0
+    let n = data.len()
+    while i < n {
+        while i < n && (data[i] == 10 || data[i] == 13 || data[i] == 32 || data[i] == 9) { i += 1 }
+        if i >= n { break }
+        let start = i
+        while i < n {
+            if data[i] == 10 {
+                let j = i + 1
+                while j < n && (data[j] == 32 || data[j] == 9 || data[j] == 13) { j += 1 }
+                if j < n && data[j] == 10 { break }
+            }
+            i += 1
+        }
+        let end = i
+        while end > start && (data[end - 1] == 10 || data[end - 1] == 13 || data[end - 1] == 32 || data[end - 1] == 9) { end -= 1 }
+        if end > start { visit(start,end) }
+    }
+}
+
+// An offset fits in 32 bits (MAX_BYTES). The upper half is a lookup
+// key only. Never move the reader without comparing the actual bytes.
+priv fn passage_key(bytes:[u8]) -> u64 {
+    let h=14695981039346656037u64
+    for b in bytes { h=(h ^ b.to_u64()).wrapping_mul(1099511628211u64) }
+    h << 32
+}
+
+/// Large replacements are indexed by the file reader before delivery.
+/// Small notes keep the cheaper direct search.
+pub fn passage_index(bytes:[u8]) -> Vec<u64> {
+    let entries:Vec<u64>=[]
+    if bytes.len()<=PASSAGE_INDEX_LIMIT { return entries }
+    each_passage(bytes) { a,b => entries.push(passage_key(bytes[a..b]) | a) }
+    entries.sort()
+    entries
+}
+
+pub fn find_passage(entries:[u64], now:Content, needle:[u8]) -> Option<u64> {
+    let key=passage_key(needle)
+    let lo=0u64
+    let hi=entries.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if entries[mid]<key { lo=mid+1 } else { hi=mid }
+    }
+    if lo>=entries.len() || entries[lo]>>32!=key>>32 { return .None }
+    if lo+1<entries.len() && entries[lo+1]>>32==key>>32 { return .None }
+    let at=entries[lo]&0xFFFF_FFFF
+    if at+needle.len()<=now.len() && std.bytes.eq(now.bytes(at,at+needle.len()),needle) { .Some(at) } else { .None }
+}

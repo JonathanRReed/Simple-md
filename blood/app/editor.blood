@@ -704,7 +704,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.dismiss_removal()
                 if p.editor.client == 0 && p.following { p.jump(true) }
                 else if p.editor.client == 0 {
-                    if moved_place(old.text(),s.text(),place.0) is .Some(at) {
+                    if moved_place(old.text(),s.text(),place.0,u.passages) is .Some(at) {
                         p.page.go(s.tree(),s.text(),at,place.1)
                     } else { p.page.scroll_to(scroll) }
                 }

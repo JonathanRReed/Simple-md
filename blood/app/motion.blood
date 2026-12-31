@@ -196,6 +196,7 @@ fn Pane.panel_motion(mut p:Pane) {
         let g=if side { p.motion.side_size } else { p.motion.split_size }
         if g.duration==0 { continue }
         let stacked=!side && p.motion.stacked
+        let left=p.left()
         let all=box(0.0,p.top,p.w,p.h-p.top)
         let end=if stacked { p.motion.bottom } else { p.w }
         let edge=if side { g.current } else { end-g.current }
@@ -205,7 +206,7 @@ fn Pane.panel_motion(mut p:Pane) {
             for q in mut p.stage.quads {
                 let r=std.simd.f32x4.to_array(q.rect)
                 // Hide the stationary divider until the reveal reaches it.
-                if (stacked && r[1]==limit-1.0 && r[3]==1.0 && r[2]==p.w) ||
+                if (stacked && r[1]==limit-1.0 && r[3]==1.0 && r[2]==p.w-left) ||
                     (!stacked && !side && r[0]==limit && r[2]<=2.0 && r[3]>=height-1.0) {
                     q.clip=std.simd.f32x4.from_array(NOWHERE)
                 } else { q.clip=panel_clip(q.clip,side,stacked,edge,limit) }
@@ -216,12 +217,12 @@ fn Pane.panel_motion(mut p:Pane) {
         } else {
             // Only an inert frame leaves. A click or key already reaches
             // the expanded page underneath.
-            let shade=if stacked { box(0.0,edge,p.w,g.current) }
+            let shade=if stacked { box(left,edge,p.w-left,g.current) }
                 else { box(if side { 0.0 } else { edge },p.top,g.current,all.h) }
             p.stage.opacity=if side { p.motion.side.opacity } else { p.motion.split.opacity }
             p.stage.quad(plain(shade,all,page.solid(frame_color(p.theme),255),0,0.0),true)
         }
-        let rule=if stacked { box(0.0,edge-1.0,p.w,1.0) }
+        let rule=if stacked { box(left,edge-1.0,p.w-left,1.0) }
             else { box(if side { edge-1.0 } else { edge },p.top,1.0,all.h) }
         p.stage.quad(plain(rule,all,page.solid(p.theme.rule,255),0,0.0),true)
         p.stage.opacity=255
