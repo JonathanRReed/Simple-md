@@ -4,6 +4,7 @@
 void sm_wake(void) {}
 uint64_t sm_key(void) { return 1; }
 void sml_refresh(uint64_t host) {}
+uint64_t sml_xid(uint64_t host) { return 0; }
 uint64_t blood_ui_clipboard_read(uint64_t host,uint8_t *data,uint64_t n) { return 0; }
 uint64_t blood_ui_clipboard_write(uint64_t host,const uint8_t *data,uint64_t n) { return 0; }
 #ifndef BEFORE
