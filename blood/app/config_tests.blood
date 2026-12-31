@@ -209,10 +209,12 @@ test "config reports every invalid line with its line number and keeps one paper
     let has_image_folder = false
     let has_remote_images = false
     let image_keys = 0u64
-    // FMT-112 & CFG-86: verify the complete 40-key inventory has unique names, one paper key, and image-folder.
-    assert KEYS.len() == 40
+    // FMT-112 & CFG-86: check the complete inventory, including the shortcut preference.
+    assert KEYS.len() == 41
+    let has_return_tabs = false
     for i in 0..KEYS.len() {
         let key = KEYS[i]
+        if key == "sidebar-return-to-top" { has_return_tabs = true }
         if key.contains("paper") { paper_keys += 1 }
         if key == "paper-size" { has_paper = true }
         if key.contains("image") { image_keys += 1 }
@@ -220,6 +222,7 @@ test "config reports every invalid line with its line number and keeps one paper
         if key == "remote-images" { has_remote_images = true }
         for j in 0..i { assert KEYS[i] != KEYS[j] }
     }
+    assert has_return_tabs
     assert paper_keys == 1 && has_paper
     assert image_keys == 2 && has_image_folder && has_remote_images
 }
