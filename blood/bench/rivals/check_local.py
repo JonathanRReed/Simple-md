@@ -378,6 +378,7 @@ class Local(unittest.TestCase):
                 self.assertEqual(local.unsafe_proof(home, dict(changed=[name+'/Data']), set()), name != left)
             owners = homes.owner_roots(home, set())
             self.assertIn('Library/Containers/com.zettlr.app', owners)
+            self.assertEqual(homes.private_files([str(home/'Library/Caches/Code')],home,home/'run',owners),[])
             self.assertNotIn(left, owners)
             self.assertEqual(homes.private_files([str(home/left/'Data/x')],home,home/'run',owners),[])
             self.assertEqual(len(homes.private_files([str(home/'Library/Caches/Code/x')],home,home/'run',owners)),1)
@@ -653,6 +654,20 @@ class Local(unittest.TestCase):
             self.assertEqual([c.args[0] for c in run.call_args_list],
                              [['pluginkit', '-r', part], [homes.REGISTER, '-u', plugin],
                               [homes.REGISTER,'-u',helper], [homes.REGISTER, '-u', app]])
+
+    def test_owner_container(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            path = home/'Library/Containers/com.zettlr.app'
+            path.mkdir(parents=True)
+            before = {'zettlr':homes.snapshot(home,'zettlr')}
+            start = time.time_ns()
+            (path/'file').touch()
+            after = {'zettlr':homes.snapshot(home,'zettlr')}
+            for baseline in (before, {'zettlr':{}}):
+                changes = homes.unexplained(home,baseline,after,{'zettlr':[(start,time.time_ns())]},
+                                             {'zettlr':[str(path)]})
+                self.assertIn(str(path),[n for _,_,n in changes])
 
     def test_declared_containers(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -65,9 +65,11 @@ def unpack(directory, artifact, app, info):
 
 
 def unsafe_proof(home, check, back):
-    """Only changes count. The hosted trace also lists what every other program there opened.
-    What an app itself opens is looked at here, at its first launch of every note."""
     owners = homes.owner_roots(home, back)
+    # A listing of the root itself does not establish that a file in it was read.
+    if any(n.casefold().startswith(root.casefold()+'/') for n in check.get('opened_by_app', [])
+           for root in owners):
+        return True
     return any(homes.in_tree(n, owners) or ((home/n).exists() and n not in back and not homes.in_tree(n, homes.LEFT))
                for n in check.get('changed', []))
 
@@ -104,13 +106,15 @@ def prepare_local(directory, artifact, rehearsal=False):
             info['error'] = 'shares its settings with the installed app'
         elif lib.VIEWS.get(app, app) in unsafe:
             info.setdefault('error', 'uses existing app data or changes files that would not be put back')
-        elif proof.get('outcome') != 'ok' or proof.get('second_start') != 'ok' or not proof.get('traced') or not proof.get('picture') or 'changed' not in proof:
+        elif proof.get('outcome') != 'ok' or proof.get('second_start') != 'ok' or not proof.get('traced') or not proof.get('picture') or 'changed' not in proof or 'opened_by_app' not in proof:
             info.setdefault('error', 'home folder or window check did not pass')
         if app in lib.VIEWS and 'error' in apps[lib.VIEWS[app]]:
             info.setdefault('error', 'base app did not pass preparation')
         if info.get('error'):
             print(app, info['error'])
-    save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps, diary=film,
+    checks = {app:{k:proof.get(k,[]) for k in ('opened_by_app','opened_data','unproven','changed')}
+              for app,proof in report['checks'].items()}
+    save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps, diary=film, checks=checks,
                                      owners=sorted(homes.owner_roots(home, back))))
 
 
