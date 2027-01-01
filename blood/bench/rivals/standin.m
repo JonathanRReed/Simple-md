@@ -1,5 +1,5 @@
 // A small stand-in for the real apps, for trying measure.m and rounds.py. Never comes forward.
-//   standin KIND DELAY_MS MB FILE    KIND: text, web, never, dialog, licence, busy
+//   standin KIND DELAY_MS MB FILE    KIND: text, web, never, dialog, licence, busy, delay, chrome, split, hold, release, helper
 //   standin FILE                     an NSDocument app: AppKit opens FILE. Does it without document types?
 #import <Cocoa/Cocoa.h>
 static NSString *contents(const char *path) {
@@ -14,6 +14,49 @@ static NSString *standinText(NSString *kind, NSString *note) {
 
 #ifndef HEADLESS
 #import <WebKit/WebKit.h>
+#include <spawn.h>
+#include <sys/mman.h>
+
+static void mark(const char *event) {
+    double stamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1e6;
+    NSString *path = [@(getenv("HOME")) stringByAppendingPathComponent:@"paint"];
+    FILE *log = fopen(path.fileSystemRepresentation, "a");
+    if (!log) exit(3);
+    fprintf(log, "%s %.3f\n", event, stamp);
+    fclose(log);
+}
+
+@interface Paint : NSView
+@property NSString *kind;
+@property BOOL ready, logged;
+@end
+@implementation Paint
+- (void)drawRect:(NSRect)rect {
+    [NSColor.whiteColor setFill];
+    NSRectFill(rect);
+    NSDictionary *style = @{NSFontAttributeName: [NSFont systemFontOfSize:14],
+                            NSForegroundColorAttributeName: NSColor.blackColor};
+    if ([_kind isEqual:@"chrome"]) {
+        [@"note.md > Sunflower by the water" drawAtPoint:NSMakePoint(12, 275) withAttributes:style];
+        [@"Unrelated note" drawAtPoint:NSMakePoint(12, 208) withAttributes:style];
+        [@"A flower grows near the bank." drawAtPoint:NSMakePoint(12, 170) withAttributes:style];
+    } else if (_ready) {
+        for (int i = 0; i < ([_kind isEqual:@"split"] ? 2 : 1); i++) {
+            [@"Sunflower by the water" drawAtPoint:NSMakePoint(8+210*i, 208) withAttributes:style];
+            [@"A flower grows near the bank." drawAtPoint:NSMakePoint(8+210*i, 175) withAttributes:style];
+        }
+        if (!_logged) { _logged = YES; mark("paint"); }
+    }
+}
+@end
+
+static void *hold(size_t n) {
+    if (!n) return NULL;
+    void *p = mmap(NULL, n, PROT_READ|PROT_WRITE, MAP_ANON|MAP_PRIVATE, -1, 0);
+    if (p == MAP_FAILED) exit(3);
+    arc4random_buf(p, n); // Touch every page and keep the allocation incompressible.
+    return p;
+}
 static NSWindow *window(NSString *title, NSView *v, CGFloat x) {
     static NSMutableArray *kept; if (!kept) kept = [NSMutableArray new];
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(x, 60, 420, 300) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
@@ -31,12 +74,51 @@ static NSView *text(NSString *s) {
 @end
 int main(int argc, char **argv) { @autoreleasepool {
     if (strcmp(getenv("RUNNER_ENVIRONMENT") ?: "", "github-hosted")) return 2;
+    if (!strcmp(argv[1], "child")) {
+        hold((size_t)atoi(argv[2]) << 20);
+        // Keep one helper busy through the earliest possible quiet sample.
+        uint64_t stop = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 6*NSEC_PER_SEC;
+        while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < stop && getppid() == atoi(argv[3])) {}
+        if (getppid() != atoi(argv[3])) return 0;
+        mark("helper_idle");
+        while (getppid() == atoi(argv[3])) sleep(1);
+        return 0;
+    }
     BOOL document = argv[1][0] == '/';
     NSString *kind = @(argv[1]), *note = contents(document ? argv[1] : argv[4]);
-    size_t n = (size_t)(document ? 0 : atoi(argv[3])) << 20; char *fill = malloc(n + 1); for (size_t i = 0; i < n; i += 4096) fill[i] = i >> 12 | 1;
+    size_t n = (size_t)(document ? 0 : atoi(argv[3])) << 20;
+    if ([kind isEqual:@"helper"]) {
+        char parent[32];
+        snprintf(parent, sizeof parent, "%d", getpid());
+        char *args[] = {argv[0], "child", argv[3], parent, NULL};
+        pid_t child;
+        extern char **environ;
+        if (posix_spawn(&child, argv[0], NULL, NULL, args, environ)) return 3;
+        n = 0;
+    }
+    void *fill = hold(n);
     [NSApplication sharedApplication]; NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
     [NSUserDefaults.standardUserDefaults setObject:@"here" forKey:@"where"];
     if (document) { [NSDocumentController sharedDocumentController]; [NSApp run]; }
+    if ([@[@"delay", @"chrome", @"split", @"hold", @"release", @"helper"] containsObject:kind]) {
+        Paint *view = [Paint new];
+        view.kind = kind;
+        NSWindow *w = window([kind isEqual:@"chrome"] ? @"Sunflower by the water" : @"note", view, 60);
+        [w display];
+        mark("window");
+        dispatch_after(dispatch_time(0, atoi(argv[2]) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            view.ready = YES;
+            [view display];
+            if ([kind isEqual:@"release"]) {
+                dispatch_after(dispatch_time(0, 2*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                    if (munmap(fill, 100UL << 20)) exit(3);
+                    mark("release");
+                });
+            }
+        });
+        [NSApp run];
+        return 0;
+    }
     dispatch_after(dispatch_time(0, atoi(argv[2]) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         if ([kind isEqual:@"web"]) {
             WKWebView *v = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 420, 300)];

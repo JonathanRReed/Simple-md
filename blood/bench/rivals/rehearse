@@ -37,6 +37,7 @@ PYTHON
 else
     (cd "$here" && python3 -B local.py prepare "$D" --apart "$RUNNER_TEMP/apps" --diary-standins)
 fi
+(cd "$here" && python3 -B check_recorder.py "$D")
 export PERSON=1 ROUNDS=1 LOAD=12 CHECKS="window picker routes.py"
 for _ in $(seq 40); do "$H/compare-3/quiet" && break; sleep 30; done
 for minutes in 9 14 25 60 60; do
@@ -50,6 +51,16 @@ python3 -B - "$D/diary.json" <<'PYTHON'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d['rehearsal'] and len(d['runs']) == 44 and set(d['apps']) == {'standin-text', 'standin-leaf'}
+assert d['order'] == [[r[k] for k in ('round','kind','app','mode')] for r in d['runs']]
+for app in d['apps']:
+    assert sum(key[2] == app for key in d['order'][4::4]) == 5
+for row in d['runs']:
+    assert row['load_before'] == row['load'] and 'load_after' in row
+    if row['mode'] == 'word':
+        assert row['stream_ready'] and row['heading_count'] == 1 and 'previous_picture_ms' in row
+        assert 0 <= row['first_picture_ms'] - row['window_ms'] <= 3000/(row['screen_hz'] or 60)
+    else:
+        assert row['settled'] and row['memory_ms'] >= row['memory_3s_ms']+1999 and 'pictures' not in row
 PYTHON
 for step in open-1 open-2 diary windows; do [ -f "$D/steps/$step" ]; done
 if grep FAIL "$D/night.log"; then exit 1; fi
