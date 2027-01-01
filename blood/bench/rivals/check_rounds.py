@@ -34,7 +34,7 @@ def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None,
             return dict(outcome='ok', letters=[dict(key_ms=n, step_ms=17) for n in range(1, 61)])
         if mode == 'word':
             return dict(outcome='ok', window_ms=10 + (app != 'ours'), word_ms=20, word_step_ms=4 if app == 'ours' else 7)
-        return dict(outcome='ok', memory_mb=25, cpu_ms_in_10s=8, settled=True, load_before=3)
+        return dict(outcome='ok', memory_mb=25, cpu_ms_in_10s=8, settled=True, load_before=3, memory_readable=True, memory_ms=5100, memory_check_ms=5101)
 
     rounds.collect(data, APPS, measure, offset=machine, deadline=deadline)
     return data
@@ -190,13 +190,17 @@ class Plan(unittest.TestCase):
     def test_unsettled(self):
         a, b = simulate(1), simulate(2)
         row = next(r for r in a['runs'] if r['mode']=='memory' and r['round']==1)
-        row.update(settled=False, memory_ms=30500)
+        row.update(settled=False, memory_ms=30500, memory_check_ms=30501)
         result = report.combine([a,b])
         stats = a['summary'][row['kind']][row['app']]
         self.assertEqual(stats['memory_mb']['median'],25)
         self.assertEqual(stats['not_settled'],[1])
         self.assertIn('word_ms', a['summary'][row['kind']][row['app']])
         self.assertIn('not settled', report.table(result))
+        self.assertTrue(stats['verified_memory'])
+        row['memory_check_ms'] = 30499
+        report.combine([a,b])
+        self.assertFalse(a['summary'][row['kind']][row['app']]['verified_memory'])
 
     def test_verdict_limits(self):
         def value(x):

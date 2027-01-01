@@ -119,7 +119,7 @@ class Diary(unittest.TestCase):
         mock(rounds, 'machine', return_value=dict(boot='session'))
         running = mock(local, 'running', return_value=[])
         quiet = mock(local, 'quiet')
-        mock(homes, 'state', return_value=dict(private={}))
+        inventory = mock(homes, 'state', return_value=dict(private={}))
         trees = mock(homes, 'simplemd_trees', return_value={})
         kept = mock(homes, 'Kept')
         mock(local.time, 'sleep')
@@ -216,7 +216,11 @@ class Diary(unittest.TestCase):
             partial = local.load(root/'local.json')
             self.assertEqual((partial['outcome'], partial['complete_through']), ('not complete', 3))
             quiet.side_effect = None
-            local.run(root, blood, 60, root/'copies', part='diary')
+            inventory.return_value = {'zettlr':{'between pieces':['file', 1, 2, 3, 'owner']}}
+            with patch('builtins.print') as notice:
+                local.run(root, blood, 60, root/'copies', part='diary')
+            notice.assert_any_call('Between pieces, retained','new','zettlr','between pieces')
+            self.assertEqual(local.load(root/'before.json'),inventory.return_value)
             resumed = local.load(root/'local.json')
             self.assertTrue(diary.complete(resumed))
             self.assertEqual(resumed['seed'], partial['seed'])
@@ -287,13 +291,17 @@ if __name__ == '__main__':
             self.assertEqual(local.load(root/'diary.json'), data)
             self.assertEqual((root/'open-2.json').read_text(), 'unchanged')
             (root/'steps/scroll').unlink()
-            local.save(root/'fixture', dict(part='scroll', rounds=1, complete_through=1, scroll=False, runs=[], calibrations=[{'outcome':'failed'}],
+            local.save(root/'fixture', dict(part='scroll', rounds=1, complete_through=1, scroll=False, runs=[], calibrations=[{'outcome':'recorder missed at least 2%'}]*3,
                                             left_out={}, missing={}, skipped={'scroll':dict.fromkeys(lib.APPS,'recorder check failed')}))
             failure = night(16)
             self.assertIn('recorder check failed, nobody was scrolled', failure.stdout)
             self.assertNotIn('our own app is missing', failure.stdout)
             self.assertIn('ours', failure.stdout)
             (root/'steps/scroll').unlink()
+            failed_control = local.load(root/'fixture')
+            failed_control['calibrations'][-1]['outcome'] = 'measurement failed'
+            with self.assertRaises(ValueError):
+                steps.validate(failed_control,'scroll',1)
             local.save(root/'fixture', dict(part='scroll', rounds=1, complete_through=1, scroll=True,
                                             calibrated=True, runs=[dict(outcome='error')]))
             broken = night(16)

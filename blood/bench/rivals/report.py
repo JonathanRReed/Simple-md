@@ -118,6 +118,8 @@ def judge(data, view, app, kind, key):
         left, right = size(view),size(app)
     else:
         left, right = own.get(key),rival.get(key)
+        if key == 'memory_mb' and not (own.get('verified_memory') and rival.get('verified_memory')):
+            return 'no result',against
         if key in TYPING:
             rates = {r.get('screen_hz') for r in data['runs'] if r['mode']=='word' and r['round']
                      and r['kind']==kind and r['app'] in (app,view)}
@@ -202,6 +204,8 @@ def details(stats):
     status = '-'
     if 'not_settled' in stats:
         status = 'not settled in '+','.join(map(str,stats['not_settled'])) if stats['not_settled'] else 'settled'
+    if stats.get('verified_memory') is False:
+        status += ' (unverified)'
     return [*values,status]
 
 
@@ -223,6 +227,8 @@ def summary(data, kind, app):
         if samples and all(key in r for r in samples):
             stats[key] = spread([r[key] for r in samples])
     memory = [r for r in counted if r['mode']=='memory']
+    stats['verified_memory'] = bool(memory) and all(r.get('memory_readable') and
+        r.get('memory_check_ms',-1) >= r.get('memory_ms',0) and 'settled' in r for r in memory)
     if memory and all('settled' in r for r in memory):
         stats['not_settled'] = [r['round'] for r in memory if not r['settled']]
     if kind == 'five':
