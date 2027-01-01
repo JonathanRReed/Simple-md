@@ -114,3 +114,16 @@ test "MDX template delimiter edits match a fresh parse and Live layout" {
         }
     }
 }
+
+test "MDX imported template declarations do not leave stray disclosure headings" {
+    let src="export const sql = `first line\n\nsecond line`\n\n## Keep this\n\nFollow this step."
+    let doc=text.Document.open(std.bytes.of_str(src),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(src,markdown.Options.for_path("part.mdx"))
+    defer tree.close()
+    let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let excerpt=read.excerpt(tree,doc.text(),"part.mdx")
+    let words=excerpt.plain(0,excerpt.here())
+    assert words.contains("Keep this") && words.contains("Follow this step.")
+    assert !words.contains("Imports and exports") && !words.contains("second line")
+}

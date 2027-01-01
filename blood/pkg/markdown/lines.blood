@@ -34,7 +34,9 @@ priv fn read_line(mut p: Parser, d: [u8], known: [u64], cut: bool) -> bool {
         if kind == IN_PARA { if !is_blank_line(p) { box = BOX_PARA } } else if kind == IN_TABLE { if is_row(p, d) { box = BOX_TABLE } } else if continue_leaf(mut p, d) { return true }
     }
     let lazy = p.s.leaf.kind == IN_PARA
-    if p.o.mdx && lazy && p.s.frames.is_empty() && in_template(mut p,d) {
+    // An unfinished string has no claim on the next paragraph. The
+    // component scan joins complete tokens across blank lines later.
+    if box==BOX_PARA && p.o.mdx && level==0 && in_template(mut p,d) {
         add_line(mut p,p.from,0)
         return true
     }
@@ -236,9 +238,7 @@ priv fn add_text(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, open
 // segment never ends inside a paragraph, so it needs no saved scan state.
 priv fn in_template(mut p: Parser,d: [u8]) -> bool {
     let n=p.lines.len()
-    // An unfinished string has no claim on the next paragraph. The
-    // component scan joins complete tokens across blank lines later.
-    if n==0 || is_blank_line(p) { return false }
+    if n==0 { return false }
     if n==1 { p.template_open=false }
     let start=p.lines[0].from
     if p.end-start>65536 || (d[start]!='<' && !esm_at(d,start)) { return false }

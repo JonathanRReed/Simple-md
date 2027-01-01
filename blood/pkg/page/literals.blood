@@ -297,7 +297,8 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
         if read.facts.components.hidden_by(f.from,[]) is .Some(_) { continue }
         let raw: [u8]=now.bytes(f.from,end)
         if tree.options.mdx && (raw.starts_with("import ") || raw.starts_with("export ")) {
-            let esm=false
+            let esm=read.facts.components.lines(f.from) is .Some(whole) && whole.kind==markdown.MDX_ESM &&
+                whole.to<=end && trimmed(raw[whole.to-f.from..raw.len()]).is_empty()
             tree.tokens(f.from,end) { t => if t.kind==markdown.MDX_ESM && t.from==f.from { esm=true } }
             if esm {
                 for frame in tree.open_at(f.from) { if frame.kind==markdown.LIST || frame.kind==markdown.QUOTE { esm=false } }
