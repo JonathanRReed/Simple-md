@@ -508,11 +508,18 @@ priv fn torn_string(d: [u8],from: u64,to: u64,tag: bool) -> bool {
 
 // Line prefixes can split one expression or opening tag into several
 // tokens. Keep the scanner's original bounds for those tokens only.
-priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,to: u64,kind: u32) {
+priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,end: u64,kind: u32) {
+    let to=end
     if to<=from || to-from>65536 { return }
     if std.bytes.find_byte(d,from,to,10)<to || std.bytes.find_byte(d,from,to,13)<to {
         // Never let one value hide the paragraphs that such a range covers.
         if kind!=markdown.MDX_COMMENT && torn_string(d,from,to,kind==markdown.MDX_TAG) { return }
+        // The next disclosure starts on the keyword, not its preceding
+        // line break. Otherwise a following import becomes ordinary text.
+        if kind==markdown.MDX_ESM {
+            if to<d.len() && d[to]==13 { to+=1 }
+            if to<d.len() && d[to]==10 { to+=1 }
+        }
         c.multiline.insert(from,markdown.Token { kind,from,to,value:0 })
         // Markdown can split a complete MDX token into paragraphs at a
         // blank line. Keep the scanner's boundaries, including an exact

@@ -226,3 +226,11 @@ test "MDX keeps the description after a union in a function parameter" {
     let s=page_words(raw,false)?
     assert s.contains("string | number") && s.contains("Called once per page") && s.contains("Where to go")
 }
+
+test "MDX folds the import immediately following a multiline declaration" {
+    for eol in ["\n","\r\n"] {
+        let raw="import {\n  A,\n  B\n} from 'one'\nimport { Secret } from 'two'\nimport * as End from 'three'\n\n# Here".replace("\n",eol)
+        let shown=page_words(raw,false)?
+        assert shown.contains("Here") && !shown.contains("Secret") && !shown.contains("import *")
+    }
+}
