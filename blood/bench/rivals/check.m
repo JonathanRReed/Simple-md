@@ -102,10 +102,17 @@ static void checkPictures(NSString *body) {
     assert(firstWord(p, t0) == found && out[@"previous_picture_ms"] == NSNull.null);
     p.frames = [NSMutableArray arrayWithObject:first];
     // Two widely spaced pictures must not be reported at the requested rate.
-    prior.stamp = found - 170;
+    prior.stamp = prior.shown = found - 170;
     [p.frames insertObject:prior atIndex:0];
     assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == 170);
     assert([out[@"earliest_ms"] isEqual:out[@"previous_picture_ms"]]);
+    // A blank picture from before the switch arrives after the heading was already painted.
+    prior.stamp = found + 10;
+    prior.shown = found - 10;
+    assert(firstWord(p, t0) == found && fabs([out[@"word_step_ms"] doubleValue]-10) < .000001);
+    assert([out[@"earliest_ms"] doubleValue] == prior.shown-t0);
+    prior.shown = t0 - 5000;             // older than the last look without a window
+    assert(firstWord(p, t0+60) == found && [out[@"earliest_ms"] doubleValue] == 60);
     [p.frames removeAllObjects];
     [p save:empty];
     assert(!firstWord(p, t0));
@@ -154,7 +161,8 @@ static void checkSwitch(void) {
     assert(!still.frames.count && !still.failure);
     b.firstObject[SCStreamFrameInfoDisplayTime] = @1;
     [still save:note];
-    assert(still.frames.count == 1 && !still.failure && still.frames.firstObject.stamp == still.frames.firstObject.delivered);
+    assert(still.frames.count == 1 && !still.failure && still.frames.firstObject.stamp == still.frames.firstObject.delivered &&
+           still.frames.firstObject.shown < still.switched);
     mach_timebase_info_data_t tb; mach_timebase_info(&tb);
     b.firstObject[SCStreamFrameInfoDisplayTime] = @(mach_absolute_time() + 1e9*tb.denom/tb.numer);
     [still save:note];

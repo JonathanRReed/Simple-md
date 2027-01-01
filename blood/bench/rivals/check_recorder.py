@@ -46,7 +46,7 @@ def known_answer(row):
         error = late-paint
         if not all(math.isfinite(t) for t in (early,late,window,absent,first,paint,onscreen)):
             return dict(failures=['invalid timestamp'])
-        if row['outcome'] != 'ok' or not 0 <= absent <= window <= first <= late:
+        if row['outcome'] != 'ok' or not 0 <= absent <= window <= (first if prior is None else min(first,late)) <= late:
             failures.append('invalid capture order')
         if not math.isfinite(row['first_gap_ms']) or abs(row['first_gap_ms']-gap) > 1e-6 or gap > MAX_FIRST_MS:
             failures.append('bad first gap')
@@ -60,7 +60,7 @@ def known_answer(row):
         if prior is None:
             if late != first or row['delay_ms'] > MAX_FIRST_MS:
                 failures.append('missing previous picture')
-        elif not first <= prior < late:
+        elif not absent <= prior < late:  # a picture from before the switch counts from its old time
             failures.append('invalid previous picture')
         limit = MAX_FIRST_MS if prior is None else 2*frame+5
         if not 0 <= width <= limit:

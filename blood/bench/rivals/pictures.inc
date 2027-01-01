@@ -2,6 +2,7 @@
 // then release the buffer before the next picture. Vision runs after capture.
 @interface WordPicture : NSObject
 @property double stamp, delivered;
+@property double shown;         // on the screen since then. Older than stamp only for a picture from before the switch
 @property NSData *bytes;
 @end
 @implementation WordPicture
@@ -41,7 +42,7 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 10
         if (!status || (status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted)) return;
         CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
         if (!buffer) return;
-        double stamp = delivered;
+        double stamp = delivered, shown = delivered;
         if (_warm) {
             if (!_switched && _placeholder) return; // The warm-up surface is static.
             NSNumber *ticks = info.firstObject[SCStreamFrameInfoDisplayTime];
@@ -53,8 +54,10 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 10
                 self.failure = @"invalid picture time";
                 return;
             }
+            shown = stamp;
             // A window that stood still since before the switch brings its old display time.
-            // It was on the screen by now at the latest, so that is the time it gets.
+            // As the heading's own time only the arrival is certain: on the screen by now at
+            // the latest. As proof that the heading was missing only the old time is.
             if (_switched && stamp < _switched) { stamp = delivered; _early++; }
             else if (_switched) _slowest = MAX(_slowest, delivered-stamp);
         }
@@ -75,6 +78,7 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 10
                                                 length:stride*h freeWhenDone:NO];
             WordPicture *frame = [WordPicture new];
             frame.stamp = stamp;
+            frame.shown = shown;
             frame.delivered = delivered;
             frame.bytes = [gray compressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
             if (_warm && !_switched && frame.bytes) {
@@ -178,14 +182,14 @@ static double firstWord(Pictures *pictures, double absent) {
             break;
         }
     }
-    double stamp = frames[low].stamp;
-    out[@"previous_picture_ms"] = low ? @(frames[low-1].stamp-t0) : NSNull.null;
+    double stamp = frames[low].stamp, before = low ? MAX(absent, frames[low-1].shown) : absent;
+    out[@"previous_picture_ms"] = low ? @(before-t0) : NSNull.null;
     out[@"heading_count"] = @(count);
     out[@"word_delivery_ms"] = @(frames[low].delivered-stamp);
     out[@"word_ms"] = @(stamp - t0);
     out[@"earliest_ms"] = low ? out[@"previous_picture_ms"] : out[@"last_no_window_ms"];
     out[@"latest_ms"] = out[@"word_ms"];
     out[@"first_gap_ms"] = @(frames.firstObject.stamp-absent);
-    out[@"word_step_ms"] = @(stamp - (low ? frames[low-1].stamp : absent));
+    out[@"word_step_ms"] = @(stamp - before);
     return stamp;
 }

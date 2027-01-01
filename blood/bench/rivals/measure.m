@@ -643,7 +643,9 @@ static CGImageRef copyWindowPicture(void) {
     }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
         finish(@"capture timeout", nil);
-    if (frame && out[@"recording_width_px"] == NSNull.null)
+    // No picture at all says nothing about the app.
+    if (!frame) finish(@"capture failed", nil);
+    if (out[@"recording_width_px"] == NSNull.null)
         geometry(window, filter, CGImageGetWidth(frame), CGImageGetHeight(frame));
     return frame;
 }
@@ -676,6 +678,14 @@ enum MemoryDecision { MemoryRetry, MemoryInvalid, MemoryKeep };
 static enum MemoryDecision memoryDecision(BOOL readable, double checked, double deadline) {
     if (readable) return MemoryKeep;
     return checked < deadline ? MemoryRetry : MemoryInvalid;
+}
+
+static BOOL sameWindow(CGWindowID original) {
+    BOOL covered = NO;
+    int n = windows(&covered);
+    if (n > 1) finish(@"dialog", @"more than one window");
+    if (!n || target != original) finish(@"memory window changed", nil);
+    return covered;
 }
 
 static void measureMemory(double anchor) {
@@ -736,7 +746,7 @@ static void measureMemory(double anchor) {
             BOOL settled = times.count && span >= 2000 && quietCPU(samples.firstObject, cpu, span);
             if (settled || stamp >= deadline) {
                 if (sample.count != cpu.count) finish(@"incomplete footprint", nil);
-                if (windows(&covered) != 1 || target != original) finish(@"memory window changed", nil);
+                sameWindow(original);
                 double checked = now();
                 BOOL readable = snapshot(NULL);
                 [attempts addObject:@{@"read_ms": @(stamp-t0), @"check_ms": @(checked-t0),
@@ -775,8 +785,7 @@ static void measureMemory(double anchor) {
         }
         last = stamp;
     } }
-    if (windows(&covered) != 1 || target != original) finish(@"memory window changed", nil);
-    out[@"covered"] = @(covered);
+    out[@"covered"] = @(sameWindow(original));
 }
 
 int main(int argc, char **argv) { @autoreleasepool {
