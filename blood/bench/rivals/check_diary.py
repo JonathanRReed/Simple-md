@@ -414,10 +414,14 @@ if __name__ == '__main__':
                     apps += ['vscode','vscode-source','markedit','obsidian','zettlr']
                 if step!='open-1':
                     apps.append('macdown')
+                apps = {a:dict(name=a,version='1') for a in apps}
                 data = dict(part=part, apps=apps, runs=[], left_out={}, missing={'small':{},'five':{}},
-                            skipped={'scroll':{},'typing':{}}, scroll=part=='scroll', calibrated=True, rounds=1)
+                            skipped={'scroll':{},'typing':dict.fromkeys(apps,'not part of this set')},
+                            scroll=part=='scroll', calibrated=True, rounds=1)
                 with patch.object(rounds,'ROUNDS',1):
-                    local.collect(data,lambda *args:dict(outcome='ok',word_ms=1,scroll_from_line=3,scroll_to_line=13,scroll_distance_lines=10),lambda:None)
+                    local.collect(data,lambda *args:dict(outcome='ok',word_ms=1,window_ms=1,word_step_ms=1,
+                                  memory_mb=1,cpu_ms_in_10s=1,still_share=.1,standstill_ms=5,empty_share=0,
+                                  scroll_from_line=3,scroll_to_line=13,scroll_distance_lines=10),lambda:None)
                 local.save(root/(step+'.json'),data)
                 steps.mark(root,step)
             (root/'before.json').write_text('{}')
@@ -447,6 +451,10 @@ if __name__ == '__main__':
             self.assertEqual(local.load(root/'diary.json'), data)
             self.assertEqual((root/'open-2.json').read_bytes(), unchanged)
             self.assertIn('turns by position',finished.stdout)
+            good = subprocess.run([sys.executable,'-B',report.__file__,root],text=True,capture_output=True)
+            self.assertEqual(good.returncode,0,good.stderr)
+            for name in steps.SETS:
+                self.assertIn(name+' ',good.stdout)
             with (root/'open-2.json').open('ab') as out:
                 out.write(b' ')
             bad = subprocess.run([sys.executable,'-B',report.__file__,root],text=True,capture_output=True)
