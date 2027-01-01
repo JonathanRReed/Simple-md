@@ -1,9 +1,1 @@
-#!/bin/bash
-# image APP DMG: the download, with an app that is already signed. GitHub only.
-set -euo pipefail
-[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
-tmp=$(mktemp -d "$RUNNER_TEMP/image.XXXXXXXX")
-mkdir "$tmp/image"
-ditto "$1" "$tmp/image/SimpleMD Blood.app"
-ln -s /Applications "$tmp/image/Applications"
-hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD Blood" -fs HFS+ -format ULMO "$2"
+53139529526
