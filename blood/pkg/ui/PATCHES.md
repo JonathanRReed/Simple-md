@@ -1,79 +1,56 @@
-# Mac ui
+# SimpleMD's copy of ui
 
-The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
-`f4ad0b2`. Keep the MIT license, Unicode license and third-party notices.
+Start with Blood v0.0.29, commit `e81cbcb1b714fe58b5f7105029795fb684385674`,
+under `pkg/ui`. Keep the MIT and Unicode licenses and third-party notices.
 
-* Workspace and package.blood. Drop the unused inbox packages and other
-  platform link commands. Keep linux/wayland_stubs.c for the Mac link and
-  ios/surface.blood for the shared routing tests. Resolve abi and the
-  test dependency verify with Blood 0.0.29. Run `./bloodw pkg lock` in
-  blood before the first check. Run batches 0 to 5 of `spikes/host/test.sh N` through mac-slot
-  for the UI tests and a headless menus build with workspace dependencies.
-* app/runner.blood. Live Mac windows share NSApp and check all inboxes
-  before a blocking poll. Let two quiet windows use the same idle wait as
-  one. Keep the 16 ms fallback elsewhere. The 7c case in
-  app/runner_internal_tests.blood checks idle and dirty secondary windows.
-  The host spike counts loop returns and task interrupt wakes.
-* Drop app/guide_tests.blood. This standalone example declares a main
-  that provides WindowHost, which Blood rejects once a workspace app
-  depends on ui.app. It contains no tests. Check both packages with
-  `./bloodw check pkg/ui/ spikes/host/app`.
-* Tests only. spikes/host/suite.sh stages upstream source fixtures in
-  a temporary copy for tests that compare backends. Batch 0 builds menus
-  against local dependencies and compares its image at 2x. The other
-  batches split native compiler work to limit memory.
-* Mac pointer events. Route right, Control-left and middle presses over
-  Metal to the existing button decoder. Carry AppKit click counts in
-  bits 18 to 31 and keep the scene tracker for hosts that send zero.
-* MacClient in mac/client.blood, shell_mac.m and editor*.inc. A full-view
-  editor can opt into a Blood-owned queue and publish measured rows for
-  NSTextInputClient and AXTextArea. AppKit holds a UTF-16 mirror. Blood
-  splices changed ranges, handles composition and retains rejected requests.
-  Take and return the box on the main thread, outside AppKit calls. Drain
-  before external edits. Stock fields keep their existing event ABI.
-* Preserve the original selection separately from the marked replacement
-  when an external Delta moves both. Keep unaffected clause runs on partial
-  updates and refuse split selections. Only a fresh substring read clears
-  the stale flag before an explicit replacement.
-* spikes/input exercises the local Mac client on pkg/text. Its run.sh
-  stages both packages under build so the root workspace stays unchanged.
-* Pass the editor callback when attaching the view, as poll_live does.
-  This keeps the standalone Objective-C smoke test and apps without an
-  editor linkable without a Blood editor symbol.
-* The input spike shapes large lines in pages, tests scrolling into a
-  5 MB line and keeps a drag anchor. Command-Shift-V inserts the next
-  refused input at the chosen point without replacing existing text.
-* MacClient.paste sends the complete clipboard value through the same
-  queue as insertText. The spike injects 5 MB after clipboard decoding
-  and checks the bytes without reading the user's pasteboard. Refresh
-  candidate coordinates after publishing the new layout.
-* spikes/input/RESULT.md records the queued runs, host diff counts,
-  reproduction commands and checks that need a person.
-* Prepared text (mac/ui_abi.h, metal_mac.m). An app that shapes whole
-  paragraphs itself can draw them: a TextRun with face 255 names a text and
-  a line of it, and the function set with ui_metal_set_prepared hands over
-  the fonts, glyphs and places. They use the same atlas, clips and order as
-  all other text. pkg/mactext is the only user.
-* a11y.blood, ui_host_abi.h and mac/a11y_mac.m. Add link, image, table
-  and cell roles after the existing values. For headings only, pos_in_set
-  carries the level, 1 to 6. On macOS 26 and later use AXHeading. Older
-  systems keep the static text and the heading role description.
-  app/proof/window reads the Metal view's accessibility children in process.
-* mac/metal_mac.m. Start the icon atlas at 512 square and keep the
-  single growth step to 2048. The old and new light renders of alerts
-  and lists from app/proof/compare.py had zero changed pixels with
-  `magick compare -metric AE`. The full atlas growth path was not tested.
+## What to copy
 
-* Document windows opt in with `blood_ui_prepare_documents`. This requires a
-  single main thread for all windows, one display mode per process, and a shared
-  image ID space. Ordinary UI clients keep separate renderers and frame replay.
-  A worker opens the pipelines and clears the monochrome atlas. The app uses
-  full-width glyph shelves with fewer rows until a larger page needs them.
-  Submissions bind the target window's layer and size. Metal retains submitted
-  buffers until completion. The shell drops its frame references immediately.
-  Only an explicit driver capture holds an offscreen texture for readback.
-  `app/proof/atlases.py` checks fresh and shared renders of Latin, Chinese and
-  emoji text. `app/proof/picker` checks tab switches in an inactive window.
+* Leave out Android, desktop, examples, inbox, terminal, web, the upstream
+  Windows and Linux hosts and their platform tests. Omit AndroidViewHost
+  from the shared host declarations. Keep `linux/wayland_stubs.c`
+  for the Mac link and `ios/surface.blood` for the routing tests. Omit the
+  standalone `app/guide_tests.blood` main. The Wayland and scale tests use
+  the helpers in `linux_probe_tests.blood` from Blood's Linux shell tests.
+* Use Blood dependencies for abi, color, gpu, motion and verify. Keep our
+  GTK host in `linux/` and the app's Windows host. Refresh `package.lock`
+  and `app/alone.lock` when those dependencies change.
 
-* `mac_request` drops NULs from inserted and marked text and counts its units
-  again. Dropped text and services can bring one, and a text file can't hold it.
+## What to carry forward
+
+* The host table grows to 65,535 windows. Hidden editors use handles with
+  zero in the low 16 bits. The Mac runner checks all inboxes before sleeping,
+  so two idle windows can wait as long as one. Keep test 7c.
+* Blood routes right and middle clicks. Keep Control-click and the AppKit
+  click count in bits 18 through 31. Zero uses the scene's click tracker.
+  Document windows keep the old wheel, zoom limit, shortcuts and focus.
+  The app handles raw events and sends its own accessibility announcements.
+  `DocumentWord` keeps cursor movement and deletion consistent in the editor
+  and the filter fields. For example, 1920×1080 is still one word.
+* Blood now grows its text buffers for ordinary fields. Keep `mac/client.blood`
+  and `mac/editor*.inc` for the editor. A main-thread callback connects the
+  UTF-16 mirror to the Blood queue. Keep the original selection, marked range
+  and clauses separate. A fresh substring read validates a stale replacement.
+  Drain before external edits, retain refused edits and recount after removing
+  NULs. Paste and dictation use the same queue.
+* Keep heading levels in `pos_in_set`, AXHeading on macOS 26 and the older
+  static text fallback. Blood supplies Image and RadioButton. Keep Table,
+  Cell and Link in sync with the C header and GTK role table.
+* Document windows share one renderer, image IDs and display mode. Bind the
+  layer for each submission and release frame resources except during capture.
+  Keep CPU paint, hidden tab suspension, resize retries, deferred menus and
+  display links. Face 255 draws lines shaped by mactext. In `app/draw.blood`,
+  write its baseline in sixteenths on all hosts, even though Blood now uses
+  64ths for fonts. Round SF Symbol sizes to sixteenths too. Blood grows the Metal
+  atlases and uploads directly on unified memory. The CPU uses fixed dimensions.
+  Window text keeps the previous quarter-pixel rounding and CoreGraphics
+  quantization. Direct Metal clients use Blood's new rounding.
+
+## Checks
+
+Run `./bloodw pkg lock`, then `./bloodw check` and `./app/alone check app`.
+Use the Mac queue for `spikes/host/test.sh` batches 0 through 5. The suite
+stages matching source fixtures from the package cache. Batch 3 includes
+native window tests. Use `spikes/input/run.sh` without arguments for headless
+input. Compare light and dark renders with both CPU and Metal. Check shared
+atlases with `app/proof/atlases.py` and run the window proofs for menus,
+composition, focus, tabs and accessibility when the Mac is free.
