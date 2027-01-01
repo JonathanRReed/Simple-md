@@ -209,6 +209,39 @@ static void checkTyping(NSString *body) {
     }
 }
 
+static void checkScrollProof(NSString *body) {
+    NSDictionary *index = paragraphIndex(body);
+    assert([index[@0] intValue] == 5);
+    assert([index[@1] intValue] == 16);
+    NSArray *texts = @[@"Paragraph 0 is about the river\nParagraph 1 is about the river",
+                       @"Paragraph 20 is about the river\nParagraph 21 is about the river",
+                       @"Paragraph 999999 is about the river", @"status 200, 201"];
+    NSMutableArray *endpoints = [NSMutableArray new];
+    for (NSString *text in texts) {
+        CMSampleBufferRef buffer = sample(text, SCFrameStatusComplete);
+        Pictures *p = [Pictures new];
+        [p save:buffer];
+        CFRelease(buffer);
+        CGImageRef image = [p copyFrame:0];
+        [endpoints addObject:visibleLines(image, NO, index)];
+        CGImageRelease(image);
+    }
+    NSArray *first = endpoints[0], *last = endpoints[1];
+    assert(first.count == 2 && last.count == 2);
+    assert(![endpoints[2] count] && ![endpoints[3] count]);
+    ScrollPictures *stream = [ScrollPictures new];
+    assert(!scrollProof(first,last,stream.samples));
+    [stream.samples addObject:@[@20,@NO,@NO]]; // All wheel events can arrive while text stays put.
+    assert(!scrollProof(first,last,stream.samples));
+    [stream.samples addObject:@[@40,@YES,@NO]];
+    assert(!scrollProof(first,first,stream.samples) && !scrollProof(last,first,stream.samples));
+    assert(!scrollProof(first,@[],stream.samples) && !scrollProof(@[],last,stream.samples));
+    NSDictionary *proof = scrollProof(first,last,stream.samples);
+    assert([proof[@"scroll_from_line"] intValue] == 5);
+    assert([proof[@"scroll_to_line"] isEqual:index[@20]]);
+    assert([proof[@"scroll_distance_lines"] intValue] == [index[@20] intValue]-5);
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
     assert(!question(@"Sunflower by the water"));
     assert(question(@"Sign in"));
@@ -278,6 +311,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         assert([out[@"heading_count"] intValue] == (split ? 2 : 0));
     }
     checkTyping(contents(argv[2]));
+    checkScrollProof(contents(argv[2]));
     assert(memoryDecision(NO, 5000, 30000) == MemoryRetry);
     assert(memoryDecision(NO, 30000, 30000) == MemoryInvalid);
     assert(memoryDecision(YES, 30000, 30000) == MemoryKeep);

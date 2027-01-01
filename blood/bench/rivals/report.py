@@ -148,12 +148,14 @@ def scroll_distances(data):
     for app,stats in data['summary'].get('five',{}).items():
         rows = [r for r in data['runs'] if r['app']==app and r['kind']=='five'
                 and r['mode']=='scroll' and r['round']]
-        stats.pop(DISTANCE,None)
-        if sorted(r['round'] for r in rows) != list(range(1,data.get('rounds',10)+1)):
-            continue
-        if all(r['outcome']=='ok' and r.get('scroll_from_line',0)>0 and r.get(DISTANCE,0)>0
-               and r.get('scroll_to_line') == r['scroll_from_line']+r[DISTANCE] for r in rows):
+        complete = sorted(r['round'] for r in rows) == list(range(1,data.get('rounds',10)+1))
+        if complete and rows and all(r['outcome']=='ok' and r.get('scroll_from_line',0)>0
+                                     and r.get(DISTANCE,0)>0 and r.get('scroll_to_line') ==
+                                     r['scroll_from_line']+r[DISTANCE] for r in rows):
             stats[DISTANCE] = spread([r[DISTANCE] for r in rows])
+        else:
+            for key in (*SCROLL,DISTANCE,'empty_share'):
+                stats.pop(key,None)
 
 
 def distance_reason(data, view, app):

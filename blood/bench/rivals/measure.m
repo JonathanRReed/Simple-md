@@ -20,7 +20,7 @@
 #include <sys/sysctl.h>
 
 static NSInteger ownCopy;
-static BOOL scrolling;
+static BOOL scrolling, scrollingDocument;
 static pid_t app;
 static NSRunningApplication *opened;
 static NSString *lastPath;
@@ -192,6 +192,11 @@ static volatile sig_atomic_t told;
 static BOOL diagnostic;
 static void saveWindow(void);
 static __attribute__((noreturn)) void finish(NSString *outcome, NSString *why) {
+    if (scrollingDocument && [@[@"no window", @"capture timeout", @"capture failed",
+                                 @"recognition failed"] containsObject:outcome]) {
+        why = why ?: outcome;
+        outcome = @"not scrolled";
+    }
     if (t0) out[@"launch_uptime_ms"] = @(t0);
     out[@"outcome"] = outcome; if (why) out[@"why"] = why;
     if (diagnostic && app > 0 && lastPath && !told) {
@@ -595,9 +600,9 @@ static double recordWord(SCStream *stream, Pictures *pictures, dispatch_queue_t 
 }
 
 // Verify that the note stayed open. This picture never supplies a timing.
-static BOOL snapshot(CGRect *middle) {
+static CGImageRef copyWindowPicture(void) {
     SCWindow *window = appWindow();
-    if (!window) return NO;
+    if (!window) return NULL;
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *config = [SCStreamConfiguration new];
     config.width = window.frame.size.width * filter.pointPixelScale;
@@ -612,8 +617,14 @@ static BOOL snapshot(CGRect *middle) {
     }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
         finish(@"capture timeout", nil);
+    if (frame && out[@"recording_width_px"] == NSNull.null)
+        geometry(window, filter, CGImageGetWidth(frame), CGImageGetHeight(frame));
+    return frame;
+}
+
+static BOOL snapshot(CGRect *middle) {
+    CGImageRef frame = copyWindowPicture();
     if (!frame) return NO;
-    if (out[@"recording_width_px"] == NSNull.null) geometry(window, filter, CGImageGetWidth(frame), CGImageGetHeight(frame));
     BOOL found = locate(frame, middle);
     CGImageRelease(frame);
     return found;
@@ -790,6 +801,7 @@ int main(int argc, char **argv) { @autoreleasepool {
                              @"recording_width_px", @"recording_height_px", @"onscreen_to_first_picture_ms"])
         out[key] = NSNull.null;
     out[@"unreadable_other_users"] = @0;
+    scrollingDocument = scrolling && !calibration;
     if (memory && screen) return 2;
     if (scrolling && (!screen || typing || memory || (!calibration && !CGPreflightPostEventAccess()))) finish(@"scrolling unavailable", nil);
     if (typing && (!screen || memory)) finish(@"typing needs pictures", nil);
@@ -845,6 +857,13 @@ int main(int argc, char **argv) { @autoreleasepool {
         stream = prime(pictures, queue);
         if (told || getppid() == 1) finish(@"input", nil);
     }
+    // rounds launches us in the generated profile home. Read the exact note
+    // before the app runs, including for apps opened via their workspace.
+    NSString *scrollBody = nil;
+    if (scrolling && !calibration) {
+        scrollBody = [NSString stringWithContentsOfFile:@"notes/five/note.md" encoding:NSUTF8StringEncoding error:nil];
+        if (!scrollBody) finish(@"not scrolled", @"source note unavailable");
+    }
     if (document) openDocument(argv, env);
     else {
         beginLaunch();
@@ -890,7 +909,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         usleep(stream ? 500 : seen ? 10000 : 4000);
     } }
     if (!seen) finish(@"no window", nil);
-    if (scrolling) scrollNote(calibration, split, after);
+    if (scrolling) scrollNote(calibration, split, after, scrollBody);
     if (typing) typeLetters(edit, after);
     if (!memory) {
         if (read) {
