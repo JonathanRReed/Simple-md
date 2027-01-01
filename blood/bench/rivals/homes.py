@@ -9,7 +9,6 @@ import stat
 import subprocess
 import tempfile
 import time
-from urllib.parse import unquote, urlsplit
 from xml.parsers.expat import ExpatError
 
 from lib import SOURCE
@@ -41,43 +40,47 @@ def recent(name):
     return name == RECENT_ALL or name.startswith(RECENT) and name.endswith('.sfl4')
 
 
+def entries(raw):
+    """What macOS keeps per recent document: its own id and a bookmark. Nothing here is printed or stored."""
+    doc = plistlib.loads(raw)
+    objects = doc['$objects']
+    look = lambda ref: objects[ref.data]
+    def fields(ref):
+        table = look(ref)
+        return {look(k):v for k,v in zip(table['NS.keys'],table['NS.objects'])}
+    found = []
+    for item in look(fields(doc['$top']['root'])['items'])['NS.objects']:
+        entry = fields(item)
+        ident, mark = look(entry['uuid']), look(entry['Bookmark'])
+        if not isinstance(ident,str) or not isinstance(mark,bytes) or mark[:4] != b'book':
+            raise ValueError('Unknown entry')
+        found.append((ident,mark))
+    return found
+
+
+def inside(mark, run):
+    """A bookmark holds every folder of its path by name, in order."""
+    at = 0
+    for part in run.parts[1:]:
+        at = mark.find(part.encode(),at)+len(part.encode())
+        if at < len(part.encode()):
+            return False
+    return True
+
+
 def recent_only_ours(backup, current, run):
-    """Unknown archives, bookmark blobs and mixed changes must stay untouched."""
+    """Our notes may have come in and pushed others out. Anything else is somebody else's change and stays."""
     if not run or not Path(run).is_absolute():
         return False
-    root = Path(run).resolve()
-    def others(raw):
-        doc = plistlib.loads(raw)
-        entries = doc.pop('items')
-        if not isinstance(entries,list):
-            raise ValueError
-        retained, own = [], []
-        for entry in entries:
-            value = entry
-            if isinstance(entry,dict):
-                fields = set(entry) & {'path','URL','url'}
-                if len(fields)!=1 or 'Bookmark' in entry or 'bookmark' in entry:
-                    raise ValueError
-                value = entry[fields.pop()]
-            if not isinstance(value,str):
-                raise ValueError
-            if value.startswith('file:'):
-                url = urlsplit(value)
-                if url.netloc not in ('','localhost') or url.query or url.fragment:
-                    raise ValueError
-                value = unquote(url.path,errors='strict')
-            path = Path(value)
-            if not path.is_absolute() or '..' in path.parts:
-                raise ValueError
-            if root not in path.parents or root not in path.resolve().parents:
-                retained.append(entry)
-            else:
-                own.append(entry)
-        return doc, retained, own
     try:
-        old, new = others(backup), others(current)
-        return old[:2]==new[:2] and old[2]!=new[2]
-    except (ValueError,KeyError,TypeError,AttributeError,OSError,RuntimeError,ExpatError,plistlib.InvalidFileException):
+        old, new = entries(backup), entries(current)
+        known = [ident for ident,_ in old]
+        ours = [e for e in new if e[0] not in known and inside(e[1],Path(run).resolve())]
+        rest = [e for e in new if e not in ours]
+        left = iter(old)
+        return (bool(ours) and len(old)-len(rest) <= len(ours)
+                and all(any(e[0] == ident for ident,_ in left) for e in rest))
+    except (ValueError,KeyError,TypeError,AttributeError,IndexError,ExpatError,plistlib.InvalidFileException):
         return False
 
 
@@ -86,7 +89,7 @@ class Kept:
 
     def __init__(self, home, folder):
         folder.mkdir(mode=0o700, parents=True)
-        self.tried = set()
+        self.foreign = set()  # recent lists with somebody else's change in them
         self.home, self.folder, self.hashes = home.resolve(), folder, {}
         for name in sorted(changeable(home)):
             copy = folder/name
@@ -106,7 +109,7 @@ class Kept:
             raise ValueError('Backup index changed')
         kept = cls.__new__(cls)
         kept.home, kept.folder, kept.hashes = home,folder,json.loads(index)
-        kept.tried = {n for n in kept.hashes if recent(n)}
+        kept.foreign = set()
         for n,digest in kept.hashes.items():
             verify(lib.direct_file(folder/n,folder),digest)
         return kept
@@ -145,7 +148,7 @@ class Kept:
                     touched.add(name)
             if touched:
                 time.sleep(wait)
-            if not any(n not in self.tried for n in self.wrong()):
+            if not any(n not in self.foreign for n in self.wrong()):
                 break
         return sorted(touched), self.wrong()
 
@@ -153,14 +156,14 @@ class Kept:
     def _put_back(self, name, guard):
         try:
             if recent(name):
-                if name in self.tried:
+                if name in self.foreign:
                     return False
-                self.tried.add(name)
                 path = lib.direct_file(self.home/name,self.home)
                 backup = lib.direct_file(self.folder/name,self.folder).read_bytes()
                 raw = path.read_bytes()
                 if (hashlib.sha256(backup).hexdigest()!=self.hashes[name]
                         or not recent_only_ours(backup,raw,lib.RUN)):
+                    self.foreign.add(name)
                     return False
                 guard()
                 if lib.direct_file(path,self.home).read_bytes()!=raw:
@@ -174,7 +177,7 @@ class Kept:
         # This is a separate repair of backed-up service files only. Never
         # widen the launch intervals used for file removal.
         for name in self.wrong():
-            if name in self.tried:
+            if name in self.foreign:
                 continue
             path = self.home/name
             if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:

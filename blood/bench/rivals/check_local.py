@@ -17,6 +17,22 @@ import report
 import steps
 
 
+def recents(*paths):
+    """A list of recent documents the way macOS archives it, with a bare bookmark per path."""
+    U = plistlib.UID
+    objects = ['$null']
+    def add(value):
+        objects.append(value)
+        return U(len(objects)-1)
+    def table(**fields):
+        return add({'NS.keys':[add(k) for k in fields], 'NS.objects':list(fields.values())})
+    items = [table(uuid=add('id '+p), Bookmark=add(b'book'+b'\0\1'.join(x.encode() for x in Path(p).parts[1:])),
+                   visibility=add(0)) for p in paths]
+    root = table(items=add({'NS.objects':items}), properties=add({'NS.keys':[],'NS.objects':[]}))
+    return plistlib.dumps({'$version':100000,'$archiver':'NSKeyedArchiver','$top':{'root':root},'$objects':objects},
+                          fmt=plistlib.FMT_BINARY)
+
+
 class Local(unittest.TestCase):
     def test_planned_order(self):
         apps = ['ours', 'macdown', 'ours-source']
@@ -594,13 +610,13 @@ class Local(unittest.TestCase):
             for file in (recent,other):
                 file.parent.mkdir(parents=True,exist_ok=True)
                 file.write_text('baseline')
-            baseline = plistlib.dumps(dict(items=[]))
+            baseline = recents()
             recent.write_bytes(baseline)
             kept = homes.Kept(home,home.parent/'back')
             end = time.time_ns()-20_000_000_000
             interval = [end-1_000_000_000,end+local.LATE]
             for file in (recent,other): file.write_text('late')
-            recent.write_bytes(plistlib.dumps(dict(items=[lib.RUN+'/test.md'])))
+            recent.write_bytes(recents(lib.RUN+'/test.md'))
             # A retry can occur much later, but the write must be inside the interval.
             for file in (recent,other): os.utime(file, ns=(end+3_000_000_000,)*2)
             guard = Mock()
@@ -630,6 +646,36 @@ class Local(unittest.TestCase):
             self.assertEqual(path.read_text(),'owner')
             self.assertEqual(left,[homes.RECENT_ALL])
 
+    def test_recent_lists(self):
+        run = '/Users/somebody/night run'
+        old = ['/Users/somebody/a.md','/Users/somebody/b.md','/Users/somebody/c.md']
+        ours = [run+'/notes/small.md',run+'/notes/five.md']
+        for now, back in (
+                (ours+old, True), (ours[:1]+old, True), (ours+old[:1], True),     # ours push others out
+                (ours[:1]+old[:1], False),                                        # two are gone, we only added one
+                (old, False), ([], False), (old[:2], False),                      # nothing of ours
+                (ours+['/Users/somebody/new.md']+old, False),                     # somebody else's document
+                (ours+[old[1],old[0],old[2]], False),                             # somebody opened one again
+                (['/Users/somebody/night/run/x.md']+old, False),
+                (['/Users/night run/somebody/x.md']+old, False)):
+            with self.subTest(now=now):
+                self.assertEqual(homes.recent_only_ours(recents(*old),recents(*now),run), back)
+        for broken in (b'', b'text', plistlib.dumps(dict(items=[run+'/x.md']))):
+            self.assertFalse(homes.recent_only_ours(recents(*old),broken,run))
+
+    def test_every_launch_is_put_back(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lib,'RUN',str(Path(tmp).resolve()/'run')):
+            home = Path(tmp).resolve()/'home'
+            path = home/homes.RECENT_ALL
+            path.parent.mkdir(parents=True)
+            path.write_bytes(recents('/a.md'))
+            kept = homes.Kept(home, home.parent/'copy')
+            for turn in range(5):
+                start = time.time_ns()
+                path.write_bytes(recents(f'{lib.RUN}/{turn}.md','/a.md'))
+                kept.restore(0, guard=lambda:None, app='ours', interval=[start, time.time_ns()])
+                self.assertEqual(path.read_bytes(), recents('/a.md'))
+
     def test_late_writes_are_put_back(self):
         # macOS writes the recent lists shortly after the app is gone. Later writes are the owner's.
         for late, back in ((3, True), (20, False)):
@@ -638,11 +684,11 @@ class Local(unittest.TestCase):
                     home = Path(tmp).resolve()/'home'
                     path = home/name
                     path.parent.mkdir(parents=True)
-                    baseline = plistlib.dumps(dict(items=[]))
+                    baseline = recents()
                     path.write_bytes(baseline)
                     kept = homes.Kept(home, home.parent/'copy')
                     end = time.time_ns()-int(30e9)
-                    path.write_bytes(plistlib.dumps(dict(items=[lib.RUN+'/test.md'])))
+                    path.write_bytes(recents(lib.RUN+'/test.md'))
                     os.utime(path, ns=(end+late*10**9,)*2)
                     _, left = kept.restore(0, guard=lambda:None, app='zettlr', interval=[end-10**9, end+local.LATE])
                     self.assertEqual((path.read_bytes() == baseline, left), (back, [] if back else [name]))

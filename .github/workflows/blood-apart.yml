@@ -78,6 +78,7 @@ jobs:
           python3 -B check_rounds.py
           ./check-native
           python3 -B check_local.py
+          python3 -B check_faults.py
           python3 -B check_apart.py
       - name: Open the small note and check the home folder
         working-directory: blood/bench/rivals

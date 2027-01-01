@@ -318,6 +318,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(!retryCensus(^NSMutableSet *{ counts++; return nil; }));
     assert(counts == 6 && [out[@"census_retries"] intValue] == 10);
     app = getpid();
+    out[@"app_start_ns"] = @(clock_gettime_nsec_np(CLOCK_REALTIME));   // processes older than the launch can't be the app's
     printf("Headless process inventory: %s\n", [family() containsObject:@(app)] ? "complete" : "incomplete");
     app = 0;
     checkSwitch();

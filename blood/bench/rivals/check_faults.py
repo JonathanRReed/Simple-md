@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import apart
+from check_local import recents
 import homes
 import lib
 import local
@@ -84,7 +85,7 @@ class Faults(unittest.TestCase):
             home = root/'home'
             path = home/homes.RECENT_ALL
             path.parent.mkdir(parents=True)
-            path.write_bytes(plistlib.dumps({'items':[]}))
+            path.write_bytes(recents())
             kept = homes.Kept(home,root/'copies')
             start = time.time_ns()
             path.write_bytes(b'cannot parse')
@@ -99,18 +100,18 @@ class Faults(unittest.TestCase):
             path.parent.mkdir(parents=True)
             owner = str(base/'owner.md')
             mine = str(base/'run'/'note.md')
-            baseline = plistlib.dumps(dict(items=[owner]))
+            baseline = recents(owner)
             for i,items in enumerate(([mine,owner],[mine,owner,owner+'2'],[mine],[mine+'2',owner+'2'])):
                 path.write_bytes(baseline)
                 kept = homes.Kept(home,base/str(i))
                 start = time.time_ns()
-                raw = plistlib.dumps(dict(items=items))
+                raw = recents(*items)
                 path.write_bytes(raw)
                 kept.restore(0,app='ours',interval=(start,time.time_ns()),guard=lambda:None)
-                self.assertEqual(path.read_bytes(),baseline if not i else raw)
+                self.assertEqual(path.read_bytes(),baseline if i in (0,2) else raw)
                 path.write_bytes(raw)
                 kept.retry({'ours':[(start,time.time_ns())]},lambda:None)
-                self.assertEqual(path.read_bytes(),raw)
+                self.assertEqual(path.read_bytes(),baseline if i in (0,2) else raw)
 
     def test_touch(self):
         for unrelated in (False,True):
