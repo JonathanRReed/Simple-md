@@ -313,6 +313,19 @@ class Diary(unittest.TestCase):
             with self.assertRaises(ValueError):
                 steps.checkpoint(root,'diary',count=10)
 
+    def test_changed_during_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            local.save(root/'ready.json',dict(recipe='abc',commit='abc'))
+            data = measurements()
+            local.collect(data,sample,lambda:None)
+            local.save(root/'local.json',data)
+            steps.checkpoint(root,'diary',count=10)
+            local.save(root/'diary.json',dict(data,unrelated=True))
+            with self.assertRaisesRegex(ValueError,'diary'):
+                steps.checkpoint(root,'diary',resume=True,count=10)
+            self.assertFalse((root/'steps/diary').exists())
+
     def test_night(self):
         # Run the actual shell gates. No real runner, registration service or
         # app is reachable from this temporary script folder.

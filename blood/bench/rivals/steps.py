@@ -24,32 +24,34 @@ def read(path):
 
 def write(path, raw):
     path = lib.direct_file(path, path.parent)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temp = Path(stream.name)
-        try:
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
             stream.write(raw)
-            stream.close()
-            lib.direct_file(temp, path.parent).replace(lib.direct_file(path, path.parent))
-        finally:
-            temp.unlink(missing_ok=True)
+        lib.direct_file(temp, path.parent).replace(lib.direct_file(path, path.parent))
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def save(path, value):
     write(path, (json.dumps(value, indent=2)+'\n').encode())
 
 
-def receipt(directory, name, count=None, *, announce=False):
+def receipt(directory, name, count=None, *, announce=False, raw=None):
     path = directory/'ready.json'
     ready = json.loads(read(path))
     marker = dict(step=name, folder=str(directory.resolve()), preparation=path.stat().st_ino,
                   recipe=ready['recipe'], commit=ready['commit'])
     # The hosted diary-only rehearsal explicitly marks the other steps as omitted.
-    if (name != 'diary' and diary.hosted() and ready.get('apps') == {}
+    if (name in ('open-1','open-2','scroll','windows') and diary.hosted() and ready.get('apps') == {}
             and ready.get('diary', {}).get('rehearsal')):
         return dict(marker, omitted='hosted diary rehearsal'), None
     data = None
     if name in SETS:
-        raw = read(directory/(name+'.json'))
+        if raw is None:
+            raw = read(directory/(name+'.json'))
         data = json.loads(raw)
         count = data['rounds'] if count is None else count
         validate(data, name, count, announce=announce)
@@ -57,7 +59,7 @@ def receipt(directory, name, count=None, *, announce=False):
     elif name == 'windows':
         steps = directory/'steps'
         raw = read(steps/'windows.done')
-        if not raw or raw.splitlines() != read(steps/'windows.list').splitlines():
+        if not raw or raw != read(steps/'windows.list'):
             raise ValueError('Incomplete window checks')
         marker.update(sha256=hashlib.sha256(raw).hexdigest(),
                       version=read(steps/'windows.version').decode().strip())
@@ -101,7 +103,13 @@ def mark(directory, name, count=None):
     path = lib.direct_file(steps/name, steps)
     if path.exists():
         raise ValueError(f'Step already marked: {name}')
-    save(path, marker)
+    pending = lib.direct_file(steps/(name+'.pending'), steps)
+    if pending.exists():
+        if json.loads(read(pending)) != marker:
+            raise ValueError(f'{name} changed during publication')
+        pending.replace(lib.direct_file(path, steps))
+    else:
+        save(path, marker)
 
 
 def start_windows(directory, version, plan):
@@ -121,8 +129,24 @@ def checkpoint(directory, name, *, resume=False, count=None):
         raise ValueError('Unknown set')
     local = lib.direct_file(directory/'local.json', directory)
     result = lib.direct_file(directory/(name+'.json'), directory)
-    if lib.direct_file(directory/'steps'/name, directory).exists():
+    steps = lib.direct_directory(directory/'steps', directory)
+    steps.mkdir(exist_ok=True)
+    pending = lib.direct_file(steps/(name+'.pending'), steps)
+    if lib.direct_file(steps/name, steps).exists():
         raise ValueError(f'Step already marked: {name}')
+    if pending.exists():
+        # The previous call stopped before either rename, or between them.
+        if (directory/'piece-active').exists():
+            raise ValueError('Cleanup did not complete')
+        raw = read(local if local.exists() else result)
+        marker, _ = receipt(directory, name, count, raw=raw)
+        if json.loads(read(pending)) != marker:
+            raise ValueError(f'{name} changed during publication')
+        if local.exists():
+            write(result, raw)
+            local.unlink()
+        mark(directory, name, count)
+        return
     if resume and not result.exists() and not local.exists():
         return
     raw = read(local if local.exists() else result)
@@ -130,22 +154,16 @@ def checkpoint(directory, name, *, resume=False, count=None):
     if data['part'] != name.split('-')[0]:
         raise ValueError('Checkpoint belongs to another set')
     if resume:
-        if result.exists() and (not local.exists() or raw == read(result)) and data['complete_through'] == count:
-            # The last call finished cleanup and published the result, but did not mark it.
-            if (directory/'piece-active').exists():
-                raise ValueError('Cleanup did not complete')
-            validate(data, name, count, announce=False)
-            local.unlink(missing_ok=True)
-            mark(directory, name, count)
-        elif not local.exists():
+        if not local.exists():
             write(local, raw)
-    elif local.exists():
-        if data['complete_through'] == count:
-            validate(data, name, count, announce=False)
-        write(result, raw)
-        local.unlink()
-    else:
+        return
+    if not local.exists():
         raise ValueError('Missing local checkpoint')
+    if data['complete_through'] == count:
+        marker, _ = receipt(directory, name, count, raw=raw)
+        save(pending, marker)
+    write(result, raw)
+    local.unlink()
 
 
 def validate(data, name, count, *, announce=True):
@@ -179,13 +197,13 @@ def validate(data, name, count, *, announce=True):
         if not data.get('calibrated'):
             raise ValueError('Scrolling failed')
         for row in rows:
-            app = row['app']
-            if row.get('covered') or app in stopped:
+            app = row.get('app')
+            if not app or row.get('covered') or app in stopped:
                 raise ValueError(f'Invalid scrolling row for {app}')
             if row['outcome'] == 'not scrolled' and row['mode'] == 'scroll':
                 reason = row.get('why')
                 if (app not in apps or app.startswith('ours') or row['kind'] != 'five' or
-                        not reason or data['skipped']['scroll'].get(app) != reason):
+                        not isinstance(reason,str) or not reason.strip() or data['skipped']['scroll'].get(app) != reason):
                     raise ValueError(f'{app} not scrolled: {reason}')
                 stopped[app] = reason
             elif row['outcome'] != 'ok':
