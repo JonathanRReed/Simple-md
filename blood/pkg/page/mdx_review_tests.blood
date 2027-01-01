@@ -220,3 +220,9 @@ test "MDX site reader leaves inline code ending in an equals sign inside a note"
     let s=page_words(body,false)?
     assert s.contains("# Kept comment") && !s.contains("```py")
 }
+
+test "MDX keeps the description after a union in a function parameter" {
+    let raw="| Name | Type | Description |\n| --- | --- | --- |\n| onLoad | (key: string | number) => void | Called **once** per page |\n| onExit | string | Where to go |"
+    let s=page_words(raw,false)?
+    assert s.contains("string | number") && s.contains("Called once per page") && s.contains("Where to go")
+}
