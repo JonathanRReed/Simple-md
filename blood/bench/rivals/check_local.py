@@ -205,6 +205,26 @@ class Local(unittest.TestCase):
         local.drop_partial(data)
         self.assertEqual((len(data['runs']), 'stopped_rounds' in data), (8, False))
 
+    def test_windows_checked_elsewhere(self):
+        """Only this step can be left out, only with a reason, and the last summary names it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            local.save(root/'ready.json',dict(recipe='same',commit='same'))
+            with self.assertRaises((ValueError,OSError)):
+                steps.mark(root,'windows')
+            for name in ('open-1','scroll','diary'):
+                with self.assertRaises((ValueError,OSError)):
+                    steps.mark(root,name,omitted='checked elsewhere')
+            steps.mark(root,'windows',omitted='checked elsewhere')
+            steps.verify(root)
+            self.assertEqual(local.load(root/'steps/windows')['omitted'],'checked elsewhere')
+            with self.assertRaises(ValueError):
+                steps.verify(root,final=True)  # the measured sets are still missing
+            marker = local.load(root/'steps/windows')
+            local.save(root/'steps/windows',dict(marker,commit='other'))
+            with self.assertRaises(ValueError):
+                steps.verify(root)
+
     def test_step_receipts_and_complete_sets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -39,7 +39,7 @@ def save(path, value):
     write(path, (json.dumps(value, indent=2)+'\n').encode())
 
 
-def receipt(directory, name, count=None, *, announce=False, raw=None):
+def receipt(directory, name, count=None, *, announce=False, raw=None, omitted=None):
     path = directory/'ready.json'
     ready = json.loads(read(path))
     marker = dict(step=name, folder=str(directory.resolve()), preparation=path.stat().st_ino,
@@ -48,6 +48,9 @@ def receipt(directory, name, count=None, *, announce=False, raw=None):
     if (name in ('open-1','open-2','scroll','windows') and diary.hosted() and ready.get('apps') == {}
             and ready.get('diary', {}).get('rehearsal')):
         return dict(marker, omitted='hosted diary rehearsal'), None
+    # Only the window checks can be left out of a run on a person's Mac, with the reason in the receipt.
+    if name == 'windows' and omitted:
+        return dict(marker, omitted=omitted), None
     data = None
     if name in SETS:
         if raw is None:
@@ -83,23 +86,23 @@ def verify(directory, *, final=False):
             continue
         try:
             saved = json.loads(read(path))
-            expected, data = receipt(directory, name, saved.get('rounds'))
+            expected, data = receipt(directory, name, saved.get('rounds'), omitted=saved.get('omitted'))
             if saved != expected:
                 raise ValueError('Foreign step marker or changed result')
             if data is not None:
                 results[name] = data
-            elif final and name in SETS:
+            elif final and 'omitted' in saved:
                 print('omitted', name, saved['omitted'])
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
             raise ValueError(f'Cannot verify {name}: {error}') from error
     return results
 
 
-def mark(directory, name, count=None):
+def mark(directory, name, count=None, omitted=None):
     steps = lib.direct_directory(directory/'steps', directory)
     steps.mkdir(exist_ok=True)
     verify(directory)
-    marker, _ = receipt(directory, name, count, announce=True)
+    marker, _ = receipt(directory, name, count, announce=True, omitted=omitted)
     path = lib.direct_file(steps/name, steps)
     if path.exists():
         raise ValueError(f'Step already marked: {name}')
@@ -251,7 +254,7 @@ if __name__ == '__main__':
         if action == 'verify':
             verify(folder)
         elif action == 'mark':
-            mark(folder,sys.argv[3])
+            mark(folder, sys.argv[3], omitted=' '.join(sys.argv[4:]) or None)
         elif action == 'finish':
             mark(folder, sys.argv[3], int(sys.argv[4]))
         elif action in ('resume','publish'):
