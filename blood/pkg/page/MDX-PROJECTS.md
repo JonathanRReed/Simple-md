@@ -902,3 +902,20 @@ python3 -B "$proof/gallery.py" "$final" --full-budget
 taskset -c 2 python3 -B "$proof/gallery_pages.py" "$scratch/docs" "$base" "$final"
 python3 -B "$proof/many_reasons.py" "$scratch/docs" held "$final" "$scratch/held"
 ```
+
+## Words that vanish
+
+`proof/lost_words.py` looks for words, addresses and numbers of a source
+page that appear neither on the page nor behind a label or an error
+notice. It reads the source itself, so it doesn't share the mistakes of
+our parser. Run it over both halves for every version that ships:
+
+```sh
+python3 -B "$proof/lost_words.py" "$final" "$open_docs" "$held_docs" "$scratch/lost.tsv" --limits "$proof/lost_words.limits"
+```
+
+It fails when a kind is lost on more pages than in `lost_words.limits`.
+The limits may go down, never up. On January 1, 2027 it was wrong in one
+of 60 alarms and missed one of 60 quiet pages. Text that only stands in
+a folded source counts as there. Plain Markdown isn't in the limits,
+because unknown tags there vanish on GitHub as well.
