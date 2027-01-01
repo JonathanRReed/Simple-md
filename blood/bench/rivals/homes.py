@@ -22,7 +22,7 @@ IDS = dict(ours='com.jonathanrreed.simplemd-blood', release='com.jonathanreed.si
 EXTRA = dict(ours=['.config/simplemd-blood'], release=['.config/simplemd'],
              vscode=['.vscode'], zed=['.config/zed', '.zed'],
              macdown=['Library/Application Support/MacDown', 'Library/Preferences/com.uranusjr.macdown.plist'])
-PRIVATE = {'.vscode', 'Library/Application Support/Code', 'Library/Application Support/obsidian', 'Library/Preferences/md.obsidian.plist',
+PRIVATE = {'.vscode', 'Library/Application Support/Code', 'Library/Application Support/obsidian',
            '.config/simplemd', 'Library/Application Support/SimpleMD'}
 # macOS made these for the measured copies on January 1, 2027, and protects them from removal. They aren't the owner's.
 LEFT = {f'Library/{folder}/{name}' for name in

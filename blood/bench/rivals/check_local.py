@@ -640,6 +640,33 @@ class Local(unittest.TestCase):
             homes.clean_piece(home,{'zettlr':{}},{'zettlr':homes.snapshot(home,'zettlr')},launches,guard=guard)
             self.assertTrue(new.exists())
 
+    def test_settings_files_come_and_go(self):
+        # Every app rewrites its settings as a new file. Put back, or taken away where there was none, nothing differs.
+        for app in ('obsidian','vscode','zettlr','markedit','macdown'):
+            for had in (True,False):
+                with self.subTest(app=app,had=had), tempfile.TemporaryDirectory() as tmp:
+                    home = Path(tmp).resolve()/'home'
+                    file = home/f'Library/Preferences/{homes.IDS[app]}.plist'
+                    file.parent.mkdir(parents=True)
+                    if had:
+                        file.write_text('owner')
+                        os.utime(file, ns=(10**18,)*2)
+                    before = {app:homes.snapshot(home,app)}
+                    kept = homes.Kept(home,home.parent/'back')
+                    start = time.time_ns()
+                    other = file.with_name('new')
+                    other.write_text('changed by the app')
+                    other.replace(file)
+                    spans = {app:[[start,time.time_ns()+local.LATE]]}
+                    with patch.object(time,'sleep'), patch('builtins.print'):
+                        kept.retry(spans,lambda:None)
+                    homes.clean_piece(home,before,{app:homes.snapshot(home,app)},spans,guard=lambda:None)
+                    after = {app:homes.snapshot(home,app)}
+                    self.assertEqual(homes.unexplained(home,before,after,spans),[])
+                    self.assertEqual(file.exists(),had)
+                    if had:
+                        self.assertEqual(file.read_text(),'owner')
+
     def test_owner_write_after_launch(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()/'home'
