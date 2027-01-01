@@ -1,0 +1,44 @@
+name: Repeat one window check
+
+on:
+  push:
+    branches: [blood]
+    paths: [blood/bench/rivals/WINDOW]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  window:
+    name: Window check on Mac ${{ matrix.mac }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [1, 2, 3]
+    env:
+      MAC_SLOT_HELD: ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-macos-arm64
+          path: ${{ runner.temp }}/ci
+          run-id: 53133357261
+          github-token: ${{ github.token }}
+      - name: Repeat the check
+        run: |
+          set -euo pipefail
+          mkdir -p blood/build
+          ditto -x -k "$RUNNER_TEMP/ci/SimpleMD-Blood-macOS-arm64.zip" blood/build
+          blood/bench/rivals/window-again "$PWD/blood/build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" "$RUNNER_TEMP/window"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: window-${{ matrix.mac }}
+          path: ${{ runner.temp }}/window
+          retention-days: 7
