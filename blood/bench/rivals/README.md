@@ -1,109 +1,109 @@
-# Markdown measurements on GitHub's Macs
+# How we compare Markdown apps on a Mac
 
-Once the workflow is on `blood`, change just `blood/bench/rivals/RUN` on that branch and push it. Create the file the first time. A UTC timestamp on one line is enough. The Mac jobs skip mixed pushes, empty files and files over 128 bytes.
+We compare SimpleMD Blood with five other apps on an Apple silicon Mac. Each opens the same two Markdown notes, one with 1,450 bytes and one with 5,000,000 bytes.
 
-Four GitHub Macs run in parallel, because one can't finish every app in three hours. `group.py` gives two of them VS Code and Obsidian, the other two MarkEdit, Zettlr, MacDown 3000 and SimpleMD 0.5.0. SimpleMD Blood runs on all four, and each pair gets its own table. Each Mac rotates the start order and makes one warm-up and ten counted rounds. A view adds 33 launches for the first word, 33 for memory and 11 for typing on each Mac. The job saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
-
-Download `measurements` for each pair's `table.txt` and `results.json`. The JSON includes the commit, machine details, versions, checksums, start order, load and individual samples. For one day you can also get each Mac's raw file and its `pictures-1` to `pictures-4` artifact. Each PNG shows only the measured window, up to 800 pixels wide. The last capture for an app and note replaces the previous one even if the word never appeared.
-
-## What opens
-
-Each Mac builds SimpleMD Blood at the pushed commit. The job checks the publishers' SHA-256 values before unpacking downloads, including [the Mac checksum for SimpleMD 0.5.0](https://github.com/JonathanRReed/Simple-md/releases/download/v0.5.0/SHA256SUMS-mac-arm64). It mounts disk images read-only on the hosted Mac, copies the bundles with `ditto` and detaches the images. It skips images that ask for a licence and requires strict signature verification of every app and its nested code.
-
-Each launch gets a fresh note and profile directory. If the text in `RUN` contains `kept`, each app keeps its profile from the warm-up round on, one per note, so later starts can use what the app stored. Typing leaves unsaved words that an app may open again, so it always starts with an empty profile. Runs on one Mac in use always do that. File caches stay warm between launches. Where the app provides a setting, the job turns off update checks and skips welcome pages. Timing starts just before the launch request. The job records the first uncovered window at least 200 by 100 points across, then the first picture where Vision can read "Sunflower" near the top of the note.
-
-| App | What the first word shows |
+| App | What's on screen when we count the first word |
 | --- | --- |
-| SimpleMD Blood | The reading view of a local note. |
-| SimpleMD 0.5.0 | The reading view of the same note in Electron. |
-| MarkEdit 1.38.0 | The Markdown source. Launch Services sends the sandboxed editor the file URL as it would on a double click. The time includes that handoff. |
-| Obsidian 1.16.2 | The reading view inside a vault with a saved workspace. |
-| VS Code 1.151.1 | The Markdown preview inside the workbench. Telemetry, AI and the startup editor are off. |
-| SimpleMD Blood, Source | The same copy opens the note at line one in Source. |
-| VS Code, source | The same copy opens its usual editor with the preview association removed. |
-| Zettlr 4.11.1 | The formatted editor. The profile names the current version to skip onboarding and turns off update checks. |
-| Zed 1.33.0 | Not downloaded or measured. [Its terms](https://zed.dev/terms) treat performance figures as confidential. |
-| MacDown 3000.0.9 | Source beside the preview. The hosted Mac holds the settings a first launch would write, so Help stays closed. The updater is off. |
-| MarkText 0.24.0 | Excluded. The [publisher](https://github.com/marktext/marktext/releases/tag/v0.24.0) says the Mac build is unsigned. |
+| SimpleMD Blood 0.1.0 | We test the reading view and, separately, Source at line one. |
+| VS Code 1.151.1 | We test the usual source editor and the Markdown preview, which needs a setting. We turn off the welcome page, AI, telemetry and updates. |
+| Obsidian 1.16.2 | A saved workspace opens the note in reading view inside a vault. |
+| MarkEdit 1.38.0 | macOS opens the file in the source editor as it would on a double click. |
+| Zettlr 4.11.1 | The formatted editor opens with the introduction and update check off. |
+| MacDown 3000.0.9 | Source and preview open side by side. Either pane can show the heading first. |
+| SimpleMD 0.5.0 | We list our earlier app separately in reading view. |
 
-The three notes contain 1,450 bytes of Markdown, 5,000,000 bytes of Markdown and 100,000 bytes of MDX. Obsidian and VS Code get the MDX text under a `.md` name. The bytes match across apps. The first word can appear while the rest of the note is still loading.
+[Zed isn't in it, because its terms treat performance figures as confidential.](https://zed.dev/terms) We leave out [MarkText 0.24.0](https://github.com/marktext/marktext/releases/tag/v0.24.0) because its Mac build is unsigned.
 
-The size columns count archive bytes and bytes in regular files inside each bundle. SimpleMD Blood uses a ZIP of that job's build. For Typora we list only the size the publisher reports for its [1.14.18 Mac download](https://downloads.typora.io/mac/Typora-1.14.18.dmg).
+We exclude Typora, iA Writer, Ulysses and Bear as paid apps. Editorio and Clearly Markdown require a Mac App Store account. Notepad comes with Windows.
 
-## Pictures and memory
+## Opening
 
-The job asks for 60 pictures a second of one window. It records arrival times and keeps compressed grayscale copies up to 1,440 by 960 pixels. Identical consecutive pictures share storage and keep their own times. The limits are 1,600 pictures and 128 MiB of compressed data per run.
+The [recorder](measure.m) starts before launch. The clock starts when we ask the app to open the note. As soon as we find its window, the recorder switches to it.
 
-The warm-up allows 25 seconds after the window appears. The first counted round uses the warm-up word time to set the capture length. Later rounds use the longest counted word time so far for that app and note. Each capture lasts 1.6 times that time plus 2.5 seconds, with a minimum of 5 and a maximum of 25 seconds.
+Apple's Vision reads the pictures afterward. It finds "Sunflower by the water" above "A flower grows" in the last picture, then looks for the heading in earlier pictures. The heading alone counts in that spot, even while the rest of the note loads. A copy in the file path doesn't count.
 
-After capture, Vision checks the last picture, then halves the search interval until it finds the first picture with the word. This assumes the word stays visible. A separate picture verifies that the note stayed open. The word step measures the gap since the preceding picture, or since the window appeared for the first picture. If the Mac can't capture pictures, the job times when the app exposes the word through accessibility. This can happen before or after it appears. Both Macs must use the same method for the table.
+We give a [range of possible opening times](pictures.inc) for each start.
 
-Memory runs never use accessibility. The job waits for the window and for that round's first word time to pass, then waits three more seconds. It adds up the physical footprint in MiB of the app, its children and helpers macOS assigns to it. It samples their CPU time every half second for ten seconds. Short-lived helpers can exit between samples. If pictures are available, the job checks for the word after the CPU measurement.
+* The earliest is the time of the preceding picture without the heading, or the last check without a window, whichever came later. If the first picture already shows the heading, we use that last check, or zero if the window was there on our first look.
+* The latest is the display time of the first picture with the heading. If macOS dates that picture before the recorder switched windows, we use its arrival time.
+
+We keep both times and the gap in milliseconds for each start. The [report](report.py) gives the median and range of each time, plus the median and largest gap from the last check without a window to the first picture.
+
+We compare our latest times with the other app's earliest, before rounding. To win, our median must be at least 20% and 50 ms lower, and our slowest round must beat their fastest. If their median beats ours by both amounts, we lose even if the ranges overlap. Other complete comparisons are ties.
+
+A win or tie needs all ten rounds on both sides. A loss can count from three shared rounds. We need a win on every Mac and, against VS Code, in both its views. A loss on any Mac or against either view counts. We only say our reading view opens notes faster if it wins on both notes.
+
+## Memory
+
+On a separate start, we add up the physical memory macOS charges to the app, its helpers and all the processes they started. Starting three seconds after we see the window, we sample about twice a second.
+
+We take the first reading after the same processes together average under 5% of one CPU core for at least two seconds. A picture taken just after the reading must show the heading. If it doesn't, we wait for another quiet interval.
+
+If the app is still busy 30 seconds after the window appears, we keep the reading and mark it "not settled". If the heading is still missing, there's no result. The same rules for winning apply, with limits of 20% and 20 MiB. A claim about memory also needs both notes.
+
+## Scrolling
+
+Scrolling only counts on a 120 Hz Mac. We record a [moving pattern](moving.m) for five seconds. Fewer than 2% of the 600 refreshes may look still, and the total number of missed draws and missed pictures must be under 12. If the recorder keeps failing this check, we give no scrolling result.
+
+With the 5 MB note open, we send 600 downward wheel events of 40 pixels each over five seconds. We aim at the center of the window, or the center of MacDown's left pane. The [recorder](scroll.inc) counts movement when the number of pixels that change by at least 35 brightness levels reaches 0.2% of the sample, rounded down to a whole pixel. A refresh with no new picture counts as still.
+
+To prove the page moved, we read consecutive numbered paragraphs before and after scrolling and look up their lines in the file. Both the first and last lines we identify must advance. At least one moving picture must show content. Without that proof there's no result.
+
+We score the share of still refreshes and the longest pause separately. The limits for the medians are 5 percentage points for stillness and 50 ms for pauses. Our worst round must still beat their best. We can't win if any of our refreshes looks empty or our median distance in source lines is under 80% of theirs. A loss still counts.
+
+## Size
+
+Download size is the number of bytes in the official disk image for Apple silicon, or the ZIP for VS Code. Our signed disk image needs a separate count. The ZIP built on GitHub doesn't qualify. Installed size adds up the bytes in regular files inside the app, skipping symbolic links. For either size, a win takes at least 10% fewer bytes.
+
+## How we keep it fair
+
+We run app copies one at a time. Each view keeps a data folder per note from warm-up onward, so it can reuse what it saved. Before each start we write the same [note](lib.py) and leave the Mac's file cache alone.
+
+Opening and memory come first, against VS Code, Zettlr, Obsidian and MarkEdit in one set and MacDown in another. Next, for the film alone, both versions of SimpleMD open a separate 5,000,000-byte diary headed "Today" in reading view. Scrolling comes last.
+
+Each set has one warm-up and ten counted rounds. After warm-up we [save the order](local.py) for each note and measurement. Each view that passed takes each position equally often, as far as ten rounds allow. With seven views, for example, each goes first once or twice. The log shows the actual counts if a view drops out.
+
+For the diary we draw the order for each pair of rounds and reverse it in the second, so each app leads five times.
+
+Before starting or resuming, we wait for 15 minutes without input and a one-minute load average under 12 on the 14-core Mac. We record the load at each launch. For close calls we check rounds with a median load under 6 separately. If the answer changes, we repeat the measurement.
+
+Only complete rounds count. If someone uses the Mac or the run stops, the partial round stays in the raw data and everyone starts that round over.
+
+If our recorder or process list fails before we get a value, we try that start up to twice more. The report lists each failed attempt and its cause. We keep any value already measured. Three tool failures or one app failure end just that measurement for that view and note. If we detect a dialog or access to a private file, we stop further starts of that app and keep completed measurements.
+
+### Checking the measurements
+
+Before the run we [check the recorder](check_recorder.py) on a GitHub Mac. A test window draws the heading after 50, 200 and 1,000 ms, three times each after warm-up. If the window's own clock shows it drew more than two refreshes late, we log the attempt and try up to twice more.
+
+If the heading is in the first picture, we allow at most 100 ms since the last check without a window. Otherwise we allow two refreshes plus 5 ms. For memory we allow 5 MiB either way when the app or a helper holds an extra 200 MiB and when the app frees half.
+
+For a [check by eye](eye.py), a second recorder filmed the whole screen with a clock during 24 starts, three each for seven views and a test window. An independent reader went through the pictures twice without knowing the tool's times. The reader marked the last picture without the heading and the first with it. We allowed up to 34 ms between that interval and the tool's.
 
 ## Typing
 
-A separate launch opens the 5 MB note for each round. Both SimpleMD versions switch to Source. MarkEdit, Obsidian and VS Code open the source editor directly. Once the heading is visible, the job uses Find and checks that the selected line reads "Meadow". Its last letter ends at byte 2,500,000. Vision locates that line before typing begins.
+We don't compare typing speed. The test can mistake another change on the line for a new letter, and the gap between pictures can hide small differences in typing delay.
 
-The job posts 60 lowercase x keys to the app, one at a time. Each timer starts at key down and ends when the first picture arrives with a change on that line or its continuation. The job ignores a blinking caret and waits for 80 ms of quiet between letters. It checks the finished text at the same byte offset. Other changes in the same strip can affect the timing.
+## How to run it again
 
-The table gives the median and 95th percentile of the 600 counted key times on each Mac beside the same figures for the gaps between pictures. Brackets give the range of the ten individual round estimates. If the Mac can't post keys, the location or text check fails, or the 95th percentile of picture gaps exceeds 50 ms, the timing stays blank with a reason. The raw samples stay in the JSON. A round that ends without a timing, for example because a notification took the focus, is tried up to twice more. The JSON keeps the failed tries.
+### On GitHub's Macs
 
-## Reading the table
+On the `blood` branch, change just one of these files in this folder and push it. A new timestamp is enough. The file must be 1 to 128 bytes.
 
-The job never clicks or answers a question. A sign-in, licence or other prompt excludes the app. Each Mac reports its own median and range for completed runs. Ratios divide the app's value by SimpleMD Blood's value on the same Mac. The table says "agree" only when the two ranges are separate on each Mac and point the same way on both. Sizes use one observation per Mac. Missing measurements and zero denominators have no ratio. Picture gaps describe the Mac's sampling rate and have no app ratio.
+* `RUN` compares apps on two pairs of virtual Macs. Include `kept` to reuse data folders instead of starting fresh. This job also tries typing and a 100,000-byte MDX note. Only typing gets retries here. Download `measurements` for the tables and raw data.
+* `APART` checks which files the apps open and change. Download `apart` and `windows` within a day.
+* `REHEARSAL` checks the known answers and tries a short run with stand-ins for the diary.
+* `EYE` saves the screen recordings in `movies`. Read those before opening `tool` for the recorded times.
 
-## Warm-up
+### On one Mac
 
-One warm-up didn't remove all the delay in the first counted round. We compared that round with the median of rounds two through ten on each Mac.
+The full run needs files outside this repository. Unpack the `apart` copies with [apart.unseal](apart.py) and the private key matching [apart.pub](apart.pub). You'll also need the [diary generator and isolated SimpleMD 0.5.0 copy](diary.py), the compiled [idle check](quiet.m) and the local queue for window checks.
 
-In the first run, SimpleMD Blood took longer in round one to show both the window and the first word on the small and 5 MB notes. For the small note, the window took 677 ms against a median of 485 ms on one Mac and 664 ms against 378 ms on the other. On MDX both times were shorter in round one.
-
-VS Code took longer to show its window in round one on all three notes on both Macs. Its first word took longer on the 5 MB and MDX notes. The Macs differed on the small note. Neither Mac could unpack MarkEdit or Obsidian in that run. We keep all ten counted rounds.
-
-In the second run, MarkEdit had one uncovered window on each note on both Macs. Each recorded over 1,100 pictures per note, but the word never registered. The JSON kept only the counts. We couldn't tell whether the note opened. Obsidian failed signature verification after extraction, before launch.
-
-## Local checks
-
-From this folder, run `python3 -B check.py`, `python3 -B check_rounds.py` and `python3 -B check_paths.py` with PyYAML available. On a Mac, `../../tools/light ./check-native` draws the stand-in text in memory and checks picture times, the search, thumbnails and typing changes without opening a window. Run `python3 -B check_local.py` to test interruption and cleanup on generated data.
-
-## Scrolling on a 120 Hz Mac
-
-The recorder watches a moving pattern for five seconds. If it misses 12 of the 600 refreshes, the run has no scrolling results. The hosted jobs skip scrolling.
-
-The Mac opens the 5 MB note in the same view as the opening test. It waits five seconds after the estimated opening time, checks the heading, then sends 600 downward wheel events to that process at 120 per second. Each moves 40 points. The target is the window center, or the center of the left pane in MacDown.
-
-Each frame records elapsed milliseconds, movement and whether the area looks empty. The recorder samples every other pixel in the middle half of the window height across a third of its width. A change of 35 brightness levels in at least 0.2% of samples counts as movement. Fewer than 0.1% of neighboring samples that far apart counts as empty. A refresh without a new frame repeats the previous picture. The results give the share of still and empty refreshes and the longest run of still refreshes in milliseconds. A very sparse page can look empty by this rule.
-
-## Check the home folder first
-
-Change only `blood/bench/rivals/APART` on `blood`. One hosted Mac creates sample files in the usual app folders and opens the small note once per view. The `windows` artifact holds the final pictures. In `apart/apart.json`, each entry lists the files that changed in the home folder and the paths seen open during that launch. The app copies in it are encrypted for the holder of the key to `apart.pub`, since not every app may be passed on. `apart.unseal(folder, key)` unpacks them. Both artifacts expire after one day.
-
-MarkEdit, Obsidian and MacDown 3000 bring their own Finder preview, which macOS registers on the first start. If the text in `APART` contains `previews`, the job runs `extensions.py` instead. It installs SimpleMD 0.5.0, starts the three apps, takes their previews out again and compares the registered previews and the default app for Markdown files with the state before, also after the copies are deleted. `local.py run` starts such an app only with `--previews`, and takes its preview out at the end of each run. `--only` names the apps of a run.
-
-The file trace covers the whole Mac. Other processes can open files during the same interval. The job checks that it saw a known file open at both ends of each launch. It also checks the app and its helpers for files still open at the end. The job also puts the changed files back the way the local runner does and looks again ten seconds later. A small note can't prove that every other operation will stay inside the test folder.
-
-## One Mac
-
-Use the unpacked `apart` artifact from the same scripts. Choose a short, empty folder for the measurements so the apps can create their sockets. Preparation downloads the VS Code ZIP directly. The run command copies the shipping SimpleMD Blood you supply and checks signatures again. Apps distributed as disk images come from the hosted Mac as tar files. An app may add files of its own. Its recent list, its settings file and the shared recent list are copied to `--copies` at the start of each run, put back after every launch and compared by hash. If that fails, the run ends. An app that changes anything else already on this Mac, or opens a file from the documents or a real profile, is left out.
+Use the same scripts as the home folder check. Close the apps and leave the Mac plugged in and unlocked with permission to record the screen and send scroll events. From this folder, set `DIR` to a short absolute path for an empty folder and `APP` to the path of the signed SimpleMD Blood app.
 
 ```sh
-python3 -B local.py state before.json
-python3 -B local.py prepare DIR --apart apart
-python3 -B local.py run DIR --minutes 180 --app "/path/to/SimpleMD Blood.app" --copies COPIES
-python3 -B local.py clean DIR
-python3 -B local.py state before.json
+python3 -B local.py prepare "$DIR" --apart apart
+LOAD=12 ./night.sh "$DIR" "$APP" "$(cd ../.. && pwd)"
+python3 -B report.py "$DIR"
 ```
 
-The Mac needs power, an unlocked display, permission to capture windows and permission to post events. The idle check at `~/.t3/projects/simple-md-blood/compare-3/quiet` must report 15 minutes without input. Input stops the run. Repeat the run command on the same boot to resume at the interrupted launch. Each view has one warm-up round and ten counted rounds on the two Markdown notes. Only complete sets enter the summary in `DIR/local.json`. The typing test skips a nonempty clipboard. The runner doesn't start while one of the apps is already open.
-
-Run the state command once to save a baseline and again to list differences. The runner also saves its own before and after inventories. It records only metadata for protected profiles, without opening them. Cleanup unregisters the test copies. It removes a file only when it is new and still matches the after inventory. macOS protects sandbox containers, so MarkEdit's stays and is listed. It leaves the results and app copies in DIR.
-
-## A night on a Mac in use
-
-`night.sh DIR APP CHECKED` runs two sets of openings and memory, the film diary, the window checks of one version, then scrolling. It waits for 15 quiet minutes, stops at the first key, click or movement, and goes on where it was when called again. Typing stays out of this run.
-
-`local.py prepare` runs `~/.t3/projects/simplemd-film/app/notes/today/five-mb` to write `DIR/diary.md`. It checks the heading and the 5,000,000 bytes and records the SHA-256. It copies the film's isolated 0.5.0 from `~/.t3/projects/simple-md-blood/compare-3/copy/SimpleMD.app` to `DIR/compare/SimpleMD Compare.app`. The renamed Electron program uses `DIR/compare/profile/h/data`. Between starts its profile stays in `DIR/compare/kept-diary`. Updates, login items and system recents are off for this copy.
-
-The diary set draws the order of the two reading views for each round from a saved seed. Both apps must finish a warm-up and ten rounds. Vision looks for "Today". Run `python3 -B report.py DIR/diary.json` for the film table. The scorecard still uses "Sunflower".
-
-Run `python3 -B check_diary.py` for the windowless checks. On a disposable hosted Mac, `./rehearse --diary` runs the diary alone with two stand-ins and a generated note. A push that changes only `REHEARSAL` tries the whole night with short calls, ten rounds of the stand-ins and one round of the other apps.
+If [night.sh](night.sh) asks for another call, repeat the middle command without restarting the Mac. Once it prints `NIGHT DONE`, the last command checks the saved rounds and prints the tables.
