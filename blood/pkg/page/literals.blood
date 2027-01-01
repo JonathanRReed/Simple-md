@@ -252,7 +252,10 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
         if tree.options.mdx && (raw.starts_with("import ") || raw.starts_with("export ")) {
             let esm=false
             tree.tokens(f.from,end) { t => if t.kind==markdown.MDX_ESM && t.from==f.from { esm=true } }
-            if esm { continue }
+            if esm {
+                for frame in tree.open_at(f.from) { if frame.kind==markdown.LIST || frame.kind==markdown.QUOTE { esm=false } }
+                if esm { continue }
+            }
         }
         let kind=f.entry.kind.to_u32()
         let leaf=markdown.Token { kind,value:0,from:f.from,to:end }
@@ -378,6 +381,7 @@ fn fence_filename(info: str) -> str {
         let value=std.text.from_utf8_lossy(d[a..i])
         if quoted { i+=1 }
         if value=="" || value.starts_with("!") || value.starts_with("{") { continue }
+        if bracket && value.byte(0)>='0' && value.byte(0)<='9' && !value.contains(".") { continue }
         if tab_title { tab=value.clone() }
         if name && filename=="" { filename=value.clone() }
     }

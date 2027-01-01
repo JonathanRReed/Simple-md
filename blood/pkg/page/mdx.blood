@@ -201,6 +201,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if mark.kind=="expression" {
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
+            if (r.name=="show" || r.name=="Show") && key=="when" {
+                c.preview="When ${short(raw,96)}"
+            }
             support|=c.option(r.name,key,raw)
             if r.name=="source" && key=="src" && raw.len()>17 && raw.starts_with("require(") && raw.ends_with(").default") {
                 let path=scalar(raw[8..raw.len()-9].trim(),false)
@@ -474,6 +477,7 @@ priv fn torn_string(d: [u8],from: u64,to: u64,tag: bool) -> bool {
     let depth=0u64
     let markup=false
     let crossed_tag=false
+    let esm=d[from..to].starts_with("export ")
     while i<to {
         let b=d[i]
         let script=!tag || depth>0
@@ -485,7 +489,8 @@ priv fn torn_string(d: [u8],from: u64,to: u64,tag: bool) -> bool {
             // later paragraph. Keep real multiline templates intact.
             else if quote==96 && markup && b=='<' && i<to && d[i]=='/' { crossed_tag=true }
             else if script && (quote!=96 || crossed_tag) && (b==10 || b==13) { return true }
-        } else if b==34 || b==39 || (b==96 && script) { quote=b; crossed_tag=false }
+        } else if esm && markup && b==39 && i>1 && i<to && d[i-2]>='A' && d[i-2]<='z' && d[i]>='A' && d[i]<='z' { continue }
+        else if b==34 || b==39 || (b==96 && script) { quote=b; crossed_tag=false }
         else if script && b=='/' && i<to && d[i]=='/' { while i<to && d[i]!=10 && d[i]!=13 { i+=1 } }
         else if script && b=='/' && i<to && d[i]=='*' { i=std.num.min(std.bytes.find(d,i+1,to,"*/")+2,to) }
         else if b=='<' && i<to { markup=d[i]!='/' }
@@ -506,7 +511,7 @@ priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,to: u64,ki
         // Markdown can split a complete MDX token into paragraphs at a
         // blank line. Keep the scanner's boundaries, including an exact
         // stop before any author text following the token.
-        if std.bytes.find(d,from,to,"\n\n")<to || std.bytes.find(d,from,to,"\r\n\r\n")<to {
+        if kind==markdown.MDX_ESM || std.bytes.find(d,from,to,"\n\n")<to || std.bytes.find(d,from,to,"\r\n\r\n")<to {
             c.cuts.push(from)
             c.cuts.push(to)
         }
@@ -554,14 +559,9 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         // enclosing component contributes to the MDX boundary.
         if r.kind!="fence" { out.markup_end=std.num.max(out.markup_end,r.end) }
         if r.kind=="esm" {
-            // "export your handler" can be prose. An apostrophe in that
-            // sentence must never extend a declaration across a real fence.
-            let raw=source[r.start..r.end]
-            if raw.len()<=65536 && (raw.starts_with("export const ") || raw.starts_with("export function ") ||
-                raw.starts_with("export async function ") || raw.starts_with("export default function ")) &&
-                std.bytes.find(raw,0,raw.len(),"```")==raw.len() && std.bytes.find(raw,0,raw.len(),"~~~")==raw.len() {
-                out.remember_lines(source,r.start,r.end,markdown.MDX_ESM)
-            }
+            // The scanner already balanced strings and braces. Fences
+            // inside a template belong to the declaration too.
+            out.remember_lines(source,r.start,r.end,markdown.MDX_ESM)
             continue
         }
         if r.kind=="expression-flow" || r.kind=="expression-text" || r.kind=="mdx-comment" {
@@ -895,6 +895,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         return .Some(move out)
     }
     if (info.expand && info.compact) || !(src.starts_with("import ") || src.starts_with("export ")) { return .None }
+    for frame in tree.open_at(from) { if frame.kind==markdown.LIST || frame.kind==markdown.QUOTE { return .None } }
     let esm = false
     let only = true
     // The index can include the prefix of the next list in this slice.
@@ -1114,13 +1115,20 @@ fn example_caption(info: str,after: u64) -> str {
     let named=tail.starts_with("name=")
     if named { tail=tail[5..tail.len()].trim() }
     if tail=="" { return "" }
-    let first=tail.byte(0)
-    if !named && (first<'A' || first>'Z') && (first<'0' || first>'9') &&
-        tail!="example" && tail!="curl" && tail!="cURL" && tail!="npm" && tail!="pnpm" && tail!="yarn" && tail!="bun" &&
-        !tail.contains(" ") && !tail.contains("/") { return "" }
+    if !named && !tail.contains(" ") && !tail.contains("/") && tail.byte(0)>='a' && tail.byte(0)<='z' {
+        let id=if tail.ends_with("()") { tail[0..tail.len()-2] } else { tail }
+        let i=0u64
+        if word(std.bytes.of_str(id),mut i)!=id { return "" }
+    }
     let end=0u64
     for part in tail.split(" ") {
-        if part.contains("=") || part.starts_with("{") || part=="copy" || part=="showLineNumbers" || part=="twoslash" || part=="live" { break }
+        if part.contains("=") || part.contains(":") || part.starts_with("{") { break }
+        if !named && match part {
+            "npm2yarn" | "ts2js" | "copy" | "disableCopy" | "hideClipboard" | "showLineNumbers" | "lineNumbers" | "noLineNumbers" |
+            "twoslash" | "live" | "diff" | "switcher" | "lines" | "wrap" | "oxfmt" | "no-transpile" |
+            "config-tabs" | "highlight" | "noInline" | "playground" | "editable" | "collapsed" => true
+            _ => false
+        } { break }
         for b in std.bytes.of_str(part) {
             if b==34 || b==39 || b==96 || b=='<' || b=='>' || b=='[' || b==']' || b=='{' || b=='}' || b==92 { return "" }
         }

@@ -174,3 +174,34 @@ test "MDX pages after random edits show the same words as when opened anew" {
         }
     }
 }
+
+test "MDX site reader folds only declarations and leaves examples and paths alone" {
+    for expand in [false,true] {
+        let s=page_words("- import it over the original file\n- import MyThing from './x'\n\n> import that file\n\n<waypoint_app_folder>/.waypoint/plugins/\n\nMore.",expand)?
+        assert s.contains("import it over") && s.contains("import MyThing") && s.contains("import that")
+        assert !s.contains("Line ") && s.contains("<waypoint_app_folder>/.waypoint/plugins/")
+        let code="import {\n  secretBinding,\n\n  Other\n} from 'package'\n\nexport async function Demo() {\n  const inside = `first\n~~~md\nsecretBody\n~~~\n`\n  return <p>Here's the result</p>\n}\n\nKeep this."
+        // Live editing deliberately exposes the declarations. Check the
+        // mounted reader and imported excerpt separately.
+        let doc=text.Document.open(std.bytes.of_str(code),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(code,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+        let shown=read.excerpt(tree,doc.text(),"")
+        let words=if expand { shown.plain(0,shown.here()) } else { page_words(code,false)? }
+        assert page_words(code,true)?.contains("secretBody")
+        assert words.contains("Keep this.") && !words.contains("Line ") && !words.contains("secretBinding") && !words.contains("secretBody") && !words.contains("function Demo")
+    }
+}
+
+test "MDX site reader marks both branches and distinguishes fence switches" {
+    for expand in [false,true] {
+        let s=page_words("<show when={props.framework === 'next'}>Use A</show>\n\n<show when={props.framework === 'vite'}>Use B</show>",expand)?
+        assert s.find("next")?<s.find("Use A")? && s.find("Use A")?<s.find("vite")? && s.find("vite")?<s.find("Use B")?
+    }
+    for label in ["unregister","eventTrigger()","available","unavailable"] { assert fence_filename("ts $label")==label }
+    for flag in ["npm2yarn","ts2js","disableCopy","diff","live","twoslash","showLineNumbers","switcher","wrap","lines","oxfmt:false","oxfmt","[5]","copy","no-transpile","config-tabs","hideClipboard"] {
+        assert fence_filename("ts $flag")==""
+    }
+}
