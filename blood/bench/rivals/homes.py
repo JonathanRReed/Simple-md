@@ -44,15 +44,21 @@ class Kept:
 
     def wrong(self):
         return [n for n, digest in self.hashes.items()
-                if not (self.home/n).is_file() or verify(self.home/n) != digest]
+                if (self.home/n).resolve() != self.home/n or not (self.home/n).is_file() or verify(self.home/n) != digest]
 
-    def restore(self, wait=1.5):
+    def restore(self, wait=1.5, *, app=None, interval=None):
         """Put back what differs. The services that own these files may write once more, so look again later."""
         touched = set()
         for _ in range(4):
             wrong = self.wrong()
-            touched.update(wrong)
             for name in wrong:
+                if interval is not None:
+                    path = self.home/name
+                    if (not interval or name not in roots(app) or path.resolve() != path
+                            or not path.is_file() or path.stat().st_nlink != 1
+                            or not during(path.stat().st_mtime_ns, [interval])):
+                        continue
+                touched.add(name)
                 subprocess.run(['cp', '-p', self.folder/name, self.home/name], check=True, capture_output=True)
             if touched:
                 time.sleep(wait)
@@ -65,7 +71,7 @@ def changeable(home):
     """Files that exist here and that the hosted check saw the apps change."""
     names = {RECENT_ALL} | {n for a, ident in IDS.items() if a != 'release'
                             for n in (RECENT+ident.lower()+'.sfl4', f'Library/Preferences/{ident}.plist')}
-    return {n for n in names if (home/n).is_file() and not (home/n).is_symlink()}
+    return {n for n in names if (home/n).resolve() == home/n and (home/n).is_file() and (home/n).stat().st_nlink == 1}
 
 
 def tree(path, failed=None):
@@ -227,8 +233,8 @@ def plain(item):
 
 
 def differences(before, after):
-    for app in before:
-        old, new = before[app], after[app]
+    for app in before.keys() | after.keys():
+        old, new = before.get(app, {}), after.get(app, {})
         for key in sorted(old.keys() | new.keys()):
             if plain(old.get(key)) != plain(new.get(key)):
                 yield ('new' if key not in old else 'missing' if key not in new else 'changed'), app, key
@@ -254,3 +260,47 @@ def remove_new(home, app, before, after):
                 path.unlink()
         except OSError:
             print('Kept', name)
+
+
+def during(stamp, intervals):
+    return any(start <= stamp <= end for start, end in intervals)
+
+
+def created_during(path, intervals):
+    try:
+        s = path.lstat()
+    except OSError:
+        return False
+    # Never substitute ctime (metadata change) for creation.
+    if not hasattr(s, 'st_birthtime'):
+        return False
+    born = getattr(s, 'st_birthtime_ns', round(s.st_birthtime * 1e9))
+    return during(born, intervals) and during(s.st_mtime_ns, intervals)
+
+
+def clean_piece(home, before, after, launches):
+    for app, intervals in launches.items():
+        if app not in before or app not in IDS or app == 'release':
+            continue
+        # remove_new also checks the allowlist, links, baseline, inode and
+        # current digest. Never hand it an unverified name as a candidate.
+        approved = {name:item for name,item in after.get(app, {}).items()
+                    if name not in before[app] and item[0] in ('file','dir')
+                    and created_during(Path(name), intervals)}
+        remove_new(home, app, before, {app:approved})
+
+
+def unexplained(home, before, after, launches):
+    wrong = []
+    for change, app, name in differences(before, after):
+        old, new = before.get(app, {}).get(name), after.get(app, {}).get(name)
+        if old and new and old[0] == new[0] == 'dir' and old[3] == new[3]:
+            continue  # Adding and removing a child changes the directory timestamp.
+        if change == 'new' and app in launches and app in IDS:
+            container = home/'Library/Containers'/IDS[app]
+            path = Path(name)
+            if (path == container or container in path.parents) and created_during(path, launches[app]):
+                print('Protected container retained', path)
+                continue
+        wrong.append((change,app,name))
+    return wrong

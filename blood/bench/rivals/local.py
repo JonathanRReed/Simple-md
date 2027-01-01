@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import plistlib
 from statistics import median
 import secrets
 import signal
@@ -153,7 +152,9 @@ def drop_partial(data):
     data.setdefault('stopped_rounds', []).append(partial)
     data['runs'][:] = [r for r in data['runs'] if r['round'] <= through]
     for r in partial:
-        if r['outcome'] != 'ok':
+        if r['outcome'] == 'dialog' or r.get('covered'):
+            data['left_out'].pop(r['app'], None)
+        elif r['outcome'] != 'ok':
             data['skipped'].get(r['mode'], data['missing'][r['kind']]).pop(r['app'], None)
 
 
@@ -268,10 +269,8 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
     if ready['recipe'] != recipe():
         raise SystemExit('Scripts changed since preparation')
     result = directory/'local.json'
-    before = load(directory/'before.json')
-    after = directory/'after.json'
-    if after.exists() and unexpected(before, load(after)):
-        raise SystemExit('Review the home folder changes before resuming')
+    if (directory/'piece-active').exists():
+        raise SystemExit('Previous piece did not finish cleanup. Review the home folder changes.')
     if running():
         raise SystemExit('One of the apps is open')
     apps = ready['apps']
@@ -348,24 +347,34 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         save(result, data)
         raise SystemExit('No eligible apps')
     os.environ['LOCAL_MEASURE'] = 'quiet'
-    kept = homes.Kept(Path.home(), copies/datetime.now().strftime('%b%d-%H%M%S'))
-    if 'macdown' in apps and 'error' not in apps['macdown']:
-        subprocess.run(['defaults', 'import', apps['macdown']['identifier'], '-'],
-                       input=plistlib.dumps(lib.MACDOWN), check=True, timeout=30)
-        data['attempted'] = sorted({*data.get('attempted', []), 'macdown'})  # clean() removes the settings again
+    home = Path.home()
+    previous = directory/'after.json'
+    old = load(previous if previous.exists() else directory/'before.json')
+    before = homes.state(home)
+    for change in homes.differences(old, before):
+        print('Between pieces, retained', *change)
+    save(directory/'before.json', before)
+    kept = homes.Kept(home, copies/datetime.now().strftime('%b%d-%H%M%S-%f'))
+    launches = {}
+    data.setdefault('pieces', []).append(dict(launches=launches))
+    active = directory/'piece-active'
+    active.touch(exist_ok=False)
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
 
     def measure(app, kind, mode, after):
+        base = lib.VIEWS.get(app, app)
+        interval = ()
         try:
             quiet(deadline)
-            if app != 'control':
-                data['attempted'] = sorted(set(data.get('attempted', [])) | {lib.VIEWS.get(app, app)})
-                save(result, data)
             look = app != 'control' and mode == 'word' and not any(
                 r['app'] == app and r['kind'] == kind and r['mode'] == mode for r in data['runs'])
             launch = diary.launch if is_diary else rounds.launch
             row = launch(app, kind, mode, after, 'picture', texts[kind],
                          guard=lambda: quiet(deadline), audit=look)
+            if base in homes.IDS and 'app_start_ns' in row and 'app_end_ns' in row:
+                interval = [row['app_start_ns'], row['app_end_ns']]
+                launches.setdefault(base, []).append(interval)
+                data['attempted'] = sorted(set(data.get('attempted', [])) | {base})
             private = homes.private_files(row.pop('outside', []), Path.home(), directory)
             if private:  # Never print or store the names.
                 row = dict(outcome='dialog', why=f'opened {len(private)} files of this Mac')
@@ -373,7 +382,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             return dict(outcome='measurement failed', why=type(e).__name__)
         finally:
-            touched, left = kept.restore()
+            touched, left = kept.restore(app=base, interval=interval)
             for name in touched:
                 data.setdefault('put_back', {}).setdefault(app, {}).setdefault(name, 0)
                 data['put_back'][app][name] += 1
@@ -400,21 +409,22 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         print('Paused,', e)
     finally:
         save(result, data)
-        for app in data.get('attempted', []):
+        for app in launches:
             if app == 'compare':
                 diary.withdraw(directory)
-            elif app in homes.IDS and app != 'release':
+            elif 'registered '+str(lib.bundle(app)) not in before.get(app, {}):
                 homes.withdraw(Path(lib.bundle(app)))
-        # The service behind the recent lists may write once more after the last app is gone.
         time.sleep(3)
-        _, left = kept.restore()
+        after = homes.state(home)
+        homes.clean_piece(home, before, after, launches)
         current = compare(directory, before)
-        # While the installed SimpleMD is open, it writes there itself.
-        foreign = is_diary and not running(['release']) and homes.simplemd_trees(Path.home()) != owner
-        if is_diary and (left or foreign or unexpected(before, current)):
+        wrong = homes.unexplained(home, before, current, launches)
+        foreign = is_diary and not running(['release']) and homes.simplemd_trees(home) != owner
+        if wrong or foreign or kept.wrong() or data.get('not_put_back'):
             data.update(outcome='not complete', summary={})
             save(result, data)
-            raise SystemExit('Diary set not complete. Review the home folder changes.')
+            raise SystemExit('Review the home folder changes. Cleanup stopped.')
+        active.unlink()
 
 
 def unexpected(before, after):
@@ -438,26 +448,15 @@ def compare(directory, before):
 
 
 def clean(directory):
-    before, after = load(directory/'before.json'), load(directory/'after.json')
+    # All mutations happen during the piece. A later invocation has no
+    # authority to delete a file or reset a preferences domain.
+    if (directory/'piece-active').exists():
+        raise SystemExit('Cleanup did not complete')
     data = load(directory/'local.json')
-    started = set(data.get('attempted', []))
-    for app in homes.IDS:
-        if app == 'release':
-            continue
-        path = directory/app/lib.SOURCE[app]
-        registered = 'registered '+str(path)
-        added = registered in after[app] and registered not in before[app]
-        if app == 'compare' and (added or app in started):
-            diary.withdraw(directory)
-        elif (added or app in started) and path.is_dir() and path.resolve() == path:
-            homes.withdraw(path)
-        if app in started:
-            homes.forget_settings(Path.home(), app, before)
-            homes.remove_new(Path.home(), app, before, after)
-    current = compare(directory, before)
-    if data.get('part') == 'diary' and unexpected(before, current):
-        data.update(outcome='not complete', summary={})
-        save(directory/'local.json', data)
+    before, after = load(directory/'before.json'), load(directory/'after.json')
+    launches = data.get('pieces', [{}])[-1].get('launches', {})
+    if homes.unexplained(Path.home(), before, after, launches):
+        raise SystemExit('Review the home folder changes')
 
 
 def main():

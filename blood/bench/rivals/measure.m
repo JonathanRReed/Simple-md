@@ -100,6 +100,7 @@ static NSArray *names(NSSet *pids) {
 static void closeApp(void) {
     if (app <= 0) return;
     NSSet *pids = family(); int status;
+    out[@"app_end_ns"] = @(clock_gettime_nsec_np(CLOCK_REALTIME));
     if (opened) {
         // Launch Services owns this process. It isn't a child we can waitpid().
         [opened forceTerminate];
@@ -125,6 +126,7 @@ static NSNumber *loadAverage(void) {
 }
 static void beginLaunch(void) {
     out[@"load"] = out[@"load_before"] = loadAverage();
+    out[@"app_start_ns"] = @(clock_gettime_nsec_np(CLOCK_REALTIME));
     t0 = now();
 }
 static volatile sig_atomic_t told;

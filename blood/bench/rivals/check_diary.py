@@ -150,10 +150,11 @@ class Diary(unittest.TestCase):
                        diary=dict(sha256=digest, apps=dict(compare=old.return_value), rehearsal=False)))
             local.save(root/'before.json', dict(private={}))
             kept.return_value.restore.return_value = [], []
+            kept.return_value.wrong.return_value = []
             proc = start.return_value
             proc.returncode = 0
             proc.communicate.return_value = (json.dumps(dict(outcome='ok', word_ms=35, window_ms=10,
-                word_step_ms=4, memory_mb=5, cpu_ms_in_10s=8)), None)
+                word_step_ms=4, memory_mb=5, cpu_ms_in_10s=8, app_start_ns=1, app_end_ns=2)), None)
             local.run(root, blood, 60, root/'copies', part='diary')
             result = local.load(root/'local.json')
             self.assertTrue(diary.complete(result))
@@ -190,6 +191,8 @@ class Diary(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 local.run(root, blood, 60, root/'copies', part='diary')
             self.assertFalse(diary.complete(local.load(root/'local.json')))
+            self.assertTrue((root/'piece-active').exists())
+            (root/'piece-active').unlink()  # Start the unrelated stand-in fixture.
             trees.side_effect = None
 
             # The hosted rehearsal has no real app metadata. Stop during

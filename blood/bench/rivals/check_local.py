@@ -3,6 +3,7 @@ from pathlib import Path
 import plistlib
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -196,6 +197,54 @@ class Local(unittest.TestCase):
             self.assertTrue(old.exists() and late.exists())
             self.assertFalse(new.exists())
             self.assertTrue(folder.exists())
+
+    def test_piece_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            cache = home/'Library/Caches/com.zettlr.app'
+            cache.mkdir(parents=True)
+            other = home/'Library/Caches/md.obsidian'
+            other.mkdir(parents=True)
+            def state():
+                return {a:homes.snapshot(home,a) for a in ('zettlr','obsidian')}
+            previous = state()
+            owner = cache/'between'
+            owner.write_text('mine')
+            before = state()
+            self.assertNotEqual(previous, before)
+            early = cache/'before launch'
+            early.write_text('mine')
+            start = time.time_ns()
+            created = cache/'during'
+            created.write_text('runner')
+            foreign = other/'untouched'
+            foreign.write_text('mine')
+            changed = cache/'rewritten'
+            changed.write_text('runner')
+            protected = home/'Library/Containers/com.zettlr.app'
+            protected.mkdir(parents=True)
+            end = time.time_ns()
+            time.sleep(.01)
+            changed.write_text('mine')
+            late = cache/'after'
+            late.write_text('mine')
+            windows = {'zettlr': [(start,end)]}
+            homes.clean_piece(home,before,state(),windows)
+            self.assertFalse(created.exists())
+            for path in (owner,early,foreign,changed,late):
+                self.assertEqual(path.read_text(),'mine')
+            self.assertTrue(protected.exists())
+            wrong = homes.unexplained(home,before,state(),windows)
+            self.assertIn(('new','obsidian',str(foreign)), wrong)
+            self.assertNotIn(('new','zettlr',str(protected)), wrong)
+
+    def test_discard_dialog_and_covered(self):
+        for outcome in ('dialog','ok'):
+            d = dict(complete_through=0, runs=[dict(round=1, app='markedit', kind='small',
+                     mode='word', outcome=outcome, covered=True)], left_out={'markedit':'covered','other':'absent'},
+                     skipped={}, missing={'small':{}})
+            local.drop_partial(d)
+            self.assertEqual(d['left_out'], {'other':'absent'})
 
     def test_unexpected(self):
         before = {'obsidian': {'a': ['file', 1]}, 'release': {'b': ['file', 1]}}

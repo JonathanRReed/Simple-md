@@ -158,7 +158,11 @@ def command(a,kind,typing=False):
                                           'telemetry': {'diagnostics': False, 'metrics': False}})
         return [p, '--user-data-dir', d, n]
     if a == 'macdown':
-        return [p, n, *COCOA, '-MPDisableUpdater', 'YES']
+        # NSArgumentDomain applies only to this launch. Never import settings
+        # into the owner's preferences before the measured app even starts.
+        settings = [part for key, value in MACDOWN.items()
+                    for part in ('-'+key, ('YES' if value else 'NO') if isinstance(value,bool) else str(value))]
+        return [p, n, *COCOA, '-MPDisableUpdater', 'YES', *settings]
     if a in ('ours', 'ours-source', 'release'):
         folder = 'simplemd' if a == 'release' else 'simplemd-blood'
         write(f'{h}/.config/{folder}/config', 'auto-update = false\nmode = source\n')
