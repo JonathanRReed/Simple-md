@@ -9,7 +9,7 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd); H=${PROJECT:-$HOME/.t3/projects/simple-md-blood}
 D=$1; APP=$2; W=$3
 steps() { python3 -B "$here/steps.py" "$D" "$@"; }
-mkdir -p "$D/steps" && steps verify || { echo "STOPPED: wrong step markers"; exit 1; }
+steps verify && mkdir -p "$D/steps" || { echo "STOPPED: wrong step markers"; exit 1; }
 export PERSON=1   # only real keys, clicks and movement count: the measuring tool resets the general idle time
 end=$(( $(date +%s) + ${MINUTES:-115}*60 ))
 say() { echo "$(date '+%b %d %H:%M:%S') $*"; }

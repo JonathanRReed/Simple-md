@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 import diary
+import lib
 
 
 def receipt(directory, name):
@@ -76,7 +77,7 @@ def validate(data, name, count):
 
 
 if __name__ == '__main__':
-    folder = Path(sys.argv[1]).resolve()
+    folder = lib.prepared(sys.argv[1])
     action = sys.argv[2]
     try:
         if action == 'verify':

@@ -1,6 +1,7 @@
 """Generated files and command lines for the hosted Mac jobs."""
 from contextlib import contextmanager
-import json, os, re, shutil
+from pathlib import Path
+import json, os, re, shutil, stat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.environ.get('COMPARE_DIR', '')
@@ -78,6 +79,65 @@ def notes():
 KEEP = bool(os.environ.get('KEEP_PROFILES'))
 
 
+def direct_directory(path, root=None):
+    """Validate existing components before mkdir or rename. Never resolve away a link."""
+    path = Path(path).absolute()
+    if root is not None:
+        parent = Path(root).absolute()
+        path.relative_to(parent)
+        if '..' in path.relative_to(parent).parts:
+            raise ValueError(f'Path escapes prepared folder: {path}')
+    for part in (*reversed(path.parents), path):
+        # macOS aliases these two system parents. Neither may be our run folder.
+        if part != path and str(part) in ('/var','/tmp') and part.resolve() == Path('/private')/part.name:
+            continue
+        try:
+            mode = part.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(mode):
+            raise ValueError(f'Expected a direct directory: {part}')
+    return Path(os.path.abspath(path))
+
+
+def direct_file(path, root):
+    path = Path(path).absolute()
+    direct_directory(path.parent, root)
+    try:
+        item = path.lstat()
+    except FileNotFoundError:
+        return path
+    if not stat.S_ISREG(item.st_mode) or item.st_nlink != 1:
+        raise ValueError(f'Expected a direct file: {path}')
+    return path
+
+
+def check_profile_at(root,folder,kind):
+    direct_directory(folder, root)
+    for sub in ('t', 'd', 'x', 'h/Library', 'h/notes', 'h/notes/'+kind):
+        direct_directory(Path(folder)/sub, root)
+    for name in ('note.md','note.mdx'):
+        direct_file(Path(folder)/'h/notes'/kind/name, root)
+
+
+def prepared(directory):
+    root = direct_directory(directory)
+    direct_directory(root/'steps', root)
+    direct_directory(root/'pictures', root)
+    for app,name in SOURCE.items():
+        direct_directory(root/app/name, root)
+    if root.is_dir():
+        for folder in root.iterdir():
+            if folder.name not in (*SOURCE,'control'):
+                continue
+            direct_directory(folder,root)
+            for profile in folder.iterdir():
+                if profile.name == 'profile' or profile.name.startswith('kept-'):
+                    for kind in (*KINDS,'diary','probe'):
+                        check_profile_at(root,profile,kind)
+    return root
+
+
 @contextmanager
 def profile(a, kind, body, typing=False):
     # Fail on a stale profile. Keep the socket path short enough for VS Code.
@@ -85,6 +145,12 @@ def profile(a, kind, body, typing=False):
     # Typing leaves unsaved words, which an app may open again. It always starts with an empty folder.
     keep = KEEP and not typing
     kept = f'{RUN}/{a}/kept-{kind}'
+    root = direct_directory(RUN)
+    base = VIEWS.get(a,a)
+    if base in SOURCE:
+        direct_directory(root/base/SOURCE[base],root)
+    check_profile_at(root,path,kind)
+    check_profile_at(root,kept,kind)
     if keep and os.path.isdir(kept):
         if os.path.exists(path):
             raise FileExistsError(path)
@@ -95,6 +161,8 @@ def profile(a, kind, body, typing=False):
         write(note(a, kind), body)
         yield
     finally:
+        direct_directory(path,RUN)
+        direct_directory(kept,RUN)
         if keep:
             os.rename(path, kept)
         else:
@@ -107,8 +175,10 @@ def note(a,kind):
     ext='.mdx' if kind=='mdx' and a not in ('obsidian','vscode','vscode-source') else '.md'
     return f'{home(a)}/notes/{kind}/note{ext}'
 def write(p,x):
-    os.makedirs(os.path.dirname(p),exist_ok=True)
-    with open(p, 'w') as f: f.write(x if isinstance(x,str) else json.dumps(x))
+    path = direct_file(p, RUN)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW, 0o600), 'w') as f:
+        f.write(x if isinstance(x,str) else json.dumps(x))
 def real_files(r):
     """Files of the real apps that a run had open: always a reason to stop. Apple's own helpers may open their own."""
     return [x for x in r.get('outside',[]) if re.search('obsidian|markedit|vscode|/Code/|simplemd',x,re.I)]
@@ -120,7 +190,8 @@ def env(a):
     return e
 def command(a,kind,typing=False):
     """Puts the app's own settings back as they were and gives the command line."""
-    h=home(a); n=note(a,kind); p=f'{bundle(a)}/Contents/MacOS/{PROGRAM[a]}'; os.makedirs(f'{RUN}/{a}/profile/t',exist_ok=True)
+    h=home(a); n=note(a,kind); p=f'{bundle(a)}/Contents/MacOS/{PROGRAM[a]}'
+    direct_directory(f'{RUN}/{a}/profile/t',RUN).mkdir(exist_ok=True,parents=True)
     if a.startswith('standin-'):
         k,ms,mb=STAND[a[8:]]
         return [p,n,*COCOA] if k=='document' else [p,k,str(ms),str(mb),n]

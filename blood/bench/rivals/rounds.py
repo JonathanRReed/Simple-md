@@ -144,10 +144,10 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False, on_exi
     if app in ('markedit', 'macdown'):
         args.append('--document')
     if mode == 'word' and reader == 'picture' and not app.startswith('standin-'):
-        pictures = Path(RUN, 'pictures')
+        pictures = lib.direct_directory(Path(RUN, 'pictures'),RUN)
         pictures.mkdir(exist_ok=True)
         duration = min(25000, max(5000, 2500 + 1.6*after)) if after else 25000
-        args += ['--last', str(pictures/f'{app}-{kind}.png'), '--capture', str(duration)]
+        args += ['--last', str(lib.direct_file(pictures/f'{app}-{kind}.png',RUN)), '--capture', str(duration)]
     if mode == 'typing':
         if reader != 'picture':
             return dict(outcome='typing needs pictures')
@@ -166,6 +166,8 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False, on_exi
         for k, v in env(app).items():
             args += ['--env', f'{k}={v}']
         target = [RUN+'/moving'] if mode == 'calibrate' else command(app, kind, typing=mode == 'typing')
+        if mode == 'calibrate':
+            lib.direct_file(trace,RUN)
         if guard:
             guard()
         p = subprocess.Popen(args + ['--'] + target, stdout=subprocess.PIPE,
