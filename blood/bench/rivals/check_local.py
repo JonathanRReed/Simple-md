@@ -209,6 +209,8 @@ class Local(unittest.TestCase):
                 local.save(d/'ready.json',dict(recipe='same',commit='same'))
                 (d/'steps/version').touch()
                 (d/'steps/before').touch()
+                steps.start_windows(d,'test',b'metal window\n')
+                (d/'steps/windows.done').write_text('metal window\n')
             steps.mark(root/'a','windows')
             marker = root/'a/steps/windows'
             (root/'b/steps/windows').write_bytes(marker.read_bytes())

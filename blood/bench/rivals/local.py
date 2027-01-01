@@ -17,19 +17,15 @@ import lib
 import prepare
 import report as tables
 import rounds
+import steps
+from steps import save
 
 QUIET = Path.home()/'.t3/projects/simple-md-blood/compare-3/quiet'
 KINDS = ('small', 'five')
 
 
-def save(path, value):
-    temporary = lib.direct_file(path.with_suffix('.new'), path.parent)
-    temporary.write_text(json.dumps(value, indent=2)+'\n')
-    temporary.replace(path)
-
-
 def load(path):
-    return json.loads(path.read_text())
+    return json.loads(steps.read(path))
 
 
 def configure(directory):

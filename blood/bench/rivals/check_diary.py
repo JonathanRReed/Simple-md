@@ -1,4 +1,5 @@
 """No real profiles, apps, windows or registration commands."""
+import hashlib
 import json
 import os
 import shutil
@@ -245,6 +246,73 @@ class Diary(unittest.TestCase):
                 self.assertEqual(exe.name, 'standin')
                 self.assertIn(exe.relative_to(root).parts[0], diary.STANDINS)
 
+    def test_result_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            local.save(root/'ready.json',dict(recipe='abc',commit='abc'))
+            data = measurements()
+            local.collect(data,sample,lambda:None)
+            result, marker = root/'diary.json', root/'steps/diary'
+            local.save(result,data)
+            raw = result.read_bytes()
+            steps.mark(root,'diary')
+            steps.verify(root)
+            with self.subTest('sha256'):
+                self.assertEqual(local.load(marker).get('sha256'),hashlib.sha256(raw).hexdigest())
+            other = root/'owner'
+            other.write_bytes(raw)
+            for case in ('changed','missing','linked','hardlink','unreadable','bad rows'):
+                with self.subTest(case=case):
+                    result.unlink()
+                    if case=='changed': result.write_bytes(raw+b' ')
+                    if case=='linked': result.symlink_to(other)
+                    if case=='hardlink': os.link(other,result)
+                    if case=='unreadable': result.write_bytes(b'bad')
+                    if case=='bad rows':
+                        local.save(result,dict(data,runs=data['runs'][:-1]))
+                        local.save(marker,dict(local.load(marker),sha256=hashlib.sha256(result.read_bytes()).hexdigest()))
+                    with self.assertRaisesRegex(ValueError,'diary'):
+                        steps.verify(root)
+                result.unlink(missing_ok=True)
+                result.write_bytes(raw)
+            self.assertEqual(other.read_bytes(),raw)
+
+    def test_linked_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            owner = root/'owner'
+            owner.write_text('{}')
+            path = root/'local.json'
+            path.symlink_to(owner)
+            with self.assertRaises(ValueError):
+                local.save(path,{'overwrite':True})
+            with self.assertRaises(ValueError):
+                local.load(path)
+            self.assertEqual(owner.read_text(),'{}')
+
+    def test_publish_interrupted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            local.save(root/'ready.json',dict(recipe='abc',commit='abc'))
+            data = measurements()
+            local.collect(data,sample,lambda:None)
+            local.save(root/'local.json',data)
+            path = root/'diary.json'
+            owner = root/'owner'
+            owner.write_text('keep')
+            path.symlink_to(owner)
+            with self.assertRaises(ValueError):
+                steps.checkpoint(root,'diary',count=10)
+            self.assertEqual(owner.read_text(),'keep')
+            path.unlink()
+            steps.checkpoint(root,'diary',count=10)
+            self.assertFalse((root/'local.json').exists())
+            self.assertFalse((root/'steps/diary').exists())
+            steps.checkpoint(root,'diary',resume=True,count=10)
+            self.assertEqual(steps.verify(root)['diary'],data)
+            with self.assertRaises(ValueError):
+                steps.checkpoint(root,'diary',count=10)
+
     def test_night(self):
         # Run the actual shell gates. No real runner, registration service or
         # app is reachable from this temporary script folder.
@@ -274,12 +342,26 @@ if __name__ == '__main__':
         (root/'after.json').write_text('{}')
 """)
             (root/'steps').mkdir()
-            for step in ('open-1', 'open-2', 'windows', 'scroll'):
-                steps.mark(root, step)
+            steps.start_windows(root,'test',b'metal window\n')
+            (root/'steps/windows.done').write_text('metal window\n')
+            steps.mark(root,'windows')
+            for step in ('open-1', 'open-2', 'scroll'):
+                part = step.split('-')[0]
+                apps = ['ours','ours-source']
+                if step!='open-2':
+                    apps += ['vscode','vscode-source','markedit','obsidian','zettlr']
+                if step!='open-1':
+                    apps.append('macdown')
+                data = dict(part=part, apps=apps, runs=[], left_out={}, missing={'small':{},'five':{}},
+                            skipped={'scroll':{},'typing':{}}, scroll=part=='scroll', calibrated=True, rounds=1)
+                with patch.object(rounds,'ROUNDS',1):
+                    local.collect(data,lambda *args:dict(outcome='ok',word_ms=1,scroll_distance_lines=10),lambda:None)
+                local.save(root/(step+'.json'),data)
+                steps.mark(root,step)
             (root/'before.json').write_text('{}')
-            (root/'open-2.json').write_text('unchanged')
+            unchanged = (root/'open-2.json').read_bytes()
             def night(space):
-                env = dict(os.environ, PROJECT=str(root), PYTHONPATH=lib.HERE,
+                env = dict(os.environ, HOME=str(root), PROJECT=str(root), PYTHONPATH=lib.HERE,
                            PATH=str(root)+':'+os.environ['PATH'], ROUNDS='1',
                            MINUTES='5', SPACE=str(space), ROOM='15', LOOK='1')
                 return subprocess.run(['/bin/bash', 'night.sh', root, 'unused', 'unused'], cwd=root,
@@ -292,6 +374,7 @@ if __name__ == '__main__':
             local.save(root/'fixture', dict(data, part='open'))
             self.assertIn('another set', night(16).stderr)
             self.assertFalse((root/'diary.json').exists())
+            (root/'local.json').unlink()  # Discard the deliberately foreign checkpoint.
             local.save(root/'fixture', dict(data, runs=data['runs'][:-1]))
             self.assertIn('not complete', night(16).stderr)
             self.assertFalse((root/'steps/diary').exists())
@@ -300,8 +383,18 @@ if __name__ == '__main__':
             self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
             self.assertTrue((root/'steps/diary').exists())
             self.assertEqual(local.load(root/'diary.json'), data)
-            self.assertEqual((root/'open-2.json').read_text(), 'unchanged')
+            self.assertEqual((root/'open-2.json').read_bytes(), unchanged)
+            self.assertIn('turns by position',finished.stdout)
+            (root/'open-2.json').unlink()
+            broken = night(16)
+            self.assertIn('STOPPED',broken.stdout)
+            self.assertNotIn('NIGHT DONE',broken.stdout)
+            self.assertIn('open-2',broken.stderr)
+            with self.assertRaisesRegex(ValueError,'open-2'):
+                steps.summary(root)
+            (root/'open-2.json').write_bytes(unchanged)
             (root/'steps/scroll').unlink()
+            (root/'scroll.json').unlink()
             local.save(root/'fixture', dict(part='scroll', rounds=1, complete_through=1, scroll=False, runs=[], calibrations=[{'outcome':'recorder missed at least 2%'}]*3,
                                             left_out={}, missing={}, skipped={'scroll':dict.fromkeys(lib.APPS,'recorder check failed')}))
             failure = night(16)
@@ -309,6 +402,7 @@ if __name__ == '__main__':
             self.assertNotIn('our own app is missing', failure.stdout)
             self.assertIn('ours', failure.stdout)
             (root/'steps/scroll').unlink()
+            (root/'scroll.json').unlink()
             failed_control = local.load(root/'fixture')
             failed_control['calibrations'][-1]['outcome'] = 'measurement failed'
             with self.assertRaises(ValueError):

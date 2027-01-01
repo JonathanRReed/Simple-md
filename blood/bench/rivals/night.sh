@@ -27,9 +27,8 @@ measure() { # NAME, options for local.py
     shift
     [ -f "$D/steps/$name" ] && return 0
     [ "$(left)" -gt 3 ] || return 2
-    if [ -f "$D/$name.json" ] && [ ! -f "$D/local.json" ]; then
-        cp "$D/$name.json" "$D/local.json" || return 1
-    fi
+    steps resume "$name" "${ROUNDS:-10}" || return 1
+    [ -f "$D/steps/$name" ] && return 0
     while [ "$(left)" -gt 3 ]; do
         room || return 1
         "$H/compare-3/quiet" >/dev/null || { sleep 20; continue; }
@@ -41,7 +40,7 @@ measure() { # NAME, options for local.py
         (cd "$here" && python3 -B local.py run "$D" --minutes "$(left)" --app "$APP" --copies "$H/before-rivals" --previews --rounds "${ROUNDS:-10}" "$@"); rc=$?
         kill $watch 2>/dev/null; wait $watch 2>/dev/null
         rm -f "$H/MEASURING"
-        through=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d['complete_through'])" "$D/local.json" 2>/dev/null)
+        through=$(steps through) || return 1
         say "$name: the piece ended with $rc, complete through round $through"
         [ $rc = 0 ] && [ "$through" != "${ROUNDS:-10}" ] && { sleep 10; continue; }
         break
@@ -53,15 +52,8 @@ measure() { # NAME, options for local.py
         say "$name: no result"; return 1
     fi
     # Take out what the apps registered and added, compare, and keep the results under the name of the set.
-    # A leftover checkpoint must never replace the result for a different note.
-    python3 -B - "$D/local.json" "$name" <<'P' || return 1
-import json, sys
-if json.load(open(sys.argv[1]))['part'] != sys.argv[2].split('-')[0]:
-    sys.exit('Checkpoint belongs to another set')
-P
     (cd "$here" && python3 -B local.py clean "$D") || return 1
-    cp "$D/local.json" "$D/$name.json" || return 1
-    rm "$D/local.json" || return 1
+    steps publish "$name" "${ROUNDS:-10}" || return 1
     [ "$through" = "${ROUNDS:-10}" ] || return 2
     steps finish "$name" "${ROUNDS:-10}" || return 1
 }
@@ -71,14 +63,12 @@ windows() {
     cd "$W" || return 1
     N="$PWD/build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"; list=$D/steps/windows.list; done=$D/steps/windows.done
     if [ ! -f "$list" ]; then
-        steps mark window-work || return 1
         names=${CHECKS:-$(sed -n 's/^\[ \$# -gt 0 \] || set -- //p' tools/proofs | tr -d '\\') $(sed -n '/^\[ \$# -gt 0 \]/{n;p;}' tools/proofs) $(cat "$H/extra-proofs" 2>/dev/null)}
-        for d in metal cpu; do for p in $names; do echo "$d $p"; done; done | awk '!seen[$0]++' > "$list"; : > "$done"
-        git rev-parse HEAD > "$D/steps/windows.version"
+        for d in metal cpu; do for p in $names; do echo "$d $p"; done; done | awk '!seen[$0]++' | steps start-windows "$(git rev-parse HEAD)" || return 1
     fi
     [ "$(git rev-parse HEAD)" = "$(cat "$D/steps/windows.version")" ] && git diff --quiet || { say "not the version the window checks began with"; return 1; }
     while read -r d p <&3; do
-        grep -qx "$d $p" "$done" && continue
+        grep -Fqx "$d $p" "$done" && continue
         [ "$(left)" -gt 3 ] || return 2
         room || return 1
         for _ in 1 2 3; do
@@ -90,7 +80,7 @@ windows() {
         # Somebody came back: this check still has to run.
         case "$out" in *"not run"*) [ $rc = 0 ] || return 2;; esac
         if [ $rc = 0 ]; then say "ok $d $p"; else say "FAIL $d $p"; echo "$out" | cut -c1-600; fi
-        echo "$d $p" >> "$done"
+        steps window-done "$d $p" || return 1
     done 3< "$list"
     say "window checks: $(wc -l < "$done" | tr -d ' ') of $(wc -l < "$list" | tr -d ' ')"
     steps mark windows
@@ -102,28 +92,5 @@ run measure open-2 --part open --only macdown
 run measure scroll --part scroll --only vscode zettlr obsidian markedit macdown
 ROUNDS=10 run measure diary --part diary
 run windows
-python3 -B - "$D" <<'P' || exit 1
-import json, sys
-from pathlib import Path
-for file in ('open-1','open-2','scroll','diary'):
-    path = Path(sys.argv[1])/(file+'.json')
-    if not path.exists():
-        continue
-    try:
-        d = json.loads(path.read_text())
-    except ValueError:
-        print('unreadable set', file)
-        continue
-    measures = 'scroll' if file == 'scroll' else 'opening and memory'
-    for app, reason in d.get('left_out', {}).items():
-        if reason != 'measured in another group':
-            print('left out', file, app, measures, reason)
-    for kind, apps in d.get('missing', {}).items():
-        for app, reason in apps.items(): print('left out', file, app, kind, measures, reason)
-    if file == 'scroll':
-        for app, reason in d['skipped']['scroll'].items(): print('left out', file, app, 'scroll', reason)
-    for row in d.get('runs', []):
-        if row.get('round') and row.get('settled') is False:
-            print(file, row['app'], row['kind'], 'memory not settled in round', row['round'])
-P
+steps summary || { say "STOPPED: could not verify final results"; exit 1; }
 say "NIGHT DONE"
