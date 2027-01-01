@@ -7,8 +7,8 @@ under `pkg/ui`. Keep the MIT and Unicode licenses and third-party notices.
 
 * Leave out Android, desktop, examples, inbox, terminal, web, the upstream
   Windows and Linux hosts and their platform tests. Omit AndroidViewHost
-  from the shared host declarations. Keep `linux/wayland_stubs.c`
-  for the Mac link and `ios/surface.blood` for the routing tests. Omit the
+  from the shared host declarations. Keep `linux/wayland_stubs.c` for the
+  Mac link and only `ios/surface.blood` from the iOS host. Omit the
   standalone `app/guide_tests.blood` main. The Wayland and scale tests use
   the helpers in `linux_probe_tests.blood` from Blood's Linux shell tests.
 * Use Blood dependencies for abi, color, gpu, motion and verify. Keep our
@@ -49,8 +49,9 @@ under `pkg/ui`. Keep the MIT and Unicode licenses and third-party notices.
 
 Run `./bloodw pkg lock`, then `./bloodw check` and `./app/alone check app`.
 Use the Mac queue for `spikes/host/test.sh` batches 0 through 5. The suite
-stages matching source fixtures from the package cache. Batch 3 includes
-native window tests. Use `spikes/input/run.sh` without arguments for headless
-input. Compare light and dark renders with both CPU and Metal. Check shared
-atlases with `app/proof/atlases.py` and run the window proofs for menus,
+stages matching source fixtures from the package cache. Batch 0 needs the
+Metal compiler for the shader check. Batch 3 includes native window tests.
+Use `bash spikes/input/run.sh` for headless input. Compare light and dark
+renders with both CPU and Metal. Check shared atlases with
+`app/proof/atlases.py` and run the window proofs for menus,
 composition, focus, tabs and accessibility when the Mac is free.
