@@ -336,7 +336,10 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
         }
         for item in mut s.items {
             if item.thing is .Picture { address,alt,title,width,height,part,.. } {
-                let path=if address.starts_with("/") || address.starts_with("@site/") || address.contains(":") || address.contains("..") || address.contains("%") { "" } else { "$prefix$address" }
+                // Site asset URLs keep their root even inside a nested
+                // excerpt. A namesake beside the host page is unrelated.
+                let path=if address.starts_with("/") && project_asset(address[1..address.len()]) { "@site$address" }
+                    else if address.starts_with("/") || address.starts_with("@site/") || address.contains(":") || address.contains("..") || address.contains("%") { "" } else { "$prefix$address" }
                 item.thing=.Picture { address:path,sources:[],alt:alt.clone(),title:title.clone(),width,height,part }
             }
         }
