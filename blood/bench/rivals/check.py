@@ -16,6 +16,22 @@ import rounds
 
 
 class Inputs(unittest.TestCase):
+    def test_quiet_recorder(self):
+        with patch.object(os,'cpu_count',return_value=4), patch.object(os,'getloadavg') as load, \
+                patch.object(check_recorder.time,'sleep') as sleep,patch('builtins.print'):
+            load.side_effect = [(12,), (3.4,), (3.39,)]
+            check_recorder.wait_for_load()
+            self.assertEqual(sleep.call_count,2)
+            load.side_effect = None
+            load.return_value = (12,)
+            with patch.object(check_recorder.time,'monotonic',side_effect=[0,480]), self.assertRaisesRegex(SystemExit,'12'):
+                check_recorder.wait_for_load()
+            starts = []
+            check_recorder.delays(lambda *a,**kw: starts.append((a,kw)))
+            self.assertEqual(len(starts),10)
+            self.assertTrue(starts[0][1]['warmup'])
+            self.assertEqual(starts[1:],[(('delay',d),{}) for d in (50,200,1000)]*3)
+
     def test_known_answers(self):
         def sample(prior=314, latest=330, delay=200, first=143):
             early = 90 if prior is None else prior

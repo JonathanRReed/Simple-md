@@ -82,7 +82,7 @@ static BOOL completeFamily(NSMutableSet *set, NSDictionary *parent, NSSet *unres
     return YES;
 }
 
-static NSMutableSet<NSNumber *> *family(void) {
+static NSMutableSet<NSNumber *> *census(void) {
     static pid_t (*owner)(pid_t);
     if (!owner) owner = dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid");
     pid_t all[8192]; int n = proc_listallpids(all, sizeof all);
@@ -119,6 +119,20 @@ static NSMutableSet<NSNumber *> *family(void) {
     if (!completeFamily(set,parent,unresolved,^BOOL(pid_t pid){ return predatesLaunch(pid) || !alive(pid); }))
         return nil;
     return set;
+}
+static NSMutableSet *retryCensus(NSMutableSet *(^count)(void)) {
+    NSUInteger retries = 0;
+    NSMutableSet *members = count();
+    while (!members && retries < 5) {
+        usleep(20000);
+        retries++;
+        members = count();
+    }
+    out[@"census_retries"] = @([out[@"census_retries"] unsignedIntegerValue] + retries);
+    return members;
+}
+static NSMutableSet<NSNumber *> *family(void) {
+    return retryCensus(^NSMutableSet *{ return census(); });
 }
 static double footprint(NSSet *pids, NSMutableDictionary *cpu) {
     static mach_timebase_info_data_t tb; if (!tb.denom) mach_timebase_info(&tb);
