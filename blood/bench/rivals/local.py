@@ -237,6 +237,9 @@ def calibrate(data, measure, checkpoint):
 
 
 def collect(data, measure, checkpoint):
+    for row in data['runs']:
+        if row['outcome'] == 'not scrolled' and row['app'].startswith('ours'):
+            raise ValueError(f"{row['app']} not scrolled: {row.get('why')}")
     drop_partial(data)
     runs = data['runs']
     seen = {(r['round'], r['kind'], r['app'], r['mode']) for r in runs}
@@ -288,6 +291,8 @@ def collect(data, measure, checkpoint):
             times[kind, app] = row['word_ms']
         data['complete_through'] = number if last else number-1
         checkpoint()
+        if row['outcome'] == 'not scrolled' and app.startswith('ours'):
+            raise ValueError(f"{app} not scrolled: {row.get('why')}")
         if is_diary and (data['left_out'] or data['missing'][kind]):
             return
     data['complete_through'] = rounds.ROUNDS

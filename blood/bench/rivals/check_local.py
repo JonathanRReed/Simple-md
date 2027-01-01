@@ -73,12 +73,46 @@ class Local(unittest.TestCase):
                     self.assertEqual(planned,rounds.order(active,i,1))
                     seen = [r['app'] for r in d['runs'] if r['round']==i and r['kind']=='five' and r['mode'] in ('word','scroll')]
                     self.assertEqual(seen,[a for a in planned if a!='zettlr' or i<=4])
+                steps.validate(d, 'scroll' if part=='scroll' else 'open-1', 10)
                 self.assertEqual(sum(d['positions']['five']['zettlr']),4)
                 self.assertEqual(sum(d['positions']['five']['ours']),10)
                 if part=='open':
                     self.assertEqual(sum(d['positions']['small']['markedit']),10)
                 else:
                     self.assertNotIn('small',d['positions'])
+
+    def test_scroll_proof(self):
+        apps = ['ours','ours-source','vscode','vscode-source','markedit','zettlr','obsidian','macdown']
+        def collect(fail):
+            def measure(app,kind,mode,after):
+                if app==fail and mode=='scroll':
+                    return dict(outcome='not scrolled',why='same line')
+                return dict(outcome='ok',word_ms=1,scroll_distance_lines=10,
+                            still_share=.1,standstill_ms=1,empty_share=0)
+            d = dict(part='scroll', apps=apps, runs=[], left_out={}, missing={'small':{},'five':{}},
+                     skipped={'scroll':{},'typing':{}}, scroll=True, calibrated=True, rounds=10)
+            local.collect(d,measure,lambda:None)
+            return d
+        with self.subTest('rival'):
+            d = collect('vscode')
+            with patch('builtins.print') as notice:
+                steps.validate(d,'scroll',10)
+                notice.assert_any_call('left out','vscode','five','same line')
+            self.assertEqual(local.summarize(d)['five']['vscode'],{})
+            self.assertEqual([r['round'] for r in d['runs'] if r['app']=='vscode'],[0,0])
+            d['skipped']['scroll'].clear()
+            with self.assertRaises(ValueError):
+                steps.validate(d,'scroll',10)
+        for app in ('ours','ours-source'):
+            with self.subTest(app=app), self.assertRaisesRegex(ValueError, app):
+                collect(app)
+        for distance in (None,0,-2):
+            with self.subTest(distance=distance):
+                d = collect(None)
+                row = next(r for r in d['runs'] if r['mode']=='scroll')
+                row['scroll_distance_lines'] = distance
+                with self.assertRaises(ValueError):
+                    steps.validate(d,'scroll',10)
 
     def test_draws_and_capture(self):
         draws = [(i, 1000+(i+.25)*1000/120) for i in range(600) if i != 45]

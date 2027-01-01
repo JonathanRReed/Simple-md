@@ -263,8 +263,8 @@ class Plan(unittest.TestCase):
         self.assertEqual(check(),('win',False))
 
     def test_scroll_verdict(self):
-        d = dict(summary={'five':{'ours':dict(still_share=report.spread([.02]),empty_share=report.spread([.01])),
-                                  'a':dict(still_share=report.spread([.08]))}},scroll=True,calibrated=True)
+        d = dict(summary={'five':{'ours':dict(still_share=report.spread([.02]),empty_share=report.spread([.01]),scroll_distance_lines=report.spread([20])),
+                                  'a':dict(still_share=report.spread([.08]),scroll_distance_lines=report.spread([20]))}},scroll=True,calibrated=True)
         def judge():
             return report.judge(d,'ours','a','five','still_share')[0]
         self.assertEqual(judge(),'tie')
