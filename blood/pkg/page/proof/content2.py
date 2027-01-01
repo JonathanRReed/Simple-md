@@ -107,12 +107,13 @@ def captions2(info):
         name = m[2].strip("'\"")
         if not name.startswith("{"):
             names.insert(0 if m[1] == "tabTitle" else len(names), name)
-    # Bracket captions [name] only outside {...} blocks and not as key=[...] values.
-    stripped_braces = re.sub(r"\{\{.*?\}\}|\{[^}]*\}|\S+=\[[^\]]*\]", " ", meta)
-    for m in re.finditer(r"\[([^\]!][^\]]*)\]", stripped_braces):
-        name = m[1].strip("'\"")
-        if name and not name.startswith("{") and not re.fullmatch(r"[\d,\s-]+", name):
-            names.append(name)
+    # Bracket captions [name] only when no explicit title/filename was given, outside {...} and quotes.
+    if not names:
+        stripped_braces = re.sub(r"""\{\{.*?\}\}|\{[^}]*\}|\S+=\[[^\]]*\]|"[^"]*"|'[^']*'""", " ", meta)
+        for m in re.finditer(r"\[([^\]!][^\]]*)\]", stripped_braces):
+            name = m[1].strip("'\"")
+            if name and not name.startswith("{") and not re.fullmatch(r"[\d,\s-]+", name):
+                names.append(name)
     if names:
         yield from (name for name in names if name.casefold() != lang.casefold())
         return
@@ -339,7 +340,7 @@ def _body_visible_nodes(body, has_frontmatter):
     chunks = []
 
     def walk(el):
-        if el is skip_front or el.tag in ("pre", "code", "math"):
+        if el is skip_front or el.tag in ("pre", "code", "math", "svg"):
             return
         if el.tag == "details" and "open" not in el.attrib:
             return
@@ -370,43 +371,118 @@ def _extract_condition_values(expr):
     return vals
 
 
-def _check_conditions(body_src, article_events_list):
-    """Flag conditional branches (<show when={...}> etc.) rendered without visible branch labels."""
+def _outer_cond_branches(source):
+    """Find conditional branches outside outer code fences/comments, keeping fences inside branches."""
+    s = source.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+    front = re.match(r"---[ \t]*\n(.*?)^---[ \t]*$", s, re.M | re.S)
+    pos = front.end() if front else 0
+    outer_pat = re.compile(
+        r"(?m)^(?:[ \t]*>[ \t]?)*[ \t]*(?:`{3,}|~{3,})[^\n]*\n|<!--|\{/\*"
+        r"|<(?P<tag>show|Show|\$Show|If|When)\b(?P<a1>[^>]*)\b(?:when|if|condition)\s*=\s*"
+        r"(?:\{(?P<e1>[^}]+)\}|\"(?P<e2>[^\"]+)\"|'(?P<e3>[^']+)')(?P<a2>[^>]*)>",
+        re.S,
+    )
     branches = []
-    pos = 0
-    while m := COND_TAG_RE.search(body_src, pos):
-        tag_name = m.group(1)
-        expr = next(v for v in (m.group(3), m.group(4), m.group(5)) if v is not None)
-        if m.group(0).endswith("/>"):
+    while m := outer_pat.search(s, pos):
+        tok = m[0]
+        if f := FENCE.fullmatch(tok):
+            end = re.compile(r"(?m)^(?:[ \t]*>[ \t]?)*[ \t]*" + f[2][0] + "{%d,}[ \t]*$" % len(f[2])).search(s, m.end())
+            pos = end.end() if end else len(s)
+            continue
+        if tok in ("<!--", "{/*"):
+            close = "-->" if tok == "<!--" else "*/}"
+            end = s.find(close, m.end())
+            pos = end + len(close) if end >= 0 else len(s)
+            continue
+        tag_name = m.group("tag")
+        expr = next(v for v in (m.group("e1"), m.group("e2"), m.group("e3")) if v is not None)
+        if tok.endswith("/>"):
             pos = m.end()
             continue
-        # Find matching closing tag </tag_name>
         depth = 1
         scan = m.end()
-        tag_pat = re.compile(rf"<(/?){re.escape(tag_name)}\b[^>]*>")
+        inner_pat = re.compile(
+            r"(?m)^(?:[ \t]*>[ \t]?)*[ \t]*(?:`{3,}|~{3,})[^\n]*\n"
+            rf"|<(?P<close>/?){re.escape(tag_name)}\b[^>]*>"
+        )
         close_start = -1
-        for tm in tag_pat.finditer(body_src, scan):
-            if tm.group(1) == "/":
+        while tm := inner_pat.search(s, scan):
+            if tf := FENCE.fullmatch(tm[0]):
+                fend = re.compile(r"(?m)^(?:[ \t]*>[ \t]?)*[ \t]*" + tf[2][0] + "{%d,}[ \t]*$" % len(tf[2])).search(s, tm.end())
+                scan = fend.end() if fend else len(s)
+                continue
+            if tm.group("close") == "/":
                 depth -= 1
                 if depth == 0:
                     close_start = tm.start()
                     pos = tm.end()
                     break
-            elif not tm.group(0).endswith("/>"):
+            elif not tm[0].endswith("/>"):
                 depth += 1
+            scan = tm.end()
         if close_start < 0:
             pos = m.end()
             continue
-        inner = body_src[m.end():close_start]
+        inner = s[m.end():close_start]
         vals = _extract_condition_values(expr)
-        inner_items = [
+        all_items = [
             (k, v) for k, v in read_source2(inner)
             if k in ("word", "inline", "link", "code", "property") and v
         ]
-        if vals and inner_items:
-            # Capture up to 3 words immediately preceding this tag to anchor where the branch starts.
-            prev_words = words2(INLINE_TAG_RE.sub(" ", body_src[max(0, m.start() - 200):m.start()]))[-3:]
-            branches.append((tag_name, expr.strip(), vals, prev_words, inner_items[:4]))
+        # Prefer first non-property body items so a leading <TabPanel label=...> stays in the label window.
+        body_items = [(k, v) for k, v in all_items if k != "property"]
+        anchor_items = body_items[:4] if body_items else all_items[:4]
+        first_code = next(((k, v) for k, v in body_items if k == "code"), None)
+        # Check if the branch immediately opens with a TabPanel/Tab whose id/value matches the condition.
+        tab_match = re.match(r"\s*<(?:TabPanel|Tab|Tabs\.Tab)\b([^>]*)>", inner)
+        tab_id = ""
+        tab_label_words = []
+        if tab_match:
+            tprops = {a[1]: next(v for v in a.groups()[1:] if v is not None) for a in PROP.finditer(tab_match.group(1))}
+            tab_id = (tprops.get("id") or tprops.get("value") or "").strip().casefold()
+            tab_label = (tprops.get("label") or tprops.get("title") or "").strip()
+            tab_label_words = words2(tab_label)
+        if vals and anchor_items:
+            prev_text = INLINE_TAG_RE.sub(" ", s[max(0, m.start() - 200):m.start()])
+            prev_words = words2(prev_text)[-3:]
+            branches.append((tag_name, expr.strip(), vals, prev_words, anchor_items, first_code, tab_id, tab_label_words))
+    return branches
+
+
+def _stream_has_word(item, word):
+    kind, val = item
+    if kind == "text":
+        return val == word
+    return word in words2(val)
+
+
+def _advance_past_prev(stream, cursor, prev_words):
+    """Advance cursor past preceding words (prose or code) if they appear in order."""
+    if not prev_words:
+        return cursor
+    for i in range(cursor, len(stream)):
+        if not _stream_has_word(stream[i], prev_words[0]):
+            continue
+        pos = i
+        ok = True
+        for pw in prev_words[1:]:
+            found = -1
+            for j in range(pos, min(len(stream), pos + 8)):
+                if _stream_has_word(stream[j], pw):
+                    found = j
+                    break
+            if found < 0:
+                ok = False
+                break
+            pos = found
+        if ok:
+            return pos + 1
+    return cursor
+
+
+def _check_conditions(source, article_events_list):
+    """Flag conditional branches (<show when={...}> etc.) rendered without visible branch labels."""
+    branches = _outer_cond_branches(source)
     if len(branches) < 2:
         return None
 
@@ -421,38 +497,56 @@ def _check_conditions(body_src, article_events_list):
 
     # Locate each branch in order and check whether visible text right at the branch names its condition values
     cursor = 0
-    for tag_name, expr, vals, prev_words, inner_items in branches:
-        # Advance cursor past preceding prose anchor if present nearby
-        anchor_end = cursor
-        if prev_words:
-            for i in range(cursor, len(stream)):
-                if stream[i] == ("text", prev_words[-1]):
-                    anchor_end = i + 1
-                    break
-        # Locate start of branch's own body content (first matching non-trivial item)
-        first_kind, first_val = inner_items[0]
+    for tag_name, expr, vals, prev_words, anchor_items, first_code, tab_id, tab_label_words in branches:
+        search_from = _advance_past_prev(stream, cursor, prev_words)
+        first_kind, first_val = anchor_items[0]
         match_key = "code" if first_kind == "code" else "text"
         branch_start = -1
-        for i in range(anchor_end, len(stream)):
-            if stream[i] == (match_key, first_val):
-                # Confirm second item follows within a short window if available
-                if len(inner_items) >= 2:
-                    sk = "code" if inner_items[1][0] == "code" else "text"
-                    sv = inner_items[1][1]
-                    if not any(stream[j] == (sk, sv) for j in range(i + 1, min(len(stream), i + 15))):
-                        continue
-                branch_start = i
-                break
+        if first_code is not None and match_key != "code":
+            code_pos = next((k for k in range(search_from, len(stream)) if stream[k] == first_code), -1)
+            if code_pos >= 0:
+                for i in range(code_pos - 1, max(search_from - 1, code_pos - 80), -1):
+                    if stream[i] == (match_key, first_val):
+                        if len(anchor_items) >= 2:
+                            sk = "code" if anchor_items[1][0] == "code" else "text"
+                            sv = anchor_items[1][1]
+                            if not any(stream[j] == (sk, sv) for j in range(i + 1, min(code_pos, i + 20))):
+                                continue
+                        branch_start = i
+                        break
+        if branch_start < 0:
+            for i in range(search_from, len(stream)):
+                if stream[i] == (match_key, first_val):
+                    if len(anchor_items) >= 2:
+                        sk = "code" if anchor_items[1][0] == "code" else "text"
+                        sv = anchor_items[1][1]
+                        if not any(stream[j] == (sk, sv) for j in range(i + 1, min(len(stream), i + 20))):
+                            continue
+                    branch_start = i
+                    break
         if branch_start < 0:
             continue
-        # Visible text right at the branch boundary: from anchor_end to branch_start (plus first token if it is a Tab/label)
-        label_tokens = [v for k, v in stream[anchor_end:branch_start] if k == "text"]
+        # Bound the visible label window right before this branch: after search_from, max 25 tokens
+        win_start = max(search_from, branch_start - 25)
+        if prev_words:
+            pw = prev_words[-1]
+            for j in range(branch_start - 1, win_start - 1, -1):
+                if _stream_has_word(stream[j], pw):
+                    win_start = j + 1
+                    break
+        label_tokens = [v for k, v in stream[win_start:branch_start] if k == "text"]
         label_blob = " ".join(label_tokens)
-        # Every value the condition compares with must appear in the visible label at that branch
         missing_vals = []
         for val in vals:
             vwords = words2(val)
-            if not vwords or not all(w in label_tokens or w in label_blob for w in vwords):
+            direct_ok = bool(vwords) and all(w in label_tokens or w in label_blob for w in vwords)
+            tab_ok = (
+                bool(tab_id)
+                and tab_id == val.strip().casefold()
+                and bool(tab_label_words)
+                and all(w in label_tokens for w in tab_label_words)
+            )
+            if not (direct_ok or tab_ok):
                 missing_vals.append(val)
         if missing_vals:
             return f"<{tag_name} when={expr[:50]}>"
@@ -476,27 +570,63 @@ def _check_prose_as_esm(body):
     return None
 
 
-def _check_code_as_prose(body_src, body_chunks):
+def _check_code_as_prose(body_src, body):
     """Flag JS/TS import or export program code leaked into visible article prose."""
-    if not ESM_PROSE_RE.search(body_src):
+    # Strip inline backtick spans so prose quoting code does not look like a top-level ESM declaration.
+    src_no_inline = re.sub(r"`[^`\n]+`", "", body_src)
+    decls = []
+    for m in re.finditer(
+        r"(?m)^[ \t]*(export\s+(?:default\s+)?(?:async\s+)?function\s+[\w$]+\s*\("
+        r"|export\s+(?:const|let|var)\s+[\w${[\s,]+\s*="
+        r"|import\s+(?:type\s+)?(?:\{[^}]+\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s+['\"][^'\"]+['\"])",
+        src_no_inline,
+    ):
+        decls.append(m.group(1).strip())
+    if not decls:
         return None
-    for chunk in body_chunks:
-        if m := ESM_PROSE_RE.search(chunk):
-            snippet = m.group(1).strip()
-            if snippet[:24] in body_src:
-                return snippet[:80]
+    for el in body.xpath(".//p | .//li | .//blockquote"):
+        if any(
+            a.tag in ("pre", "svg", "math") or (a.tag == "details" and "open" not in a.attrib)
+            for a in el.iterancestors()
+        ):
+            continue
+        txt = el.text_content()
+        for decl in decls:
+            needle = decl[:24] if len(decl) > 24 else decl
+            if needle in txt:
+                return decl[:80]
     return None
+
+
+def _balanced_brace_spans(text):
+    """Return top-level balanced {...} substrings and whether any unmatched brace remains."""
+    spans = []
+    depth = 0
+    start = -1
+    for i, ch in enumerate(text):
+        if ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}":
+            if depth == 0:
+                return spans, True
+            depth -= 1
+            if depth == 0:
+                spans.append(text[start:i + 1])
+    return spans, depth != 0
 
 
 def _literal_brace_allowed(body_src, chunk):
     """Return True only when every brace in chunk is backed by escaped or quoted literal text in source."""
-    # Check if the braced substring appears verbatim inside quotes, backticks, or escaped \{ in source
-    for m in re.finditer(r"\{[^{}]{0,120}\}", chunk):
-        seg = m.group(0)
+    spans, unmatched = _balanced_brace_spans(chunk)
+    if unmatched:
+        if r"\{" not in body_src and r"\}" not in body_src:
+            return False
+    for seg in spans:
         escaped = seg.replace("{", r"\{").replace("}", r"\}")
         if escaped in body_src:
             continue
-        # Literal inside double/single/backtick quotes in source (e.g. title="... ${APPDATA} ...", description: '{ a: 1 }')
         if (
             f'"{seg}"' in body_src
             or f"'{seg}'" in body_src
@@ -504,22 +634,13 @@ def _literal_brace_allowed(body_src, chunk):
             or re.search(r"""["'`][^"'`\n]*""" + re.escape(seg) + r"""[^"'`\n]*["'`]""", body_src)
         ):
             continue
-        # Literal inline CSS/math/placeholder in prose (not a JSX tag attribute expression ={...})
-        # Specifically reject anything that looks like a JSX expression from source (={...} or standalone {...} around JSX/code)
         if re.search(r"=\s*" + re.escape(seg), body_src):
             return False
         if seg not in body_src:
             return False
-        # Verify seg wasn't a bare MDX expression on its own line or after a tag
         if re.search(r"(?m)^\s*" + re.escape(seg) + r"\s*$", body_src):
             return False
-        # Also allow ${VAR} env vars if literally present in source
         if not (re.search(r"\$" + re.escape(seg), body_src) or ":" in seg or "{" in seg[1:]):
-            return False
-    # Check any unmatched stray { or }
-    no_pairs = re.sub(r"\{[^{}]{0,120}\}", "", chunk)
-    if "{" in no_pairs or "}" in no_pairs:
-        if r"\{" not in body_src and r"\}" not in body_src:
             return False
     return True
 
@@ -551,6 +672,8 @@ def check(source, article, page=None, root=None):
                         locations["text", word].append(index)
                         index += 1
                     locations["emoji", ch].append(index)
+                    for word in words2(ch):
+                        locations["text", word].append(index)
                     index += 1
                     pos_v = ch_i + 1
             for word in words2(norm[pos_v:]):
@@ -604,9 +727,9 @@ def check(source, article, page=None, root=None):
             wrong["diagnostic"] = diag[0]
     if prose_esm := _check_prose_as_esm(body):
         wrong["prose_as_esm"] = prose_esm
-    if code_prose := _check_code_as_prose(body_src, body_chunks):
+    if code_prose := _check_code_as_prose(body_src, body):
         wrong["code_as_prose"] = code_prose
-    if cond := _check_conditions(body_src, events):
+    if cond := _check_conditions(source, events):
         wrong["condition"] = cond
 
     # Unavailable / Missing labels in visible body text
@@ -614,13 +737,14 @@ def check(source, article, page=None, root=None):
         if body_text.count(unavail[0]) > source.count(unavail[0]):
             missing["unavailable"] = unavail[0]
 
-    # Strict raw tag check (ignore only tags verbatim in frontmatter or escaped in body source)
+    # Strict raw tag check (ignore only tags verbatim in frontmatter, escaped, or inside quoted literals in source)
     for m in RAW_TAG_RE.finditer(body_text):
         tag = m.group(0)
         esc1 = "\\" + tag
         esc2 = "\\" + tag[:-1] + "\\>"
         esc3 = "&lt;" + tag[1:-1] + "&gt;"
-        if tag in front_text or esc1 in body_src or esc2 in body_src or esc3 in body_src:
+        quoted = bool(re.search(r"""(?:"[^"\n]*""" + re.escape(tag) + r"""[^"\n]*"|'[^'\n]*""" + re.escape(tag) + r"""[^'\n]*')""", body_src))
+        if tag in front_text or esc1 in body_src or esc2 in body_src or esc3 in body_src or quoted:
             continue
         missing.setdefault("raw tag", tag)
         break

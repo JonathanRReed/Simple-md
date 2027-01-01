@@ -68,7 +68,18 @@ class ScorerRepairs(unittest.TestCase):
         self.assertIn("raw tag", old_check(raw_esc, rendered_esc))
         self.assertEqual(new_check(raw_esc, rendered_esc), {"missing": {}, "wrong": {}})
 
-        # Strictness: leaked JSX tag not in frontmatter and not escaped still fails
+        raw_quoted = '<ParamField body="value" type="Array<unknown>" />'
+        rendered_quoted = "<p><strong>value</strong> Array&lt;unknown&gt;</p>"
+        self.assertEqual(new_check(raw_quoted, rendered_quoted), {"missing": {}, "wrong": {}})
+
+        raw_mermaid = '```mermaid\nA --> B["<code>/mcp</code>"]\n```'
+        rendered_mermaid = (
+            '<svg class="mermaid"><text>&lt;code&gt;/mcp&lt;/code&gt;</text></svg>'
+            '<pre>A --&gt; B["&lt;code&gt;/mcp&lt;/code&gt;"]</pre>'
+        )
+        self.assertEqual(new_check(raw_mermaid, rendered_mermaid), {"missing": {}, "wrong": {}})
+
+        # Strictness: leaked JSX tag not in frontmatter, not escaped, not quoted still fails
         self.assertIn("raw tag", new_check("Hello", "Hello &lt;Demo /&gt;")["missing"])
 
     def test_4_literal_braces_in_frontmatter_and_prose(self):
@@ -81,6 +92,10 @@ class ScorerRepairs(unittest.TestCase):
         rendered_attr = "<p><strong>ENOENT and `${APPDATA}` on Windows</strong></p><p>Check path.</p>"
         self.assertIn("braces", old_check(raw_attr, rendered_attr))
         self.assertEqual(new_check(raw_attr, rendered_attr), {"missing": {}, "wrong": {}})
+
+        raw_nested = '<PropertiesTable content={[{ description: "Result: { a: Array<{ b: string }> }" }]} />'
+        rendered_nested = "<p>Result: { a: Array&lt;{ b: string }&gt; }</p>"
+        self.assertEqual(new_check(raw_nested, rendered_nested), {"missing": {}, "wrong": {}})
 
         raw_esc = r"Return \{ status: ok \}."
         rendered_esc = "<p>Return { status: ok }.</p>"
@@ -129,6 +144,10 @@ class ScorerRepairs(unittest.TestCase):
         )
         self.assertIn("caption", old_check(raw, rendered))
         self.assertEqual(new_check(raw, rendered), {"missing": {}, "wrong": {}})
+        # Dynamic route brackets inside an explicit title must not emit an extra caption
+        raw_route = '```astro title="src/pages/[id].astro"\nconst x = 1;\n```'
+        rendered_route = "<p><code>src/pages/[id].astro</code></p><pre>const x = 1;</pre>"
+        self.assertEqual(new_check(raw_route, rendered_route), {"missing": {}, "wrong": {}})
         # Strictness: real title caption still required, and bare caption still required
         self.assertIn("caption", new_check(raw, rendered.replace("app.ts", ""))["missing"])
         self.assertIn("caption", new_check("```ts unregister\nrun();\n```", "<pre>run();</pre>")["missing"])
@@ -158,6 +177,8 @@ class ScorerRepairs(unittest.TestCase):
         rendered = "<ul><li>✅ Fast builds</li><li>❌ Legacy IE11</li></ul>"
         self.assertIn("word", old_check(raw, rendered))
         self.assertEqual(new_check(raw, rendered), {"missing": {}, "wrong": {}})
+        # Literal Unicode emoji that is also a Unicode letter (ℹ U+2139) must match
+        self.assertEqual(new_check("> ℹ️ Info here.", "<blockquote><p>ℹ️ Info here.</p></blockquote>"), {"missing": {}, "wrong": {}})
         # Strictness: dropping the emoji altogether still fails
         self.assertIn("word", new_check(raw, "<ul><li>Fast builds</li><li>Legacy IE11</li></ul>")["missing"])
 
@@ -189,6 +210,43 @@ class ShownWronglyChecks(unittest.TestCase):
         )
         self.assertEqual(new_check(raw, labeled), {"missing": {}, "wrong": {}})
 
+        # Fence-only conditional branches must still be caught when unlabeled
+        raw_fence = (
+            "Install:\n\n"
+            "<show when={props.framework === 'next'}>\n```ts\nconst a = 1;\n```\n</show>\n\n"
+            "<show when={props.framework === 'waku'}>\n```ts\nconst b = 2;\n```\n</show>"
+        )
+        unlabeled_fence = "<p>Install:</p><pre>const a = 1;</pre><pre>const b = 2;</pre>"
+        self.assertIn("condition", new_check(raw_fence, unlabeled_fence)["wrong"])
+        labeled_fence = (
+            "<p>Install:</p>"
+            "<p><small>next</small></p><pre>const a = 1;</pre>"
+            "<p><small>waku</small></p><pre>const b = 2;</pre>"
+        )
+        self.assertEqual(new_check(raw_fence, labeled_fence), {"missing": {}, "wrong": {}})
+
+        # TabPanel inside <$Show> provides a visible branch label even when earlier tabs repeat the same opening prose
+        raw_tab = (
+            '<TabPanel id="js" label="JavaScript">\nWhen your user signs in.\n```js\nsignIn();\n```\n</TabPanel>\n'
+            '<$Show if="sdk:dart">\n<TabPanel id="dart" label="Flutter">\nWhen your user signs in.\n```dart\nsignInDart();\n```\n</TabPanel>\n</$Show>\n'
+            '<$Show if="sdk:kotlin">\n<TabPanel id="kotlin" label="Kotlin">\nWhen your user signs in.\n```kotlin\nsignInKotlin();\n```\n</TabPanel>\n</$Show>\n'
+            '<$Show if="sdk:csharp">\n<TabPanel id="csharp" label="C#">\nWhen your user signs in.\n```csharp\nSignInCSharp();\n```\n</TabPanel>\n</$Show>'
+        )
+        labeled_tab = (
+            "<p><small>TabPanel</small> <strong>JavaScript</strong></p><p>When your user signs in.</p><pre>signIn();</pre>"
+            "<p><small>$Show</small> <small>TabPanel</small> <strong>Flutter</strong></p><p>When your user signs in.</p><pre>signInDart();</pre>"
+            "<p><small>$Show</small> <small>TabPanel</small> <strong>Kotlin</strong></p><p>When your user signs in.</p><pre>signInKotlin();</pre>"
+            "<p><small>$Show</small> <small>TabPanel</small> <strong>C#</strong></p><p>When your user signs in.</p><pre>SignInCSharp();</pre>"
+        )
+        self.assertEqual(new_check(raw_tab, labeled_tab), {"missing": {}, "wrong": {}})
+        # Unlabeled <$Show> without TabPanel still fails
+        raw_show_bare = (
+            '<$Show if="sdk:dart">\n```dart\nsignOut();\n```\n</$Show>\n'
+            '<$Show if="sdk:swift">\n```swift\nsignOut()\n```\n</$Show>'
+        )
+        unlabeled_show_bare = "<p><small>$Show</small></p><pre>signOut();</pre><p><small>$Show</small></p><pre>signOut()</pre>"
+        self.assertIn("condition", new_check(raw_show_bare, unlabeled_show_bare)["wrong"])
+
     def test_b_esm_code_shown_as_prose(self):
         raw = (
             "Intro.\n\n"
@@ -198,8 +256,10 @@ class ShownWronglyChecks(unittest.TestCase):
             "Outro."
         )
         leaked = "<p>Intro.</p><p>export async function Demo() { return }</p><p>Outro.</p>"
-        res = new_check(raw, leaked)
-        self.assertIn("code_as_prose", res["wrong"])
+        self.assertIn("code_as_prose", new_check(raw, leaked)["wrong"])
+        # Blood often wraps the leaked declaration line in inline <code> inside <p>
+        leaked_inline_code = "<p>Intro.</p><p><code>export async function Demo() {</code><br/>return }</p><p>Outro.</p>"
+        self.assertIn("code_as_prose", new_check(raw, leaked_inline_code)["wrong"])
         folded = (
             "<p>Intro.</p>"
             "<p><strong>Imports and exports</strong></p>"
@@ -207,6 +267,9 @@ class ShownWronglyChecks(unittest.TestCase):
             "<p>Outro.</p>"
         )
         self.assertEqual(new_check(raw, folded), {"missing": {}, "wrong": {}})
+        # Prose quoting an inline backtick export is not leaked ESM code
+        prose_quote = "Use `export const x = 1` in your module."
+        self.assertEqual(new_check(prose_quote, "<p>Use <code>export const x = 1</code> in your module.</p>"), {"missing": {}, "wrong": {}})
 
     def test_c_prose_swallowed_as_esm(self):
         raw = "**Migrate:**\n\n- import it over the original `source.generated.ts`.\n- run build."
