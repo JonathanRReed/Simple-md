@@ -6,6 +6,7 @@ import os
 import plistlib
 import lib
 import stat
+import struct
 import subprocess
 import tempfile
 import time
@@ -59,12 +60,14 @@ def entries(raw):
 
 
 def inside(mark, run):
-    """A bookmark holds every folder of its path by name, in order."""
+    """A bookmark holds every folder of its path in order, each as length, type and name."""
     at = 0
     for part in run.parts[1:]:
-        at = mark.find(part.encode(),at)+len(part.encode())
-        if at < len(part.encode()):
+        name = struct.pack('<II',len(part.encode()),0x101)+part.encode()
+        found = mark.find(name,at)
+        if found < 0:
             return False
+        at = found+len(name)
     return True
 
 
@@ -75,11 +78,10 @@ def recent_only_ours(backup, current, run):
     try:
         old, new = entries(backup), entries(current)
         known = [ident for ident,_ in old]
-        ours = [e for e in new if e[0] not in known and inside(e[1],Path(run).resolve())]
-        rest = [e for e in new if e not in ours]
-        left = iter(old)
-        return (bool(ours) and len(old)-len(rest) <= len(ours)
-                and all(any(e[0] == ident for ident,_ in left) for e in rest))
+        ours = {ident for ident,mark in new if ident not in known and inside(mark,Path(run).resolve())}
+        rest = [ident for ident,_ in new if ident not in ours]
+        # New ones come in at the front and push the oldest out at the end.
+        return bool(ours) and rest == known[:len(rest)] and len(new) >= len(old)
     except (ValueError,KeyError,TypeError,AttributeError,IndexError,ExpatError,plistlib.InvalidFileException):
         return False
 

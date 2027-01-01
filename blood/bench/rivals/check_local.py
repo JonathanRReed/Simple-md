@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import plistlib
+import struct
 import subprocess
 import tempfile
 import time
@@ -26,7 +27,7 @@ def recents(*paths):
         return U(len(objects)-1)
     def table(**fields):
         return add({'NS.keys':[add(k) for k in fields], 'NS.objects':list(fields.values())})
-    items = [table(uuid=add('id '+p), Bookmark=add(b'book'+b'\0\1'.join(x.encode() for x in Path(p).parts[1:])),
+    items = [table(uuid=add('id '+p), Bookmark=add(b'book'+b''.join(struct.pack('<II',len(x),0x101)+x.encode() for x in Path(p).parts[1:])),
                    visibility=add(0)) for p in paths]
     root = table(items=add({'NS.objects':items}), properties=add({'NS.keys':[],'NS.objects':[]}))
     return plistlib.dumps({'$version':100000,'$archiver':'NSKeyedArchiver','$top':{'root':root},'$objects':objects},
@@ -657,6 +658,8 @@ class Local(unittest.TestCase):
                 (ours+['/Users/somebody/new.md']+old, False),                     # somebody else's document
                 (ours+[old[1],old[0],old[2]], False),                             # somebody opened one again
                 (['/Users/somebody/night/run/x.md']+old, False),
+                (['/Users/somebody/night run-archive/x.md']+old, False),
+                (ours[:1]+[old[0],old[2]], False),                                # one in the middle is gone
                 (['/Users/night run/somebody/x.md']+old, False)):
             with self.subTest(now=now):
                 self.assertEqual(homes.recent_only_ours(recents(*old),recents(*now),run), back)
