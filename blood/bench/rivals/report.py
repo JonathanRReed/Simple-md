@@ -4,6 +4,7 @@ from pathlib import Path
 from statistics import median
 import sys
 
+import diary
 from lib import APPS, KINDS
 from rounds import LETTERS, ROUNDS
 
@@ -172,6 +173,22 @@ def table(result):
     return '\n'.join(lines) + '\n'
 
 
+def diary_table(data):
+    title = 'Plant diary for the film (5,000,000 bytes, separate from the scorecard)'
+    if data.get('rehearsal'):
+        title = 'Rehearsal with stand-ins only. ' + title
+    if not diary.complete(data):
+        return title + '\nSet not complete.\n'
+    lines = [title, 'SHA-256 ' + data['notes']['diary'],
+             f"{data['rounds']} rounds, median [minimum, maximum]. The first picture shows Today.",
+             'App\tVersion\tReadable ms\tMemory MiB']
+    for app, info in data['apps'].items():
+        stats = summary(data, 'diary', app)
+        values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) for k in ('word_ms', 'memory_mb')]
+        lines.append('\t'.join([info['name'], info['version'], *values]))
+    return '\n'.join(lines) + '\n'
+
+
 def save(pair, dest):
     dest.mkdir(exist_ok=True)
     try:
@@ -187,5 +204,12 @@ def save(pair, dest):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 2:
+        data = json.loads(Path(sys.argv[1]).read_text())
+        if data.get('part') != 'diary':
+            sys.exit('Expected the diary set')
+        ROUNDS = data['rounds']
+        print(diary_table(data), end='')
+        sys.exit(0 if diary.complete(data) else 1)
     if not save([json.loads(Path(p).read_text()) for p in sys.argv[1:]], Path('results')):
         sys.exit('No complete pair of measurements on both Macs')

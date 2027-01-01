@@ -71,11 +71,23 @@ def changeable(home):
 def tree(path):
     """Names, sizes and times below a private folder, as one hash. Nothing in it is opened."""
     lines = []
-    for folder, dirs, files in os.walk(path):
+    def failed(error):
+        raise error
+    for folder, dirs, files in os.walk(path, onerror=failed):
         for name in dirs+files:
             s = os.lstat(os.path.join(folder, name))
             lines.append(f'{os.path.join(folder, name)}\0{s.st_size}\0{s.st_mtime_ns}\0{s.st_ino}')
     return hashlib.sha256('\n'.join(sorted(lines)).encode('utf-8', 'surrogateescape')).hexdigest()
+
+
+def simplemd_trees(home):
+    result = {}
+    for name in ('.config/simplemd', 'Library/Application Support/SimpleMD'):
+        path = home/name
+        if path.resolve() != path:
+            raise ValueError('Indirect SimpleMD profile')
+        result[name] = tree(path) if path.is_dir() else None
+    return result
 
 
 def private_files(paths, home, own):
@@ -164,6 +176,7 @@ def state(home):
             if ident.lower() in line.lower() or SOURCE[app].lower() in line.lower():
                 result[app]['plugin '+line.strip()] = ['plugin']
     result['private'] = {n: tree(home/n) for n in ('.vscode', 'Library/Application Support/obsidian') if (home/n).is_dir()}
+    result['private'].update(simplemd_trees(home))
     result['defaults'] = {}
     with tempfile.TemporaryDirectory() as folder:
         for ext in ('md', 'markdown', 'mdx'):

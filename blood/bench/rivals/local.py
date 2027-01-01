@@ -11,6 +11,7 @@ import signal
 import subprocess
 import time
 
+import diary
 import homes
 import lib
 import prepare
@@ -146,7 +147,10 @@ def collect(data, measure, checkpoint):
     runs = data['runs']
     seen = {(r['round'], r['kind'], r['app'], r['mode']) for r in runs}
     times = {(r['kind'], r['app']): r['word_ms'] for r in runs if r['mode'] == 'word' and r['outcome'] == 'ok'}
-    for key in plan(list(data['apps']), data['scroll'], data.get('part', 'all')):
+    is_diary = data.get('part') == 'diary'
+    order = (diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False)) if is_diary
+             else plan(list(data['apps']), data['scroll'], data.get('part', 'all')))
+    for key in order:
         number, kind, app, mode = key
         if key in seen or app in data['left_out'] or app in data['missing'][kind]:
             continue
@@ -170,6 +174,8 @@ def collect(data, measure, checkpoint):
             times[kind, app] = row['word_ms']
         data['complete_through'] = number-1
         checkpoint()
+        if is_diary and (data['left_out'] or data['missing'][kind]):
+            return
     data['complete_through'] = rounds.ROUNDS
 
 
@@ -177,6 +183,10 @@ def summarize(data):
     result = {}
     if data['complete_through'] != rounds.ROUNDS:
         return result
+    if data.get('part') == 'diary':
+        if not diary.complete(data):
+            return {}
+        return {'diary': {a: tables.summary(data, 'diary', a) for a in data['apps']}}
     data['no_typing'] = data['skipped']['typing']
     data['typing_excluded'] = dict(data['no_typing'])
     for kind in KINDS:
