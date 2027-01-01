@@ -37,12 +37,14 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 10
         NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
         NSNumber *status = info.firstObject[SCStreamFrameInfoStatus];
         if (!status || (status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted)) return;
+        CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
+        if (!buffer) return;
         double stamp = delivered;
         if (_warm) {
             NSNumber *ticks = info.firstObject[SCStreamFrameInfoDisplayTime];
             mach_timebase_info_data_t tb;
             mach_timebase_info(&tb);
-            stamp = ticks ? ticks.doubleValue * tb.numer / tb.denom / 1e6 :
+            stamp = ticks.doubleValue > 0 ? ticks.doubleValue * tb.numer / tb.denom / 1e6 :
                 CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))*1000;
             if (!isfinite(stamp) || fabs(stamp-delivered) > 1000) {
                 self.failure = @"invalid picture time";
@@ -50,8 +52,6 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 10
             }
             if (_switched && stamp < _switched) return;
         }
-        CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
-        if (!buffer) return;
         if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
             CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)) {
             self.failure = @"unexpected picture format";

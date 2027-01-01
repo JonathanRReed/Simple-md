@@ -177,6 +177,16 @@ class Plan(unittest.TestCase):
         self.assertIn('vscode', result['deltas']['small'])
         self.assertEqual(result['deltas']['mdx'], {})
 
+    def test_heading_count_is_from_the_first_frame(self):
+        pair = [simulate(1), simulate(2)]
+        for row in pair[0]['runs']:
+            if row['mode'] == 'word' and row['app'] == 'macdown':
+                row['heading_count'] = 1 if row['round'] else 2
+        lines = report.table(report.combine(pair)).splitlines()
+        column = lines[0].split('\t').index('Heading copies')
+        line = next(line for line in lines if line.startswith('1\tfive\tmacdown\t'))
+        self.assertEqual(line.split('\t')[column], '1')
+
     def test_unsettled(self):
         a, b = simulate(1), simulate(2)
         row = next(r for r in a['runs'] if r['mode']=='memory' and r['round']==1)

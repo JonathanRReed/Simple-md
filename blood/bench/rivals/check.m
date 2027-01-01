@@ -109,6 +109,30 @@ static void checkPictures(NSString *body) {
     CFRelease(idle);
 }
 
+static void checkSwitch(void) {
+    Pictures *p = [Pictures new];
+    p.warm = dispatch_semaphore_create(0);
+    CMSampleBufferRef tool = sample(@"recorder", SCFrameStatusComplete);
+    CMSampleBufferRef note = sample(@"note", SCFrameStatusComplete);
+    NSArray *a = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(tool, true);
+    NSArray *b = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(note, true);
+    a.firstObject[SCStreamFrameInfoDisplayTime] = @(mach_absolute_time());
+    [p save:tool];
+    assert(!dispatch_semaphore_wait(p.warm, DISPATCH_TIME_NOW) && !p.frames.count);
+    p.switched = now();
+    [p save:tool]; // queued before the switch
+    a.firstObject[SCStreamFrameInfoDisplayTime] = @(mach_absolute_time());
+    [p save:tool]; // unchanged placeholder while switching
+    assert(!p.frames.count);
+    b.firstObject[SCStreamFrameInfoDisplayTime] = @(mach_absolute_time());
+    usleep(10000);
+    [p save:note];
+    assert(p.frames.count == 1 && !p.failure);
+    assert(p.frames.firstObject.stamp >= p.switched && p.frames.firstObject.delivered-p.frames.firstObject.stamp >= 9);
+    CFRelease(tool);
+    CFRelease(note);
+}
+
 static void checkTyping(NSString *body) {
     NSMutableString *note = [body mutableCopy];
     assert(!typedMiddle(note));
@@ -205,8 +229,10 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(config.createsNewApplicationInstance && !config.addsToRecentItems && !config.promptsUserIfNeeded);
     assert(config.arguments.count == 2 && [config.arguments[0] isEqual:@"-ApplePersistenceIgnoreState"]);
     assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
+    checkSwitch();
     checkPictures(contents(argv[1]));
     for (NSString *text in @[@"Sunflower", @"note.md > Sunflower by the water\nSome other text",
+                             @"note.md > Sunflower by the water\nA flower grows near the bank.",
                              @"Sunflower by the water|Sunflower by the water\nA flower grows near the bank.|A flower grows near the bank."]) {
         Pictures *pictures = [Pictures new];
         CMSampleBufferRef frame = sample(text, SCFrameStatusComplete);

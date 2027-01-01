@@ -131,6 +131,7 @@ static volatile sig_atomic_t told;
 static BOOL diagnostic;
 static void saveWindow(void);
 static __attribute__((noreturn)) void finish(NSString *outcome, NSString *why) {
+    if (t0) out[@"launch_uptime_ms"] = @(t0);
     out[@"outcome"] = outcome; if (why) out[@"why"] = why;
     if (diagnostic && app > 0 && lastPath && !told) {
         diagnostic = NO;
@@ -297,8 +298,12 @@ static NSArray<NSValue *> *headings(CGImageRef frame, CGRect *middle, NSArray<NS
     if (![handler performRequests:@[request] error:nil]) finish(@"recognition failed", nil);
     NSMutableArray<NSValue *> *candidates = [NSMutableArray new], *body = [NSMutableArray new];
     BOOL scorecard = [word isEqual:@"Sunflower"];
+    NSRegularExpression *phrases = [NSRegularExpression regularExpressionWithPattern:
+        @"(\\bSunflower\\s+by\\s+the\\s+water\\b)|(?:\\bA\\s+)?flower\\s+grows\\b"
+        options:NSRegularExpressionCaseInsensitive error:nil];
     for (VNRecognizedTextObservation *line in request.results) {
-        NSString *text = [line topCandidates:1].firstObject.string;
+        VNRecognizedText *reading = [line topCandidates:1].firstObject;
+        NSString *text = reading.string;
         if (question(text)) finish(@"dialog", @"sign-in, licence or question");
         CGRect box = line.boundingBox;
         if (middle) {
@@ -306,11 +311,21 @@ static NSArray<NSValue *> *headings(CGImageRef frame, CGRect *middle, NSArray<NS
                 *middle = box;
                 [candidates addObject:@(box)];
             }
-        } else if (hasWord(text) && (!scorecard || [text localizedCaseInsensitiveContainsString:@"by the water"])) {
-            [candidates addObject:@(box)];
-        } else if (!scorecard || [text localizedCaseInsensitiveContainsString:@"flower grows"]) {
-            [body addObject:@(box)];
-        }
+        } else if (scorecard) {
+            // Vision can join two panes into one line. Use the boxes for
+            // each matching range, not the box around both paragraphs.
+            for (NSTextCheckingResult *match in [phrases matchesInString:text options:0 range:NSMakeRange(0,text.length)]) {
+                VNRectangleObservation *part = [reading boundingBoxForRange:match.range error:nil];
+                BOOL heading = [match rangeAtIndex:1].location != NSNotFound;
+                if (heading) {
+                    NSString *prefix = [text substringToIndex:match.range.location];
+                    if ([prefix rangeOfString:@"[›»>/]|\\.mdx?\\b"
+                                     options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].length) continue;
+                }
+                [(heading ? candidates : body) addObject:@(part ? part.boundingBox : box)];
+            }
+        } else if (hasWord(text)) [candidates addObject:@(box)];
+        else [body addObject:@(box)];
     }
     if (middle) return candidates;
     NSMutableSet<NSValue *> *found = [NSMutableSet new];
