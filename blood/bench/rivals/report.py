@@ -180,8 +180,10 @@ def diary_table(data):
     if not diary.complete(data):
         return title + '\nSet not complete.\n'
     lines = [title, 'SHA-256 ' + data['notes']['diary'],
-             f"{data['rounds']} rounds, median [minimum, maximum]. The first picture shows Today.",
+             f"{data['rounds']} rounds, median [minimum, maximum]. Time stops when Vision first reads Today.",
              'App\tVersion\tReadable ms\tMemory MiB']
+    if not data.get('rehearsal'):
+        lines.insert(-1, 'SimpleMD 0.5.0 runs as Electron with updates, login items and system recents off.')
     for app, info in data['apps'].items():
         stats = summary(data, 'diary', app)
         values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) for k in ('word_ms', 'memory_mb')]

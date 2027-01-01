@@ -86,7 +86,14 @@ def simplemd_trees(home):
         path = home/name
         if path.resolve() != path:
             raise ValueError('Indirect SimpleMD profile')
-        result[name] = tree(path) if path.is_dir() else None
+        try:
+            s = path.lstat()
+        except FileNotFoundError:
+            result[name] = None
+            continue
+        if not stat.S_ISDIR(s.st_mode):
+            raise ValueError('Expected a SimpleMD profile directory')
+        result[name] = [s.st_size, s.st_mtime_ns, tree(path)]
     return result
 
 
@@ -143,7 +150,7 @@ def snapshot(home, app):
         if path.parent.resolve() != path.parent:
             files[str(path)] = ['indirect']
         else:
-            visit(path, name in PRIVATE)
+            visit(path, app == 'release' or name in PRIVATE)
     for folder in ([Path('/Applications'), home/'Applications'] if home == Path.home() else [home/'Applications']):
         visit(folder/SOURCE[app], True)
     return files

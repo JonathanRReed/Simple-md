@@ -21,9 +21,13 @@ trap 'rm -f "$H/MEASURING"' EXIT
 
 # One set of the comparison in pieces. A piece ends at the first touch, the next one starts after 15 quiet minutes.
 measure() { # NAME, options for local.py
-    name=$1; shift
+    local name=$1 rc=0 through=
+    shift
     [ -f "$D/steps/$name" ] && return 0
-    [ -f "$D/$name.json" ] && [ ! -f "$D/local.json" ] && cp "$D/$name.json" "$D/local.json"
+    [ "$(left)" -gt 3 ] || return 2
+    if [ -f "$D/$name.json" ] && [ ! -f "$D/local.json" ]; then
+        cp "$D/$name.json" "$D/local.json" || return 1
+    fi
     while [ "$(left)" -gt 3 ]; do
         room || return 1
         "$H/compare-3/quiet" >/dev/null || { sleep 20; continue; }
@@ -46,7 +50,14 @@ measure() { # NAME, options for local.py
         say "$name: no result"; return 1
     fi
     # Take out what the apps registered and added, compare, and keep the results under the name of the set.
-    (cd "$here" && python3 -B local.py clean "$D"); cp "$D/local.json" "$D/$name.json"
+    # A leftover checkpoint must never replace the result for a different note.
+    python3 -B - "$D/local.json" "$name" <<'P' || return 1
+import json, sys
+if json.load(open(sys.argv[1]))['part'] != sys.argv[2].split('-')[0]:
+    sys.exit('Checkpoint belongs to another set')
+P
+    (cd "$here" && python3 -B local.py clean "$D") || return 1
+    cp "$D/local.json" "$D/$name.json" || return 1
     (cd "$here" && python3 -B - "$D" <<'P'
 import sys, local
 from pathlib import Path
@@ -61,6 +72,11 @@ P
     (cd "$here" && python3 -B - "$D/$name.json" "${ROUNDS:-10}" <<'P'
 import json, sys
 d = json.load(open(sys.argv[1])); n = int(sys.argv[2])
+if d['part'] == 'diary':
+    import diary
+    if d['rounds'] != n or not diary.complete(d):
+        sys.exit('Diary set not complete')
+    sys.exit(0)
 for app in ('ours', 'ours-source'):
     have = {r['round'] for r in d['runs'] if r['app'] == app and r['outcome'] == 'ok'}
     if have != set(range(n+1)): sys.exit(f'{app} is not in every round: {sorted(have)} {d["left_out"].get(app)}')
@@ -103,6 +119,7 @@ windows() {
 run() { "$@"; rc=$?; [ $rc = 0 ] && return 0; [ $rc = 2 ] && { say "call me again"; exit 2; }; say "STOPPED at $*"; exit 1; }
 run measure open-1 --part open --only vscode zettlr obsidian markedit
 run measure open-2 --part open --only macdown
+ROUNDS=${DIARY_ROUNDS:-${ROUNDS:-10}} run measure diary --part diary
 run windows
 measure scroll --part scroll --only vscode zettlr obsidian markedit macdown; rc=$?
 [ $rc = 2 ] && { say "call me again"; exit 2; }

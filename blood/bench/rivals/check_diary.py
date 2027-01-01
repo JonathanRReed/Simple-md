@@ -1,5 +1,7 @@
 """No real profiles, apps, windows or registration commands."""
 import json
+import os
+import shutil
 from pathlib import Path
 import plistlib
 import subprocess
@@ -103,6 +105,133 @@ class Diary(unittest.TestCase):
             (root/'other.app').rename(path)
             diary.withdraw(root)
             self.assertEqual([c.args[0] for c in run.call_args_list], [[homes.REGISTER, '-u', path]])
+
+    def test_launch_and_checkpoint(self):
+        def mock(obj, name, **kw):
+            item = patch.object(obj, name, **kw)
+            self.addCleanup(item.stop)
+            return item.start()
+        for obj in (lib, rounds, local.prepare):
+            mock(obj, 'RUN')
+        mock(rounds, 'machine', return_value=dict(boot='session'))
+        mock(local, 'running', return_value=[])
+        mock(local, 'quiet')
+        mock(homes, 'state', return_value=dict(private={}))
+        mock(homes, 'simplemd_trees', return_value={})
+        kept = mock(homes, 'Kept')
+        mock(local.time, 'sleep')
+        mock(local.signal, 'signal')
+        mock(subprocess, 'check_output', return_value='picture')
+        mock(subprocess, 'run', side_effect=AssertionError)
+        start = mock(subprocess, 'Popen')
+        withdraw = mock(homes, 'withdraw')
+        old = mock(diary, 'checked')
+        check = mock(local.prepare, 'check_bundle')
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(lib.SOURCE), patch.dict(homes.IDS), \
+                patch.dict(lib.COPIES), patch.dict(lib.PROGRAM):
+            root = Path(tmp).resolve()
+            local.configure(root)
+            path = root/'compare/SimpleMD Compare.app'
+            (path/'Contents/MacOS').mkdir(parents=True)
+            (path/'Contents/MacOS/Electron').touch()
+            (path/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
+                CFBundleIdentifier=diary.IDENT, CFBundleExecutable='Electron', CFBundleShortVersionString='0.5.0')))
+            old.return_value = dict(identifier=diary.IDENT, executable='Electron', version='0.5.0', name='Old')
+            blood = Path(lib.bundle('ours'))
+            (blood/'Contents/MacOS').mkdir(parents=True)
+            (blood/'Contents/MacOS/simplemd-blood').touch()
+            check.return_value = dict(identifier=homes.IDS['ours'], executable='simplemd-blood', version='1', name='Blood')
+            (root/'diary.md').write_bytes(b'# Today\n'.ljust(5_000_000, b' '))
+            digest = diary.read(root/'diary.md')[1]
+            local.save(root/'ready.json', dict(commit='abc', recipe=local.recipe(),
+                       apps=dict(ours=dict(version='1'), **{'ours-source': {}}),
+                       diary=dict(sha256=digest, apps=dict(compare=old.return_value), rehearsal=False)))
+            local.save(root/'before.json', dict(private={}))
+            kept.return_value.restore.return_value = [], []
+            proc = start.return_value
+            proc.returncode = 0
+            proc.communicate.return_value = (json.dumps(dict(outcome='ok', word_ms=35, window_ms=10,
+                word_step_ms=4, memory_mb=5, cpu_ms_in_10s=8)), None)
+            local.run(root, blood, 60, root/'copies', part='diary')
+            result = local.load(root/'local.json')
+            self.assertTrue(diary.complete(result))
+            self.assertEqual(result['notes'], {'diary': digest})
+            self.assertEqual(set(result['apps']), {'compare', 'ours'})
+            self.assertEqual(start.call_count, 44)
+            for call in start.call_args_list:
+                args = call.args[0]
+                self.assertEqual(args[args.index('--word')+1], 'Today')
+                self.assertEqual('--after' in args, '--memory' in args)
+                if '--after' in args:
+                    self.assertEqual(args[args.index('--after')+1], '35')
+                self.assertFalse({'--scroll', '--typing', '--edit'} & set(args))
+                exe = args[args.index('--')+1]
+                if 'Electron' in exe:
+                    self.assertEqual(exe, str(path/'Contents/MacOS/Electron'))
+                    data = str(root/'compare/profile/h/data')
+                    self.assertIn('SMD_USER_DATA='+data, args)
+                    self.assertIn('--user-data-dir='+data, args)
+                    self.assertIn('--use-mock-keychain', args)
+                else:
+                    self.assertEqual(exe, str(blood/'Contents/MacOS/simplemd-blood'))
+                self.assertTrue(args[-1].endswith('/notes/diary/note.md'))
+            self.assertEqual({c.args[0] for c in withdraw.call_args_list}, {path, blood})
+            self.assertIn('auto-update = false', (root/'compare/kept-diary/h/data/config').read_text())
+            self.assertEqual(rounds.WORD, lib.WORD)
+
+    def test_night(self):
+        # Run the actual shell gates. No real runner, registration service or
+        # app is reachable from this temporary script folder.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shutil.copy(Path(lib.HERE)/'night.sh', root)
+            (root/'compare-3').mkdir()
+            for name, output in [('caffeinate', ''), ('compare-3/quiet', ''), ('pkill', 'exit 1'),
+                                 ('sysctl', 'echo "{ 0 0 0 }"'), ('df', 'echo header; echo "x x x $SPACE"')]:
+                path = root/name
+                path.write_text('#!/bin/bash\n'+output+'\n')
+                path.chmod(0o755)
+            (root/'local.py').write_text("""
+from pathlib import Path
+import json, sys
+def unexpected(*args): return []
+def load(path): return json.loads(path.read_text())
+if __name__ == '__main__':
+    root = Path(sys.argv[2])
+    if sys.argv[1] == 'run':
+        assert sys.argv[sys.argv.index('--part')+1] == 'diary'
+        assert sys.argv[sys.argv.index('--rounds')+1] == '10'
+        (root/'local.json').write_bytes((root/'fixture').read_bytes())
+        (root/'after.json').write_text('{}')
+""")
+            (root/'steps').mkdir()
+            for step in ('open-1', 'open-2', 'windows', 'scroll'):
+                (root/'steps'/step).touch()
+            (root/'before.json').write_text('{}')
+            (root/'open-2.json').write_text('unchanged')
+            def night(space):
+                env = dict(os.environ, PROJECT=str(root), PYTHONPATH=lib.HERE,
+                           PATH=str(root)+':'+os.environ['PATH'], ROUNDS='1', DIARY_ROUNDS='10',
+                           MINUTES='5', SPACE=str(space), ROOM='15', LOOK='1')
+                return subprocess.run(['/bin/bash', 'night.sh', root, 'unused', 'unused'], cwd=root,
+                                      env=env, timeout=10, text=True, capture_output=True)
+            data = measurements()
+            local.collect(data, sample, lambda: None)
+            local.save(root/'fixture', data)
+            self.assertIn('only 14 GB', night(14).stdout)
+            self.assertFalse((root/'diary.json').exists())
+            local.save(root/'fixture', dict(data, part='open'))
+            self.assertIn('another set', night(16).stderr)
+            self.assertFalse((root/'diary.json').exists())
+            local.save(root/'fixture', dict(data, runs=data['runs'][:-1]))
+            self.assertIn('not complete', night(16).stderr)
+            self.assertFalse((root/'steps/diary').exists())
+            local.save(root/'fixture', data)
+            finished = night(16)
+            self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
+            self.assertTrue((root/'steps/diary').exists())
+            self.assertEqual(local.load(root/'diary.json'), data)
+            self.assertEqual((root/'open-2.json').read_text(), 'unchanged')
 
     def test_metadata(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(homes, 'verify', side_effect=AssertionError):

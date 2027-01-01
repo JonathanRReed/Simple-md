@@ -9,6 +9,7 @@ import subprocess
 import homes
 import lib
 import prepare
+import rounds
 
 GENERATOR = Path.home()/'.t3/projects/simplemd-film/app/notes/today/five-mb'
 COPY = Path.home()/'.t3/projects/simple-md-blood/compare-3/copy/SimpleMD.app'
@@ -131,6 +132,32 @@ def command(app, kind, typing=False):
     os.makedirs(env(app)['TMPDIR'], exist_ok=True)
     return [str(path/'Contents/MacOS/Electron'), '--user-data-dir='+data,
             '--use-mock-keychain', lib.note(app, kind)]
+
+
+def launch(*args, **kwargs):
+    # This process runs one launch at a time. Keep the hosted recipe and the
+    # scorecard reader unchanged, including when an interruption unwinds it.
+    previous = rounds.WORD, rounds.env, rounds.command
+    try:
+        rounds.WORD, rounds.env, rounds.command = WORD, env, command
+        return rounds.launch(*args, **kwargs)
+    finally:
+        rounds.WORD, rounds.env, rounds.command = previous
+
+
+def selected(directory, saved, blood):
+    if saved['rehearsal']:
+        if not hosted() or set(saved['apps']) != set(STANDINS):
+            raise ValueError('Expected the hosted stand-ins')
+        for app, info in saved['apps'].items():
+            if (info['identifier'] != homes.IDS[app] or info['executable'] != 'standin'
+                    or info != prepare.check_bundle(app, Path(lib.bundle(app)), '1')):
+                raise ValueError('Wrong stand-in')
+        return saved['apps']
+    old = checked(directory/'compare'/NAME)
+    if old != saved['apps']['compare']:
+        raise ValueError('The comparison copy changed')
+    return dict(compare=old, ours=blood)
 
 
 def plan(seed, count, rehearsal=False):

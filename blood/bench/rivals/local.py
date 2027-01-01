@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import plistlib
 from statistics import median
+import secrets
 import signal
 import subprocess
 import time
@@ -36,6 +37,7 @@ def configure(directory):
     lib.RUN = prepare.RUN = rounds.RUN = str(directory)
     lib.COPIES['ours'] = directory/'ours'/lib.SOURCE['ours']
     lib.KEEP = True
+    diary.configure()
 
 
 def recipe():
@@ -65,7 +67,7 @@ def unpack(directory, artifact, app, info):
     return dict(info, **checked)
 
 
-def prepare_local(directory, artifact):
+def prepare_local(directory, artifact, rehearsal=False):
     report = load(artifact/'apart.json')
     if report['recipe'] != recipe():
         raise SystemExit('Run the home folder check with this version of the scripts')
@@ -73,14 +75,15 @@ def prepare_local(directory, artifact):
     if any(directory.iterdir()):
         raise SystemExit('Choose an empty measurements folder')
     save(directory/'before.json', homes.state(Path.home()))
+    film = diary.prepare_set(directory, rehearsal)
     prepare.compile_measure(local=True)
 
     def loader(app):
         info = report['apps'][app]
         if 'error' in info:
             raise prepare.ArchiveError(info['error'])
-        if app == 'ours':
-            return info
+        if app in ('ours', 'release'):
+            return info  # Never unpack the ordinary release on this Mac.
         return unpack(directory, artifact, app, info)
 
     apps = prepare.prepare_all(loader)
@@ -101,7 +104,7 @@ def prepare_local(directory, artifact):
             info.setdefault('error', 'base app did not pass preparation')
         if info.get('error'):
             print(app, info['error'])
-    save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps))
+    save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps, diary=film))
 
 
 class Pause(Exception):
@@ -226,7 +229,13 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
     if running():
         raise SystemExit('One of the apps is open')
     apps = ready['apps']
-    if any('error' not in apps[a] for a in ('ours', 'ours-source')):
+    is_diary = part == 'diary'
+    if is_diary:
+        film = ready['diary']
+        text, diary_digest = diary.read(directory/'diary.md', film['sha256'])
+        if any(before['private'][k] != v for k, v in homes.simplemd_trees(Path.home()).items()):
+            raise SystemExit('SimpleMD profile changed since preparation')
+    if not (is_diary and film['rehearsal']) and any('error' not in apps[a] for a in ('ours', 'ours-source')):
         path = Path(lib.bundle('ours'))
         supplied = prepare.check_bundle('ours', shipping, apps['ours']['version'])
         if supplied['identifier'] != homes.IDS['ours']:
@@ -242,41 +251,58 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
                 apps[app]['name'] += ' (source)'
             for key in ('archive', 'download_bytes', 'tar_sha256'):
                 apps[app].pop(key, None)
-    for app, info in apps.items():
-        if 'error' in info:
-            continue
-        path = Path(lib.bundle(app))
-        checked = prepare.check_bundle(lib.VIEWS.get(app, app), path, info['version'])
-        if checked['identifier'] != info['identifier'] or info['executable'] != checked['executable']:
-            raise SystemExit('App changed since preparation')
-        if app in lib.VIEWS or app == 'ours':
-            continue
-        if only and app not in only:
-            info['error'] = 'measured in another group'
-        elif not previews and list((path/'Contents/PlugIns').glob('*.appex')):
-            info['error'] = 'brings its own Finder preview'
-    for app, base in lib.VIEWS.items():
-        if 'error' in apps[base]:
-            apps[app].setdefault('error', apps[base]['error'])
-    texts = lib.notes()
+    if is_diary:
+        apps = diary.selected(directory, film, apps.get('ours'))
+        if not film['rehearsal'] and 'error' not in apps['ours']:
+            checked = prepare.check_bundle('ours', Path(lib.bundle('ours')), apps['ours']['version'])
+            if checked['identifier'] != homes.IDS['ours'] or checked['executable'] != apps['ours']['executable']:
+                raise SystemExit('Unexpected Blood copy')
+        texts = {'diary': text}
+        kinds = ('diary',)
+    else:
+        for app, info in apps.items():
+            if 'error' in info:
+                continue
+            path = Path(lib.bundle(app))
+            checked = prepare.check_bundle(lib.VIEWS.get(app, app), path, info['version'])
+            if checked['identifier'] != info['identifier'] or info['executable'] != checked['executable']:
+                raise SystemExit('App changed since preparation')
+            if app in lib.VIEWS or app == 'ours':
+                continue
+            if only and app not in only:
+                info['error'] = 'measured in another group'
+            elif not previews and list((path/'Contents/PlugIns').glob('*.appex')):
+                info['error'] = 'brings its own Finder preview'
+        for app, base in lib.VIEWS.items():
+            if 'error' in apps[base]:
+                apps[app].setdefault('error', apps[base]['error'])
+        texts = lib.notes()
+        kinds = KINDS
     machine = rounds.machine()
     data = load(result) if result.exists() else dict(
         apps=apps, machine=machine, commit=ready['commit'], reader='picture', kept_profiles=lib.KEEP, runs=[], left_out={},
-        missing={k: {} for k in KINDS}, skipped={mode: {} if part in ('all', mode) else dict.fromkeys(apps, 'not part of this set')
-                                              for mode in ('typing', 'scroll')}, scroll=part != 'open', part=part, rounds=rounds.ROUNDS,
+        missing={k: {} for k in kinds}, skipped={mode: {} if part in ('all', mode) else dict.fromkeys(apps, 'not part of this set')
+                                              for mode in ('typing', 'scroll')}, scroll=part not in ('open', 'diary'), part=part, rounds=rounds.ROUNDS,
         calibrations=[], complete_through=-1, started=datetime.now(timezone.utc).isoformat(),
-        notes={k: hashlib.sha256(texts[k].encode()).hexdigest() for k in KINDS})
+        notes={k: hashlib.sha256(texts[k].encode()).hexdigest() for k in kinds})
     if data.get('part', 'all') != part or data.get('rounds', 10) != rounds.ROUNDS:
         raise SystemExit('Another set was started here')
     if data['apps'] != apps or data['machine']['boot'] != machine['boot']:
         raise SystemExit('Different apps or Mac session')
+    if is_diary:
+        if not result.exists():
+            data.update(seed=secrets.randbits(64), rehearsal=film['rehearsal'], outcome='not complete')
+        if data['notes'] != {'diary': diary_digest} or data['rehearsal'] != film['rehearsal']:
+            raise SystemExit('Diary changed since this set started')
+        if not set(data.get('attempted', [])).issubset(apps):
+            raise SystemExit('Unexpected app in the diary set')
     rounds.select_apps(data)
     if len(data['left_out']) == len(apps):
         save(result, data)
         raise SystemExit('No eligible apps')
     os.environ['LOCAL_MEASURE'] = 'quiet'
     kept = homes.Kept(Path.home(), copies/datetime.now().strftime('%b%d-%H%M%S'))
-    if 'error' not in apps['macdown']:
+    if 'macdown' in apps and 'error' not in apps['macdown']:
         subprocess.run(['defaults', 'import', apps['macdown']['identifier'], '-'],
                        input=plistlib.dumps(lib.MACDOWN), check=True, timeout=30)
         data['attempted'] = sorted({*data.get('attempted', []), 'macdown'})  # clean() removes the settings again
@@ -290,8 +316,9 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
                 save(result, data)
             look = app != 'control' and mode == 'word' and not any(
                 r['app'] == app and r['kind'] == kind and r['mode'] == mode for r in data['runs'])
-            row = rounds.launch(app, kind, mode, after, 'picture', texts[kind],
-                                guard=lambda: quiet(deadline), audit=look)
+            launch = diary.launch if is_diary else rounds.launch
+            row = launch(app, kind, mode, after, 'picture', texts[kind],
+                         guard=lambda: quiet(deadline), audit=look)
             private = homes.private_files(row.pop('outside', []), Path.home(), directory)
             if private:  # Never print or store the names.
                 row = dict(outcome='dialog', why=f'opened {len(private)} files of this Mac')
@@ -312,7 +339,11 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         quiet(deadline)
         if subprocess.check_output([directory/'measure', '--reader'], text=True).strip() != 'picture':
             raise Pause('window capture unavailable')
+        if is_diary and (data['left_out'] or data['missing']['diary']):
+            raise SystemExit('Diary set not complete')
         if data['complete_through'] == rounds.ROUNDS:
+            if is_diary and not diary.complete(data):
+                raise SystemExit('Diary set not complete')
             return
         if data['scroll']:
             control = measure('control', 'small', 'calibrate', 0)
@@ -323,12 +354,19 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
             save(result, data)
         collect(data, measure, lambda: save(result, data))
         data['summary'] = summarize(data)
+        if is_diary:
+            if not data['summary']:
+                raise SystemExit('Diary set not complete')
+            data['outcome'] = 'ok'
     except Pause as e:
         print('Paused,', e)
     finally:
         save(result, data)
         for app in data.get('attempted', []):
-            homes.withdraw(Path(lib.bundle(app)))
+            if app == 'compare':
+                diary.withdraw(directory)
+            elif app in homes.IDS and app != 'release':
+                homes.withdraw(Path(lib.bundle(app)))
         # The service behind the recent lists may write once more after the last app is gone.
         time.sleep(3)
         kept.restore()
@@ -340,7 +378,8 @@ def unexpected(before, after):
     # The installed SimpleMD isn't started here, but its owner may use it between two pieces.
     # A Finder preview must be gone again after every piece.
     return [c for c in homes.differences(before, after)
-            if c[1] != 'release' and (c[0] != 'new' or c[2].startswith('plugin '))]
+            if c[1] != 'release' and (c[0] != 'new' or c[2].startswith('plugin ')
+                                      or (c[1] == 'compare' and c[2].startswith('registered ')))]
 
 
 def compare(directory, before):
@@ -358,10 +397,14 @@ def clean(directory):
     data = load(directory/'local.json')
     started = set(data.get('attempted', []))
     for app in homes.IDS:
+        if app == 'release':
+            continue
         path = directory/app/lib.SOURCE[app]
         registered = 'registered '+str(path)
         added = registered in after[app] and registered not in before[app]
-        if (added or app in started) and path.is_dir() and path.resolve() == path:
+        if app == 'compare' and (added or app in started):
+            diary.withdraw(directory)
+        elif (added or app in started) and path.is_dir() and path.resolve() == path:
             homes.withdraw(path)
         if app in started:
             homes.forget_settings(Path.home(), app, before)
@@ -376,13 +419,14 @@ def main():
         sub = commands.add_parser(name)
         sub.add_argument('path', type=Path, metavar='FILE' if name == 'state' else 'DIR')
         if name == 'prepare':
+            sub.add_argument('--diary-standins', action='store_true')
             sub.add_argument('--apart', type=Path, default=Path('apart'))
         if name == 'run':
             sub.add_argument('--minutes', type=int, required=True)
             sub.add_argument('--app', type=Path, required=True)
             sub.add_argument('--copies', type=Path, required=True)
             sub.add_argument('--only', nargs='+', default=[], choices=list(homes.IDS))
-            sub.add_argument('--part', choices=('all', 'open', 'scroll'), default='all')
+            sub.add_argument('--part', choices=('all', 'open', 'scroll', 'diary'), default='all')
             sub.add_argument('--rounds', type=int, default=10, help='fewer only to rehearse')
             sub.add_argument('--previews', action='store_true', help='also start apps that bring a Finder preview')
     args = parser.parse_args()
@@ -396,7 +440,7 @@ def main():
         else:
             save(directory, current)
     elif args.command == 'prepare':
-        prepare_local(directory, args.apart.resolve())
+        prepare_local(directory, args.apart.resolve(), args.diary_standins)
     elif args.command == 'clean':
         clean(directory)
     else:
