@@ -94,7 +94,7 @@ fn js_end(d: [u8],start: u64,esm: bool,attribute: bool) -> u64 {
         } else if b==34 || b==39 || b==96 {
             if b==interrupted {
                 interrupted=0
-                // A value can start here even after a quote on the previous line.
+                // A new value can follow a quote in wrapped prose.
                 match d[i-2] {
                     ' ' | '\t' | '=' | '(' | '[' | '{' | ',' | ':' | '?' | '&' | '|' => {}
                     _ => continue
@@ -121,9 +121,19 @@ fn js_end(d: [u8],start: u64,esm: bool,attribute: bool) -> u64 {
             let end=trim_end(d,start,i-1,true)
             if end>start && d[end-1]=='=' && d[start..end].starts_with("export") { return export_string(d,i-1) }
             return i-1
-        } else if is_eol(b) { interrupted=0 }
+        } else if interrupted!=0 && is_eol(b) {
+            i=skip_eol(d,i-1)
+            if is_eol(peek(d,skip_blanks(d,i))) { interrupted=0 }
+        }
     }
     if esm && depth==0 && quote==0 { i } else { 0 }
+}
+
+// If treating quotes as prose lost the closing brace, try the ordinary
+// expression scanner once. Both tag bounds and syntax spans need the same end.
+priv fn attribute_end(d: [u8],start: u64) -> u64 {
+    let end=js_end(d,start,false,true)
+    if end==0 { js_end(d,start,false,false) } else { end }
 }
 
 pub fn tag_end(d: [u8],at: u64) -> u64 {
@@ -134,7 +144,7 @@ pub fn tag_end(d: [u8],at: u64) -> u64 {
         if quote!=0 { if b==quote { quote = 0 } }
         else if b==34 || b==39 { quote = b }
         else if b=='{' {
-            i = js_end(d,i,false,true)
+            i = attribute_end(d,i)
             if i==0 { return 0 }
             continue
         } else if b=='>' { return i+1 }

@@ -483,3 +483,11 @@ test "MDX attribute prose with possessives or wrapped quotes keeps the child vis
     let code="<X a={return'}'\n}>"
     assert !torn_string(code,0,code.len(),true)
 }
+
+test "MDX long quoted attribute prose leaves the child and heading visible" {
+    for body in ["two\nlines\nhere","two\n\nwords","two\r\nmore\r\nlines\r\nhere"] {
+        let raw="<X a={<p>\"$body\"</p>}>Body</X>\n\n# Keep"
+        let shown=page_words(raw,false)?
+        assert shown.contains("Body") && shown.contains("Keep") && !shown.contains("Line ")
+    }
+}

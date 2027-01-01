@@ -304,3 +304,29 @@ test "MDX attribute quotes after a line break close prose or start a new value" 
         }
     }
 }
+
+test "MDX attribute quotes stay interrupted through nonblank lines" {
+    for eol in ["\n","\r\n"] {
+        for quote in ["'","\""] {
+            let value="{<p>${quote}two\nmore\nlines\nhere!${quote}</p>}".replace("\n",eol)
+            assert js_end(value,0,false,true)==value.len()
+            let broken="{<p>${quote}two\nlines\n \t\nhere!${quote}</p>}".replace("\n",eol)
+            assert js_end(broken,0,false,true)==0
+        }
+    }
+}
+
+test "MDX attribute recovery also preserves the expression span" {
+    for s in ["<X a={<p>\"two\n\nwords\"</p>}>", "<X a={\"one\r\n\r\ntwo\"}>"] {
+        assert js_end(s,5,false,true)==0
+        assert tag_end(s,0)==s.len()
+        let raw="${s}Body</X>"
+        let t=parse(raw,Options.for_path("a.mdx"))
+        defer t.close()
+        let spans=t.mdx_ranges(raw)
+        assert spans.problem=="" && spans.ranges.len()==1
+        let expr=spans.ranges[0].syntax[2]
+        assert expr.kind=="expression" && expr.start==5 && expr.end==s.len()-1
+    }
+    assert tag_end("<X a={\"one\n\n# Keep\n\n}/>",0)==0
+}
