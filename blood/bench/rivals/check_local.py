@@ -259,6 +259,14 @@ class Local(unittest.TestCase):
         rounds.check_control(row, draws)
         self.assertNotEqual(row['outcome'], 'ok')
 
+    def test_draws_at_the_edge(self):
+        # Draws that tremble around the edge between two refreshes are all there, wherever the start fell.
+        for part in range(8):
+            draws = [(i, 1000+(i+part/8+(i%3-1)*.07)*1000/120) for i in range(-2, 603)]
+            row = dict(start_ms=1000, outcome='ok', frame_ids=[i for i, _ in draws])
+            rounds.check_control(row, draws)
+            self.assertEqual((row['draw_misses'], row['capture_misses'], row['outcome']), (0, 0, 'ok'))
+
     def test_catchup_and_resume(self):
         draws = [(i,1000+(i+1.1 if i%20 == 0 else i+.5)*1000/120) for i in range(600)]
         row = dict(start_ms=1000, outcome='ok', frame_ids=list(range(600)))
