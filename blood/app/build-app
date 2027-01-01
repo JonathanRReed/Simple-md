@@ -11,8 +11,7 @@ app="$here/../build/SimpleMD Blood.app"
 rm -f "$small/simplemd-blood"
 light=light
 [ -n "$MAC_SLOT_HELD" ] && light=
-# Small code, joined over the whole program. Overflow and bounds checks stay on.
-"$here/alone" $light build app.main --release --opt s --lto full -o simplemd-blood
+"$here/alone" $light build app.main --release -o simplemd-blood
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$small/simplemd-blood" "$app/Contents/MacOS/simplemd-blood"

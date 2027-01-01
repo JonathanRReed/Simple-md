@@ -29,7 +29,7 @@ echo "=== Linux session tests (release, real disk + 200,000 random edits) ==="
 
 echo "=== Build Linux storebench (release) ==="
 mkdir -p build
-(cd pkg/store/bench && "$blood" build --release -o "$PWD/../../../build/storebench")
+(cd pkg/store/bench && ../../../bloodw build --release -o "$PWD/../../../build/storebench")
 bench="$PWD/build/storebench"
 
 echo "=== 250,000 random three-way merges ==="
