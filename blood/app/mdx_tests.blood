@@ -97,3 +97,10 @@ test "MDX site names lead to one file and pictures stay beside the imported file
     assert steps("docs/","docs/sub")=="sub/" && steps("docs/","docs")==""
     assert steps("doc/","docs/sub")=="../docs/sub/"
 }
+
+test "MDX site imports normalize within the repository before the file service" {
+    for bad in ["@site/../../../away.ts","@site/../../../../repo/away.ts","@site/src/../away.ts","@site//away.ts","@site/../%2e%2e/away.ts","@site/../%252e%252e/away.ts","@site/..\\away.ts","@site/src/file:away.ts","@site/src/\u{0}a.ts","@site/src/\na.ts"] {
+        assert import_paths(page.Include { at:0,file:bad.clone() },"apps/site/docs/","apps/site/").is_empty()
+    }
+    assert import_paths(page.Include { at:0,file:"@site/../examples/line.ts" },"apps/site/docs/","apps/site/")==["apps/examples/line.ts"]
+}

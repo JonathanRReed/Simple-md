@@ -63,7 +63,7 @@ priv fn check_retained_fields() needs { std.sys.Host } {
         ("layout","struct HeldImage","path start stop w h"),
         ("layout","struct WebPicture","url token state"),
         ("layout","struct Room","mdx web editing width folder wrapped printing order charts copied"),
-        ("literals","struct Include","at file area symbol url doc_kind display tag before after close extent preview binding exact data"),
+        ("literals","struct Include","at file area symbol url doc_kind display tag before after close extent preview binding exact variables applied data"),
         ("live","struct CellBox","rect area source first end"),
         ("look","struct Look","to bits ink role link"),
         ("look","struct Stretch","at from len same"),
@@ -164,7 +164,7 @@ priv fn page_positions(p:Page) -> str {
         s.push(" tab ${row.selected}")
         for panel in row.panels { s.push(" panel ${c.current(panel.at)} ${panel.label}") }
     }
-    for item in c.includes { s.push(" include ${item.at} ${item.file} ${item.close} ${item.extent}") }
+    for item in c.includes { s.push(" include ${item.at} ${item.file} ${item.close} ${item.extent} ${item.variables} ${item.applied}") }
     s
 }
 

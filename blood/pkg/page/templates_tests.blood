@@ -36,3 +36,25 @@ test "MDX component templates never hide authored title or description words" {
     let c=components(tree,doc.text())
     assert c.templates.is_empty()
 }
+
+test "MDX site imports bind the requested name and only interpolate a literal prop" {
+    let source="export function Fare({ city }: { city: string }) { const line = `Train to \u{24}{city}`; return <pre><code>{line}</code></pre> }"
+    let item=Include { at:0,file:"Fare.tsx",tag:"<Fare city='York' />",area:"component",symbol:"Fare" }
+    assert item.component(source,1024)>0 && item.before is .Some(s) && s.trim()=="Train to York"
+    for bad in [source.replace("function Fare","function Other"),source.replace("function Fare","default function Fare"),
+        source.replace("{city}","{city.trim()}"),source.replace("{city}","{missing}"),source.replace("return","log(); return"),
+        source.replace("city: string","city = lookup()"),source.replace("{city}","{city || 'else'}")] {
+        assert item.component(bad,1024)==0
+    }
+    let simple=Include { at:0,file:"Line.tsx",tag:"<Line city='York' />",area:"component" }
+    assert simple.component("export default function Line({city}: Props) { return <ul><li>{city}</li></ul> }",1024)>0
+}
+
+test "MDX site imports reject malformed aliases before making requests" {
+    for path in ["@site/src/../a","@site/./src/a","@site/src/a/..","@site/src/%2E%2E/a","@site/src/%252e%252e/a",
+        "@site/src/a\\b","@site/src/a\u{0}b","@site/src/a\nb","@site//a","file:/tmp/a","https://host/a","/tmp/a","@site/src/.hidden/a"] {
+        let c=Components {}
+        local_import(mut c,"import Code from '!!raw-loader!$path.ts'",0)
+        assert c.sources.is_empty() && c.files.is_empty()
+    }
+}

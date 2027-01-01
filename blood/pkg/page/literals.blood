@@ -70,6 +70,15 @@ fn relative_asset(path: str) -> bool {
         !path.contains("/.") && !path.contains("//")
 }
 
+// Parent steps are only valid as a prefix. The worker consumes them
+// against the actual site location, inside its project grant.
+pub fn site_request(path: str) -> bool {
+    let start=0u64
+    while path[start..path.len()].starts_with("../") { start+=3 }
+    let tail=path[start..path.len()]
+    !tail.starts_with(".") && relative_asset(tail)
+}
+
 /// Constrain even the names passed to the host. The host also checks every
 /// directory and the final file through descriptors rooted at the document.
 priv fn local_import(mut c: Components,line: str,at: u64) {
@@ -78,6 +87,8 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     let name=line[7..i].trim()
     let types=name.starts_with("type {") && name.ends_with("}")
     if types { name=name[6..name.len()-1].trim() }
+    let named=!types && name.starts_with("{") && name.ends_with("}")
+    if named { name=name[1..name.len()-1].trim() }
     let start: u64=0
     if name=="" || word(std.bytes.of_str(name),mut start)!=name { return }
     let tail=line[i+6..line.len()].trim()
@@ -85,8 +96,35 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     let path=scalar(tail,false)
     // Keep absolute filesystem paths out of the reader. A site-root
     // reference is resolved only by the project's descriptor walk.
-    let raw=path.ends_with("?raw")
-    let request=if raw { path[0..path.len()-4].clone() } else { path.clone() }
+    let loader=path.starts_with("!!raw-loader!")
+    if loader {
+        path=path[13..path.len()].clone()
+        if named || types || !snippet_file(path) { return }
+        if path.starts_with("@site/") {
+            if site_request(path[6..path.len()]) { c.sources.insert(name.clone(),path.clone()) }
+            return
+        }
+        if !path.starts_with("./") && !path.starts_with("../") { return }
+    }
+    if !loader && !types && relative_asset(path) {
+        let target=""
+        if path.starts_with("@site/src/") { target=path.clone() }
+        else if path.starts_with("@components/") { target="@site/src/${path[1..path.len()]}" }
+        else if path.starts_with("~/components/") || path.starts_with("@/components/") { target="@site/src/${path[2..path.len()]}" }
+        if target!="" {
+            if !named && (target.ends_with(".mdx") || target.ends_with(".md") || target.ends_with(".txt")) {
+                if path.starts_with("@/components/") { target=target[5..target.len()].clone() }
+                c.files.insert(name.clone(),target)
+                c.exact.insert(name.clone(),true)
+            } else if target.ends_with(".tsx") || target.ends_with(".jsx") || (!named && target.ends_with(".astro")) || !target.contains(".") {
+                c.modules.insert(name.clone(),target)
+                if named { c.exact.insert(name.clone(),true) }
+            }
+            return
+        }
+    }
+    let raw=loader || path.ends_with("?raw")
+    let request=if raw && !loader { path[0..path.len()-4].clone() } else { path.clone() }
     let file=if request.starts_with("./") { request[2..request.len()].clone() } else { request.clone() }
     let leaf=file.clone()
     let parent=file.starts_with("../")
@@ -98,6 +136,13 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
         leaf=file[offset..file.len()].clone()
     }
     let safe=(rooted || parent || request.starts_with("./")) && !(parent && request.starts_with("./")) && !leaf.starts_with(".") && relative_asset(leaf)
+    if named {
+        if safe && !rooted && !raw && (leaf.ends_with(".tsx") || leaf.ends_with(".jsx") || !leaf.contains(".")) {
+            c.modules.insert(name.clone(),file.clone())
+            c.exact.insert(name.clone(),true)
+        }
+        return
+    }
     if types {
         if safe && !raw && file.ends_with(".ts") && c.includes.len()<32 {
             c.by_start.insert(at,c.includes.len())
@@ -107,7 +152,7 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     }
     if safe && (raw || file.ends_with(".ts")) && snippet_file(leaf) {
         // A source binding is text, never the implementation of a tag.
-        if !parent && !rooted && raw { c.files.insert(name.clone(),file.clone()) }
+        if !parent && !rooted && raw && !loader { c.files.insert(name.clone(),file.clone()) }
         else { c.sources.insert(name.clone(),file.clone()) }
         return
     }
@@ -117,11 +162,6 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     if (path.ends_with(".md") || path.ends_with(".mdx")) && relative_asset(path) {
         if path.starts_with("@site/docs/") {
             c.files.insert(name.clone(),path[5..path.len()].clone())
-            c.exact.insert(name.clone(),true)
-            return
-        }
-        if path.starts_with("@/components/") {
-            c.files.insert(name.clone(),"/src${path[1..path.len()]}")
             c.exact.insert(name.clone(),true)
             return
         }
@@ -143,10 +183,6 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
         c.files.insert(name.clone(),file.clone())
         return
     }
-    if (path.starts_with("@/components/") || path.starts_with("@components/")) && relative_asset(path) && path.ends_with(".astro") {
-        c.modules.insert(name.clone(),path.clone())
-        return
-    }
     if path.starts_with("@mdx/") && relative_asset(path) && (path.ends_with(".mdx") || path.ends_with(".md")) {
         c.files.insert(name.clone(),path.clone())
         return
@@ -155,7 +191,7 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     // it relative to the document and refuses any climb above the grant.
     if !safe || rooted { return }
     let ext=file.lower()
-    if ext.ends_with(".mdx") || ext.ends_with(".md") {
+    if ext.ends_with(".mdx") || ext.ends_with(".md") || ext.ends_with(".txt") {
         c.files.insert(name.clone(),file.clone())
     } else if ext.ends_with(".astro") || ext.ends_with(".tsx") || ext.ends_with(".jsx") || (!ext.contains(".") && ext!="") {
         c.modules.insert(name.clone(),file.clone())
@@ -184,6 +220,8 @@ pub struct Include {
     pub binding: str = ""
     /// The name leads to one file below the site, never to a namesake.
     pub exact: bool = false
+    variables: str = ""
+    applied: bool = false
     data: Map<str,str> = Map.new()
 }
 
@@ -212,7 +250,7 @@ pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
         if item.tag!="" {
             if f.components.by_template.get_view(item.at) is .Some(i) {
                 let request=f.components.templates[i]
-                if request.file!=item.file || request.tag!=item.tag || request.area!=item.area { continue }
+                if request.file!=item.file || request.tag!=item.tag || request.area!=item.area || request.symbol!=item.symbol { continue }
                 if item.before is .Some(value) {
                     f.components.replacements.insert(item.at,value.clone())
                     if request.close>0 { f.components.replacements.insert(request.close,item.after.clone()) }
@@ -224,11 +262,14 @@ pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
         if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
             if f.components.includes[i].binding!=item.binding || f.components.includes[i].area!=item.area ||
                 f.components.includes[i].symbol!=item.symbol || f.components.includes[i].doc_kind!=item.doc_kind || f.components.includes[i].display!=item.display ||
-                f.components.includes[i].exact!=item.exact { continue }
+                f.components.includes[i].variables!=item.variables || f.components.includes[i].exact!=item.exact { continue }
             if item.binding!="" {
                 f.components.includes[i].data=item.data.clone()
                 item.data.for_each { key,value => f.components.values.insert(key.clone(),value.clone()) }
-            } else { f.components.includes[i].preview=item.preview.clone() }
+            } else {
+                f.components.includes[i].preview=item.preview.clone()
+                f.components.includes[i].applied=item.applied
+            }
         }
     }
 }
@@ -313,7 +354,7 @@ fn included(facts: Facts,at: u64) -> Option<Shown> {
     if facts.components.includes[i].preview is .None { return .None }
     let out=facts.components.includes[i].preview.clone() ?? { return .None }
     let demo=facts.components.captions.get_view(at) is .Some(label) && label.preview=="Interactive example"
-    let original=facts.components.includes[i].area=="original"
+    let original=facts.components.includes[i].area=="original" && !facts.components.includes[i].applied
     if demo || original {
         let file=facts.components.includes[i].file
         if file.ends_with(".mdx") || file.ends_with(".md") {

@@ -114,3 +114,40 @@ with tempfile.TemporaryDirectory() as work:
     api_out = home / "api_budget.html"
     subprocess.run([binary, "--headless-render", api_note, api_out, "--html"], env=env, check=True, timeout=20)
     print("Source fidelity and import limits passed")
+
+    # Exercise the same file service through the site alias. Try a new
+    # inode or growth between checks. A rejected read is also valid.
+    (folder/"middle").mkdir()
+    (folder/"middle/alias").symlink_to(home, target_is_directory=True)
+    (folder/"zero.ts").symlink_to("/dev/zero")
+    (home/"outer.ts").write_text("OUTSIDE_FIXTURE")
+    (folder/"large.ts").write_text("LARGE_FIXTURE"*12000)
+    if hasattr(os,"mkfifo"):
+        os.mkfifo(folder/"stream.ts")
+    names=["middle/alias/outer.ts","zero.ts","stream.ts","large.ts","%2e%2e/outer.ts","%252e%252e/outer.ts"]
+    text=check("loader","\n".join(f"import V{i} from '!!raw-loader!@site/docs/{path}'" for i,path in enumerate(names)),
+               "\n\n".join(f"<Snippet source={{V{i}}} />" for i in range(len(names))))
+    if sys.platform=="darwin":
+        text=check("case","import Self from './TRIP.MDX'", "<Self />")
+        assert text.count("Outbound 🚊")==1
+    current=folder/"race.ts"
+    current.write_text("Regular")
+    stop.clear()
+    def change():
+        while not stop.is_set():
+            draft.symlink_to(home/"outer.ts")
+            draft.replace(current)
+            stop.wait(.001)
+            draft.write_text("Regular")
+            draft.replace(current)
+            with current.open("ab") as f:
+                f.write(b"LARGE_FIXTURE"*12000)
+            stop.wait(.001)
+    thread=threading.Thread(target=change)
+    thread.start()
+    try:
+        for n in range(8):
+            check("swap"+str(n),"import Test from '!!raw-loader!@site/docs/race.ts'","<Snippet source={Test} />")
+    finally:
+        stop.set()
+        thread.join()

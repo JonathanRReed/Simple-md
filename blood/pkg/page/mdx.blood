@@ -209,6 +209,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 let path=scalar(raw[8..raw.len()-9].trim(),false)
                 if path.starts_with("@site/static/") && relative_asset(path) { c.hint=media_name(path) }
             }
+            if (key=="source" && r.name=="Snippet") || (key=="src" && r.name=="CollapsibleCode") {
+                if sources.get_view(raw) is .Some(path) {
+                    c.file=path.to_owned()
+                    c.original=r.syntax.len()>3
+                }
+            }
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop {
                 if sources.get_view(raw) is .Some(source) { c.file=source.to_owned() }
                 else if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
@@ -643,7 +649,18 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         if imported!="" && source[r.end-2]=='/' {
             let previous=out.includes.len()
             out.include_file(r,imported)
-            if label.original && out.includes.len()>previous { out.includes[previous].area="original" }
+            if label.original && out.includes.len()>previous {
+                out.includes[previous].area="original"
+                if (r.name=="Partial" || r.name=="\u{24}Partial") && r.syntax.len()==4 {
+                    for j in 1..3 {
+                        let key=r.syntax[j]
+                        let value=r.syntax[j+1]
+                        if source[key.start..key.end].eq("variables") && value.kind=="expression" && value.end-value.start<=4096 {
+                            out.includes[previous].variables=std.text.from_utf8_lossy(source[value.start+1..value.end-1])
+                        }
+                    }
+                }
+            }
             if out.exact.contains(r.name) && out.includes.len()>previous { out.includes[previous].exact=true }
         }
         if r.name=="Step" && parent>0 {

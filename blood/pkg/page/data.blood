@@ -292,3 +292,46 @@ fn written_choices(d: [u8]) -> Vec<Choice> {
     if i!=d.len() { return [] }
     entries
 }
+
+// Bind text only after the import walk. Never splice a value into Markdown,
+// a path, a code block or another import. Every placeholder must be a whole
+// MDX expression, and the entire object must consist of quoted values.
+pub fn Include.bind_partial(mut item: Include,mut read: Reading,tree: markdown.Tree,now: text.Content) {
+    if item.variables=="" || !tree.options.mdx || read.facts.components.problem!="" { return }
+    let data=std.bytes.of_str(item.variables)
+    let i=0u64
+    let fields: Map<str,str>=Map.new()
+    if !take_byte(data,mut i,123) { return }
+    while !take_byte(data,mut i,125) {
+        if i>=data.len() || fields.len()>=32 { return }
+        let key=if data[i]==34 || data[i]==39 { quoted_data(data,mut i) ?? { return } } else { word(data,mut i) }
+        if key=="" || fields.contains(key) || !take_byte(data,mut i,58) { return }
+        space(data,mut i)
+        if i>=data.len() || (data[i]!=34 && data[i]!=39) { return }
+        let value=quoted_data(data,mut i) ?? { return }
+        if !display_words(value) { return }
+        fields.insert(key,move value)
+        if take_byte(data,mut i,125) { break }
+        if !take_byte(data,mut i,44) { return }
+    }
+    space(data,mut i)
+    if i!=data.len() { return }
+    let d=now.bytes(0,now.len())
+    let bound: Map<str,str>=Map.new()
+    let next=std.bytes.find(d,0,d.len(),"{{")
+    let size=0u64
+    tree.tokens(0,tree.len) { t =>
+        if t.kind!=markdown.MDX_EXPRESSION || t.from!=next || t.to-t.from<6 || t.to-t.from>132 ||
+            !d[t.from..t.to].ends_with("}}") { return }
+        let key=std.text.from_utf8_lossy(d[t.from+2..t.to-2]).trim()
+        if !key.starts_with(".") { return }
+        let value=fields.get_view(key[1..key.len()]) ?? { return }
+        size+=value.len()
+        if size>131072 { return }
+        bound.insert(std.text.from_utf8_lossy(d[t.from+1..t.to-1]),value.to_owned())
+        next=std.bytes.find(d,t.to,d.len(),"{{")
+    }
+    if next!=d.len() || bound.is_empty() { return }
+    bound.for_each { key,value => read.facts.components.values.insert(key.clone(),value.clone()) }
+    item.applied=true
+}

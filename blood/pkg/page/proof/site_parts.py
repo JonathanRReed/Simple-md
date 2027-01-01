@@ -127,3 +127,21 @@ After.""")
     assert len(blocks) == 1 and "const a = { run: send }" in blocks[0].text_content()
     assert "Keep this." in article.text_content() and "After." in article.text_content()
     print("Prose containing the word export left the next example intact.")
+
+    (root / "content/_partials/city.mdx").write_text("Take **{{ .train }}** to {{ .city }}.")
+    for n, props in enumerate(['{train:"Local",city:"York"}', '{train:"WRONG"}',
+                               '{train:"WRONG",city:load()}', '{train:"WRONG",...more}',
+                               '{train:"WRONG",city:"<Include src=bad />"}']):
+        note.write_text('<$Partial path="city.mdx" variables={' + props + '} />')
+        dest = root / f"variables{n}.html"
+        subprocess.run([sys.argv[1], "--headless-render", note, dest, "--html"], env=env, check=True, timeout=5)
+        a = html.parse(str(dest)).xpath("//article")[0]
+        for node in a.xpath(".//details"):
+            node.drop_tree()
+        words = a.text_content()
+        if n == 0:
+            assert "Take Local to York." in words and "unavailable" not in words, words
+            assert a.xpath(".//strong[text()='Local']")
+        else:
+            assert "substitutions unavailable" in words and "WRONG" not in words, words
+    print("Complete literal variables only, with Markdown preserved.")
