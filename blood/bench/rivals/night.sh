@@ -119,9 +119,9 @@ windows() {
 run() { "$@"; rc=$?; [ $rc = 0 ] && return 0; [ $rc = 2 ] && { say "call me again"; exit 2; }; say "STOPPED at $*"; exit 1; }
 run measure open-1 --part open --only vscode zettlr obsidian markedit
 run measure open-2 --part open --only macdown
-ROUNDS=10 run measure diary --part diary
-run windows
 measure scroll --part scroll --only vscode zettlr obsidian markedit macdown; rc=$?
 [ $rc = 2 ] && { say "call me again"; exit 2; }
 [ $rc = 0 ] || say "no complete scrolling set"
+ROUNDS=10 run measure diary --part diary
+run windows
 say "NIGHT DONE"

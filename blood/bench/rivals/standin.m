@@ -19,7 +19,11 @@ static NSWindow *window(NSString *title, NSView *v, CGFloat x) {
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(x, 60, 420, 300) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     w.title = title; w.releasedWhenClosed = NO; w.contentView = v; [kept addObject:w]; [w orderFrontRegardless]; return w;
 }
-static NSView *text(NSString *s) { NSTextView *t = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 420, 300)]; t.string = s; return t; }
+// In a scroll view, or a long note grows past the window and only its end shows.
+static NSView *text(NSString *s) {
+    NSScrollView *v = [NSTextView scrollableTextView]; v.frame = NSMakeRect(0, 0, 420, 300);
+    ((NSTextView *)v.documentView).string = s; return v;
+}
 @interface Note : NSDocument @end
 @implementation Note { NSString *body; }
 - (BOOL)readFromData:(NSData *)d ofType:(NSString *)t error:(NSError **)e { body = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding]; return YES; }

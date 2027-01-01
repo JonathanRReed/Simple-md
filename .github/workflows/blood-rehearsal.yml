@@ -92,7 +92,7 @@ jobs:
           rm -rf "$COMPARE_DIR"
       - name: One round of everything
         working-directory: blood/bench/rivals
-        run: ./rehearse
+        run: ./rehearse $(grep -x -- --diary REHEARSAL || true)  # second line of the run file: only the diary
       - name: Save the results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
