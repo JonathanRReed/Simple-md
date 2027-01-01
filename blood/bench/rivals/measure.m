@@ -473,12 +473,22 @@ static SCStream *prime(Pictures *pictures, dispatch_queue_t queue) {
         if (!own) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
     }
     if (!own) finish(@"recorder window unavailable", nil);
-    pictures.warm = dispatch_semaphore_create(0);
-    SCStream *stream = startStream(own, pictures, queue);
-    if (dispatch_semaphore_wait(pictures.warm, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) || pictures.failure)
-        finish(pictures.failure ?: @"recorder did not start", nil);
-    out[@"stream_ready"] = @YES;
-    return stream;
+    // The first capture after a long pause can take macOS several seconds.
+    // No app runs yet, so trying again favours nobody.
+    for (int tries = 1; tries <= 3; tries++) {
+        pictures.failure = nil;
+        pictures.warm = dispatch_semaphore_create(0);
+        SCStream *stream = startStream(own, pictures, queue);
+        if (!dispatch_semaphore_wait(pictures.warm, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) && !pictures.failure) {
+            out[@"stream_ready"] = @YES;
+            out[@"stream_tries"] = @(tries);
+            return stream;
+        }
+        [stream removeStreamOutput:pictures type:SCStreamOutputTypeScreen error:nil];
+        [stream stopCaptureWithCompletionHandler:nil];
+        dispatch_sync(queue, ^{});
+    }
+    finish(pictures.failure ?: @"recorder did not start", nil);
 }
 
 static double recordWord(SCStream *stream, Pictures *pictures, dispatch_queue_t queue,
