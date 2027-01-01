@@ -1,4 +1,5 @@
 """Known paints, allocations and control draws. Only rehearse runs this on a hosted Mac."""
+import math
 import os
 from pathlib import Path
 import sys
@@ -8,6 +9,59 @@ import diary
 import lib
 import local
 import rounds
+
+
+# Rehearsal 3 at 60 Hz had 44-87 ms initial blind intervals. Six
+# refreshes (100 ms) bound a first-picture hit. Once recording, the
+# six observed adjacent brackets were 15-18 ms. Allow two ticks + 5 ms.
+MAX_FIRST_MS = 100
+MAX_MEMORY_ERROR_MB = 5
+
+
+def known_answer(row):
+    """Compare display timestamps with the test window's independent clock."""
+    failures = []
+    try:
+        hz = row['screen_hz']
+        if hz not in (60,120):
+            return dict(failures=['unknown refresh rate'])
+        frame = 1000/hz
+        onscreen, paint = (row['events_ms'][key] for key in ('onscreen','paint'))
+        first, prior = row['first_picture_ms'], row['previous_picture_ms']
+        absent, window = row['last_no_window_ms'], row['window_ms']
+        early, late = row['earliest_ms'], row['latest_ms']
+        gap, width = first-absent, late-early
+        error = late-paint
+        if not all(math.isfinite(t) for t in (early,late,window,absent,first,paint,onscreen)):
+            return dict(failures=['invalid timestamp'])
+        if row['outcome'] != 'ok' or not 0 <= absent <= window <= first <= late:
+            failures.append('invalid capture order')
+        if abs(row['first_gap_ms']-gap) > 1e-6 or gap > MAX_FIRST_MS:
+            failures.append('bad first gap')
+        if abs(window-onscreen) > 2*frame or absent > onscreen+5:
+            failures.append('late window detection')
+        if first-onscreen > 3*frame:
+            failures.append('late first picture')
+        if not 0 <= paint-onscreen-row['delay_ms'] <= 2*frame:
+            failures.append('test app painted off schedule')
+        if early != (absent if prior is None else prior) or late != row['word_ms'] or abs(row['word_step_ms']-width) > 1e-6:
+            failures.append('bad bounds')
+        if prior is None:
+            if late != first or row['delay_ms'] > MAX_FIRST_MS:
+                failures.append('missing previous picture')
+        elif not first <= prior < late:
+            failures.append('invalid previous picture')
+        limit = MAX_FIRST_MS if prior is None else 2*frame+5
+        if not 0 <= width <= limit:
+            failures.append('bracket too wide')
+        if error < -1 or (prior is not None and error > 2*frame+5):
+            failures.append('missed paint')
+        if early > paint+2*frame or late < paint:
+            failures.append('bracket outside paint interval')
+    except (KeyError,TypeError,ValueError):
+        return dict(failures=['missing or invalid timing evidence'])
+    return dict(failures=failures, error_ms=error, allowed_ms=limit, bracket_ms=width,
+                truth_ms=[paint,paint+2*frame], test_onscreen_ms=onscreen, test_paint_ms=paint)
 
 
 def rehearse(root):
@@ -61,24 +115,12 @@ def rehearse(root):
             require(row.get('stream_ready') and row.get('pictures'), label+' cold recorder')
             if kind != 'chrome':
                 require(row.get('heading_count') == (2 if kind == 'split' else 1), label+' wrong pane count')
-            if kind == 'delay' and row['outcome'] == 'ok':
-                window, paint = [row['events_ms'][k] for k in ('window', 'paint')]
-                frame = 1000/(row['screen_hz'] or 60)
-                gap = row['first_gap_ms']
-                require(abs(gap-row['first_picture_ms']+row['last_no_window_ms']) <= 1,label+' wrong first gap')
-                error = row['word_ms']-paint
-                bound = 2*frame + max(0, row['word_delivery_ms'])
-                row.update(test_window_ms=window, test_paint_ms=paint, error_ms=error, allowed_ms=bound,
-                           first_gap_ms=gap)
-                require(abs(row['window_ms']-window) <= 2*frame, label+' late window detection')
-                require(0 <= gap <= 3*frame, label+' late first picture')
-                require(abs(error) <= bound, label+' missed paint')
-                require(0 <= paint-window-delay <= 2*frame, label+' test app painted late')
-                prior = row['previous_picture_ms']
-                require(row['earliest_ms'] == prior and row['latest_ms'] == row['word_ms'], label+' bad bounds')
-                require(prior is not None and row['first_picture_ms'] <= prior <= paint+1
-                        and abs(row['word_ms'] - prior - row['word_step_ms']) <= 1, label+' bad bracket')
-                print(label, 'first gap %.1f ms, error %.1f ms, limit %.1f ms' % (gap, error, bound), flush=True)
+            if kind == 'delay':
+                result = known_answer(row)
+                row.update(result)
+                for reason in result['failures']:
+                    require(False, label+' '+reason)
+                print(label, result, flush=True)
         save()
         return row
 
@@ -96,8 +138,8 @@ def rehearse(root):
             require(False, kind+' no footprint')
             continue
         delta = sample['memory_mb']-baseline['memory_mb']
-        sample.update(expected_delta_mb=expected, error_mb=delta-expected, allowed_mb=20)
-        require(abs(delta-expected) <= 20, kind+' footprint')
+        sample.update(expected_delta_mb=expected, error_mb=delta-expected, allowed_mb=MAX_MEMORY_ERROR_MB)
+        require(abs(delta-expected) <= MAX_MEMORY_ERROR_MB, kind+' footprint')
         if kind == 'helper':
             require(sample['processes'] > baseline['processes'], 'helper missing')
             idle = sample.get('events_ms', {}).get('helper_idle')

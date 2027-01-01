@@ -8,12 +8,34 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import check_recorder
+import report
 import lib
 import prepare
 import rounds
 
 
 class Inputs(unittest.TestCase):
+    def test_known_answers(self):
+        def sample(prior=314, latest=330, delay=200, first=143):
+            early = 90 if prior is None else prior
+            return dict(outcome='ok', delay_ms=delay, events_ms=dict(onscreen=100,paint=100+delay),
+                        screen_hz=60, word_ms=latest, earliest_ms=early, latest_ms=latest,
+                        word_step_ms=latest-early, last_no_window_ms=90, window_ms=105,
+                        first_picture_ms=first, first_gap_ms=first-90, previous_picture_ms=prior,
+                        word_delivery_ms=500)
+        for good in (sample(),sample(305,320),sample(None,150,50,150)):
+            self.assertEqual(check_recorder.known_answer(good)['failures'],[])
+        for bad in (sample(330,360),sample(252,270),sample(334,338),sample(145,320),
+                    sample(None,310,200,310),sample(first=260),dict(sample(),last_no_window_ms=106)):
+            with self.subTest(row=bad):
+                self.assertTrue(check_recorder.known_answer(bad)['failures'])
+
+    def test_no_rounding_at_thresholds(self):
+        for key, ours, theirs in [('word_ms',200.49,249.51),('memory_mb',80.04,99.96)]:
+            self.assertEqual(report.verdict(key,report.spread([ours]),report.spread([theirs])),'tie')
+            self.assertEqual(report.verdict(key,report.spread([theirs]),report.spread([ours])),'tie')
+
     def test_host(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(SystemExit):
