@@ -262,6 +262,14 @@ class Plan(unittest.TestCase):
         pair[0]['missing']['five']['vscode-source']='unavailable'
         self.assertEqual(check(),('win',False))
 
+    def test_exact_refresh_limits(self):
+        for key,low,high,ms,rate in [('still_share',16,46,1,600),('standstill_ms',4,10,1000,120)]:
+            for offset in (-1,0,1):
+                with self.subTest(metric=key,offset=offset):
+                    a,b = report.spread([low*ms/rate]),report.spread([(high+offset)*ms/rate])
+                    self.assertEqual(report.verdict(key,a,b),'tie' if offset<0 else 'win')
+                    self.assertEqual(report.verdict(key,b,a),'tie' if offset<0 else 'loss')
+
     def test_scroll_verdict(self):
         d = dict(summary={'five':{'ours':dict(still_share=report.spread([.02]),empty_share=report.spread([.01]),scroll_distance_lines=report.spread([20])),
                                   'a':dict(still_share=report.spread([.08]),scroll_distance_lines=report.spread([20]))}},scroll=True,calibrated=True)

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 import plistlib
 import subprocess
@@ -246,6 +247,34 @@ class Diary(unittest.TestCase):
                 self.assertEqual(exe.name, 'standin')
                 self.assertIn(exe.relative_to(root).parts[0], diary.STANDINS)
 
+    def test_report_uses_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            local.save(root/'ready.json',dict(recipe='abc',commit='abc'))
+            data = measurements()
+            local.collect(data,sample,lambda:None)
+            path = root/'diary.json'
+            local.save(path,data)
+            steps.mark(root,'diary')
+            def show(p):
+                return subprocess.run([sys.executable,'-B',report.__file__,p],text=True,capture_output=True)
+            self.assertIn('Plant diary',show(path).stdout)
+            other = root/'changed'
+            local.save(other,dict(data,started='wrong'))
+            for case in ('linked','changed','missing marker'):
+                with self.subTest(case=case):
+                    path.unlink()
+                    if case=='linked':
+                        path.symlink_to(other)
+                    elif case=='changed':
+                        path.write_bytes(other.read_bytes())
+                    else:
+                        local.save(path,data)
+                        (root/'steps/diary').unlink()
+                    bad = show(path)
+                    self.assertNotEqual(bad.returncode,0)
+                    self.assertEqual(bad.stdout,'')
+
     def test_result_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -326,6 +355,11 @@ class Diary(unittest.TestCase):
                 steps.checkpoint(root,'diary',resume=True,count=10)
             self.assertFalse((root/'steps/diary').exists())
 
+    def test_diary_before_scroll(self):
+        commands = [line.split('run ')[1].split(' --')[0] for line in (Path(lib.HERE)/'night.sh').read_text().splitlines()
+                    if line.startswith(('run measure','ROUNDS=10 run','run windows'))]
+        self.assertEqual(commands,['measure open-1','measure open-2','measure diary','measure scroll','windows'])
+
     def test_night(self):
         # Run the actual shell gates. No real runner, registration service or
         # app is reachable from this temporary script folder.
@@ -398,6 +432,12 @@ if __name__ == '__main__':
             self.assertEqual(local.load(root/'diary.json'), data)
             self.assertEqual((root/'open-2.json').read_bytes(), unchanged)
             self.assertIn('turns by position',finished.stdout)
+            with (root/'open-2.json').open('ab') as out:
+                out.write(b' ')
+            bad = subprocess.run([sys.executable,'-B',report.__file__,root],text=True,capture_output=True)
+            self.assertNotEqual(bad.returncode,0)
+            self.assertIn('open-2',bad.stderr)
+            self.assertEqual(bad.stdout,'')
             (root/'open-2.json').unlink()
             broken = night(16)
             self.assertIn('STOPPED',broken.stdout)

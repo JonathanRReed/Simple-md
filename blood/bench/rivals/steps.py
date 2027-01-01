@@ -11,7 +11,7 @@ import diary
 import lib
 import rounds
 
-SETS = ('open-1', 'open-2', 'scroll', 'diary')
+SETS = ('open-1', 'open-2', 'diary', 'scroll')
 
 
 def read(path):
