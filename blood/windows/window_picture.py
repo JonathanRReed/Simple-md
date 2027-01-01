@@ -62,6 +62,7 @@ def whole(window):
     return image.crop((left-x, top-y, edge-x, foot-y))
 
 
+ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # sizes below are real pixels
 # Windows' own scaling, so the title bar and the menus grow with the page. Steps above the recommended size.
 ctypes.windll.user32.SystemParametersInfoW(SPI_SETLOGICALDPIOVERRIDE, 4, None, 1)
 time.sleep(3)
