@@ -310,6 +310,11 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             // Never turn a bound name into a link or picture path.
             if key=="href" || key=="src" || key=="img" || key=="icon" { key=""; continue }
             value=property_text(values,raw)
+            if r.name=="Code" && key=="code" && c.file=="" && c.excerpt=="" {
+                c.excerpt=value.clone()
+                // Fall back to the ordinary unavailable component label.
+                if c.excerpt=="" { c.preview="" }
+            }
         } else if mark.kind=="attribute" {
             key=std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()
             if key!="addedVersion" { version_only=false }
@@ -408,7 +413,8 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 if c.hint!="" { c.hint.push(" · ") }
                 c.hint.push(value)
             }
-            if (key=="version" && r.name=="Since") || key=="name" || (key=="packages" && r.name=="InstallPackages") || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
+            if r.name=="\u{24}Show" && key=="if" { c.preview=branch_caption(value) }
+            if ((key=="version" || key=="v" || key=="pkg") && r.name=="Since") || key=="name" || (key=="packages" && r.name=="InstallPackages") || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
                 if c.hint!="" { c.hint.push(" · ") }
                 c.hint.push(value)
             }

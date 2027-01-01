@@ -272,3 +272,41 @@ test "MDX property lists accept either literal attribute and two complete levels
         }
     }
 }
+
+test "MDX reader shows the Since version and optional package" {
+    for expand in [false,true] {
+        assert page_words("<Since v=\"5.7.0\" />",expand)?.contains("Since · 5.7.0")
+        let s=page_words("<Since pkg='@astrojs/node' v='9.0.0' />",expand)?
+        assert s.contains("Since") && s.contains("@astrojs/node") && s.contains("9.0.0")
+    }
+}
+
+test "MDX reader shows the dollar Show condition before its contents" {
+    for expand in [false,true] {
+        let s=page_words("<\u{24}Show if=\"billing:all\">Billing details</\u{24}Show>",expand)?
+        assert s.find("When billing:all")?<s.find("Billing details")?
+    }
+}
+
+test "MDX reader marks unresolved code without running it" {
+    for expand in [false,true] {
+        for expr in ["exampleCode","load()"] {
+            let s=page_words("<Code code={$expr} />",expand)?
+            assert s.contains("Code unavailable") && !s.contains(expr)
+        }
+    }
+}
+
+test "MDX reader shows code from a local constant" {
+    let raw="export const exampleCode = `print(42)`\n\n<Code code={exampleCode} />"
+    let s=page_words(raw,false)?
+    assert s.contains("print(42)") && !s.contains("unavailable")
+}
+
+test "MDX reader keeps all union members and the final description" {
+    for union in ["string | number | null","A | B | C | D"] {
+        let raw="| Name | Type | Description |\n| --- | --- | --- |\n| onLoad | (key: $union) => void | Called **once** per page |"
+        let s=page_words(raw,false)?
+        assert s.contains("(key: $union) => void") && s.contains("Called once per page")
+    }
+}
