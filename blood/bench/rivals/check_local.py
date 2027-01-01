@@ -242,11 +242,11 @@ class Local(unittest.TestCase):
             new.write_text('new')
             intervals = [(start,time.time_ns())]
             after = {'zed': homes.snapshot(home, 'zed')}
-            homes.remove_new(home, 'zed', {}, after)
+            homes.remove_new(home, 'zed', {}, after,guard=lambda:None)
             self.assertTrue(new.exists())
-            homes.remove_new(home, 'zed', before, after)
+            homes.remove_new(home, 'zed', before, after,guard=lambda:None)
             self.assertTrue(new.exists())
-            homes.remove_new(home, 'zed', before, after, intervals)
+            homes.remove_new(home, 'zed', before, after, intervals,guard=lambda:None)
             self.assertTrue(old.exists())
             self.assertFalse(new.exists())
             start = time.time_ns()
@@ -256,10 +256,84 @@ class Local(unittest.TestCase):
             old.write_text('later')
             late = folder/'later'
             late.write_text('late')
-            homes.remove_new(home, 'zed', {'zed': {}}, after, intervals)
+            homes.remove_new(home, 'zed', {'zed': {}}, after, intervals,guard=lambda:None)
             self.assertTrue(old.exists() and late.exists())
             self.assertFalse(new.exists())
             self.assertTrue(folder.exists())
+
+    def test_cleanup_requires_quiet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            home = root/'home'
+            path = home/homes.RECENT_ALL
+            path.parent.mkdir(parents=True)
+            path.write_text('baseline')
+            kept = homes.Kept(home, root/'back')
+            guard = local.QuietGuard()
+            start = time.time_ns()
+            path.write_text('owner')
+            interval = (start,time.time_ns()+local.LATE)
+            with patch.object(local,'quiet',side_effect=local.Pause('input')):
+                with self.assertRaises(local.UnsafeCleanup):
+                    kept.restore(0,app='zettlr',interval=interval,guard=guard)
+            self.assertEqual(path.read_text(),'owner')
+            bundle = root/'A.app'
+            bundle.mkdir()
+            new = home/'Library/Caches/com.zettlr.app'
+            new.mkdir(parents=True)
+            state = {'zettlr':homes.snapshot(home,'zettlr')}
+            with patch.object(local,'quiet',return_value=99999), patch.object(subprocess,'run') as run:
+                with self.assertRaises(local.UnsafeCleanup):
+                    homes.withdraw(bundle,root=root,guard=guard)
+                with self.assertRaises(local.UnsafeCleanup):
+                    homes.clean_piece(home,{'zettlr':{}},state,{'zettlr':[interval]},guard=guard)
+                run.assert_not_called()
+                self.assertTrue(new.exists())
+                guard = local.QuietGuard()
+                with patch.object(time,'time_ns',return_value=time.time_ns()+3_000_000_000):
+                    with self.assertRaises(local.UnsafeCleanup): guard()
+                guard = local.QuietGuard()
+                with self.assertRaises(local.UnsafeCleanup):
+                    guard.interval(dict(app_start_ns=guard.wall,app_end_ns=guard.wall+5_000_000_000,app_runtime_ns=100))
+                guard = local.QuietGuard()
+                with patch.object(local,'quiet',return_value=901), patch.object(time,'time_ns',return_value=guard.wall+920_000_000_000), patch.object(time,'monotonic_ns',return_value=guard.mono+920_000_000_000):
+                    with self.assertRaises(local.UnsafeCleanup): guard()
+
+    def test_receipt_is_bounded(self):
+        with patch.object(local, 'quiet',return_value=5000):
+            guard = local.QuietGuard()
+            end = guard.wall + 6_000_000_000
+            with patch.object(time,'time_ns',return_value=end),patch.object(time,'monotonic_ns',return_value=guard.mono+6_000_000_000):
+                row = dict(app_start_ns=guard.wall,app_end_ns=end,app_runtime_ns=6_000_000_000)
+                self.assertEqual(guard.interval(row),[guard.wall,end+8_000_000_000])
+                with self.assertRaises(local.UnsafeCleanup):
+                    guard.interval(dict(row,app_runtime_ns=3_000_000_000))
+
+    def test_service_retry_does_not_extend_delete_interval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()/'home'
+            recent = home/homes.RECENT_ALL
+            other = home/'Library/Preferences/md.obsidian.plist'
+            for file in (recent,other):
+                file.parent.mkdir(parents=True,exist_ok=True)
+                file.write_text('baseline')
+            kept = homes.Kept(home,home.parent/'back')
+            end = time.time_ns()-20_000_000_000
+            interval = [end-1_000_000_000,end+local.LATE]
+            for file in (recent,other): file.write_text('late')
+            guard = Mock()
+            launches = {'zettlr':[interval]}
+            with patch.object(time,'sleep'), patch('builtins.print') as notice:
+                kept.retry(launches,guard)
+                self.assertTrue(notice.called)
+            self.assertEqual(recent.read_text(),'baseline')
+            self.assertEqual(other.read_text(),'late')
+            self.assertEqual(guard.call_count,1)
+            self.assertEqual(launches['zettlr'][0][1],end+8_000_000_000)
+            new = home/'Library/Caches/com.zettlr.app'
+            new.mkdir(parents=True)
+            homes.clean_piece(home,{'zettlr':{}},{'zettlr':homes.snapshot(home,'zettlr')},launches,guard=guard)
+            self.assertTrue(new.exists())
 
     def test_late_writes_are_put_back(self):
         # macOS writes the recent lists shortly after the app is gone. Later writes are the owner's.
@@ -274,7 +348,7 @@ class Local(unittest.TestCase):
                     end = time.time_ns()-int(30e9)
                     path.write_text('late')
                     os.utime(path, ns=(end+late*10**9,)*2)
-                    _, left = kept.restore(0, app='zettlr', interval=[end-10**9, end+local.LATE])
+                    _, left = kept.restore(0, guard=lambda:None, app='zettlr', interval=[end-10**9, end+local.LATE])
                     self.assertEqual((path.read_text() == 'before', left), (back, [] if back else [name]))
 
     def test_piece_cleanup(self):
@@ -308,7 +382,7 @@ class Local(unittest.TestCase):
             late = cache/'after'
             late.write_text('mine')
             windows = {'zettlr': [(start,end)]}
-            homes.clean_piece(home,before,state(),windows)
+            homes.clean_piece(home,before,state(),windows,guard=lambda:None)
             self.assertFalse(created.exists())
             for path in (owner,early,foreign,changed,late):
                 self.assertEqual(path.read_text(),'mine')
@@ -344,21 +418,84 @@ class Local(unittest.TestCase):
             path.write_bytes(plistlib.dumps({}))
             after = {'zettlr':homes.snapshot(home,'zettlr')}
             launches = {'zettlr':[(start,time.time_ns())]}
-            homes.clean_piece(home,after,after,launches)
+            homes.clean_piece(home,after,after,launches,guard=lambda:None)
             self.assertTrue(path.exists())
             run.assert_not_called()
-            homes.clean_piece(home,{'zettlr':{}},after,launches)
+            homes.clean_piece(home,{'zettlr':{}},after,launches,guard=lambda:None)
             self.assertFalse(path.exists())
             run.assert_not_called()  # Never delete an entire preferences domain.
+
+    def test_indirect_paths(self):
+        for component in ('.','vscode','vscode/kept-small','vscode/kept-small/h',
+                          'vscode/kept-small/h/notes','vscode/kept-small/h/notes/small',
+                          'vscode/kept-small/h/notes/small/note.md'):
+            with self.subTest(path=component), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                root = base/'run'
+                path = root/component
+                path.parent.mkdir(parents=True,exist_ok=True)
+                foreign = base/'foreign'
+                foreign.mkdir()
+                note = foreign/'note.md'
+                note.write_text('owner')
+                path.symlink_to(note if path.name=='note.md' else foreign)
+                with patch.object(lib,'RUN',str(root)), patch.object(lib,'KEEP',True), self.assertRaises(ValueError):
+                    with lib.profile('vscode','small','overwrite'):
+                        self.fail('linked path accepted')
+                self.assertEqual(note.read_text(),'owner')
+                self.assertEqual(list(foreign.iterdir()),[note])
+                self.assertTrue(path.is_symlink())
+
+    def test_withdraw_link(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess,'run') as run:
+            root = Path(tmp).resolve()/'run'
+            root.mkdir()
+            outside = root.parent/'elsewhere'
+            (outside/'A.app/Contents/PlugIns/P.appex').mkdir(parents=True)
+            (root/'app').symlink_to(outside)
+            with patch.object(lib,'RUN',str(root)), self.assertRaises(ValueError):
+                homes.withdraw(root/'app/A.app')
+            run.assert_not_called()
 
     def test_withdraw(self):
         with tempfile.TemporaryDirectory() as d, patch.object(subprocess, 'run') as run:
             app = Path(d, 'A.app')
             part = app/'Contents/PlugIns/P.appex'
             part.mkdir(parents=True)
-            homes.withdraw(app)
+            helper = app/'Contents/Frameworks/Code Helper.app'
+            plugin = helper.with_name('Code Helper (Plugin).app')
+            for bundle in (helper,plugin): bundle.mkdir(parents=True)
+            (app/'Contents/Frameworks/Other.app').symlink_to(Path(d))
+            guard = Mock()
+            homes.withdraw(app, root=d, guard=guard)
+            self.assertEqual(guard.call_count,4)
             self.assertEqual([c.args[0] for c in run.call_args_list],
-                             [['pluginkit', '-r', part], [homes.REGISTER, '-u', app]])
+                             [['pluginkit', '-r', part], [homes.REGISTER, '-u', plugin],
+                              [homes.REGISTER,'-u',helper], [homes.REGISTER, '-u', app]])
+
+    def test_declared_containers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            app = home/'MarkEdit.app'
+            ident = homes.IDS['markedit']
+            ext = ident+'.quicklook-extension'
+            group = 'group.'+ident
+            for path,key in ((app,ident),(app/'Contents/PlugIns/Q.appex',ext)):
+                (path/'Contents').mkdir(parents=True)
+                (path/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier=key)))
+            with patch.object(subprocess,'check_output',return_value=plistlib.dumps(
+                    {'com.apple.security.application-groups':[group]})):
+                allowed = {'markedit':homes.protected(home,'markedit',app)}
+            names = [str(home/'Library/Containers'/key) for key in (ident,ext)]
+            names.append(str(home/'Library/Group Containers'/group))
+            self.assertCountEqual(allowed['markedit'],names)
+            before = {'markedit':{n:['name',0,1] for n in names}}
+            after = {'markedit':{n:['name',0,2] for n in names}}
+            for n in names: after['markedit'][n+'/file'] = ['file',1]
+            self.assertEqual(homes.unexplained(home,before,after,{},allowed),[])
+            after['markedit'][names[1]+'.other'] = ['name',0,2]
+            self.assertEqual(homes.unexplained(home,before,after,{},allowed),
+                             [('new','markedit',names[1]+'.other')])
 
     def test_put_back(self):
         with tempfile.TemporaryDirectory() as d:
@@ -369,15 +506,15 @@ class Local(unittest.TestCase):
                 path.write_text('mine')
             before = {'obsidian': homes.snapshot(home, 'obsidian')}
             kept = homes.Kept(home, copies)
-            self.assertEqual(kept.restore(0), ([], []))
+            self.assertEqual(kept.restore(0,guard=lambda:None), ([], []))
             for change in (lambda p: p.write_text('changed'), lambda p: p.unlink()):
                 change(lists[0])
-                self.assertEqual(kept.restore(0), ([homes.RECENT+'md.obsidian.sfl4'], []))
+                self.assertEqual(kept.restore(0,guard=lambda:None), ([homes.RECENT+'md.obsidian.sfl4'], []))
                 self.assertEqual([p.read_text() for p in lists], ['mine', 'mine'])
                 self.assertEqual(list(homes.differences(before, {'obsidian': homes.snapshot(home, 'obsidian')})), [])
             with patch.object(subprocess, 'run'):  # Something keeps writing.
                 lists[0].write_text('changed')
-                self.assertEqual(kept.restore(0)[1], [homes.RECENT+'md.obsidian.sfl4'])
+                self.assertEqual(kept.restore(0,guard=lambda:None)[1], [homes.RECENT+'md.obsidian.sfl4'])
 
     def test_private_files(self):
         home, own = Path('/Users/a'), Path('/Users/a/.t3/run')

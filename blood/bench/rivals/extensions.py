@@ -43,7 +43,7 @@ def main():
         lib.PROGRAM[app] = apps[app]['executable']
         row = rounds.launch(app, 'small', 'word', 0, 'picture', text)
         during = seen(home)
-        homes.withdraw(Path(lib.bundle(app)))
+        homes.withdraw(Path(lib.bundle(app)), guard=lib.require_runner)
         after = []
         for wait in (3, 30):
             time.sleep(wait)

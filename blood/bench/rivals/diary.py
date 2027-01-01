@@ -56,10 +56,10 @@ def checked(path):
     return dict(info, name='SimpleMD', sha256=exe, asar_sha256=asar, source='isolated film copy')
 
 
-def withdraw(directory):
+def withdraw(directory, *, guard=None):
     path = directory/'compare'/NAME
     check_copy(path)
-    homes.withdraw(path)
+    homes.withdraw(path, root=directory, guard=guard)
 
 
 def hosted():

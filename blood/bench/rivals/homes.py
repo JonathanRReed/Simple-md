@@ -3,6 +3,8 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import plistlib
+import lib
 import stat
 import subprocess
 import tempfile
@@ -45,7 +47,7 @@ class Kept:
         return [n for n, digest in self.hashes.items()
                 if (self.home/n).resolve() != self.home/n or not (self.home/n).is_file() or verify(self.home/n) != digest]
 
-    def restore(self, wait=1.5, *, app=None, interval=None):
+    def restore(self, wait=1.5, *, guard, app=None, interval=None):
         """Put back what differs. The services that own these files may write once more, so look again later."""
         touched = set()
         for _ in range(4):
@@ -58,13 +60,42 @@ class Kept:
                             or not path.is_file() or path.stat().st_nlink != 1
                             or not during(path.stat().st_mtime_ns, [interval])):
                         continue
+                guard()
+                if interval is not None and (path.resolve() != path or not path.is_file()
+                        or path.stat().st_nlink != 1 or not during(path.stat().st_mtime_ns, [interval])):
+                    continue
                 touched.add(name)
-                subprocess.run(['cp', '-p', self.folder/name, self.home/name], check=True, capture_output=True)
+                self._put_back(name)
             if touched:
                 time.sleep(wait)
             if not self.wrong():
                 break
         return sorted(touched), self.wrong()
+
+
+    def _put_back(self, name):
+        try:
+            subprocess.run(['cp', '-p', self.folder/name, self.home/name], check=True, capture_output=True)
+        except (OSError, subprocess.CalledProcessError):
+            print('Pending restore', name)  # The end-of-piece comparison decides.
+
+    def retry(self, launches, guard):
+        # This is a separate repair of backed-up service files only. Never
+        # widen the launch intervals used for file removal.
+        for name in self.wrong():
+            path = self.home/name
+            if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+                continue
+            stamp = path.stat().st_mtime_ns
+            if not any((name == RECENT_ALL or name in roots(app)) and
+                       any(start <= stamp <= time.time_ns() for start, _ in spans)
+                       for app,spans in launches.items()):
+                continue
+            print('Retrying late system write', name)
+            guard()
+            if path.resolve() == path and path.is_file() and path.stat().st_nlink == 1 and path.stat().st_mtime_ns == stamp:
+                self._put_back(name)
+        return self.wrong()
 
 
 def changeable(home):
@@ -158,7 +189,7 @@ def snapshot(home, app):
         if path.parent.resolve() != path.parent:
             files[str(path)] = ['indirect']
         else:
-            visit(path, app == 'release' or name in PRIVATE)
+            visit(path, app == 'release' or name in PRIVATE or name.startswith('Library/Containers/'))
     for folder in ([Path('/Applications'), home/'Applications'] if home == Path.home() else [home/'Applications']):
         visit(folder/SOURCE[app], True)
     return files
@@ -211,12 +242,64 @@ def state(home):
     return result
 
 
-def withdraw(app):
-    """Take an app's Finder previews and its registration out again. The app itself stays where it is."""
-    # Both fail if there was nothing to take out. The comparison of the states afterwards is the proof.
-    for extension in sorted((app/'Contents/PlugIns').glob('*.appex')):
-        subprocess.run(['pluginkit', '-r', extension], capture_output=True, timeout=30)
-    subprocess.run([REGISTER, '-u', app], capture_output=True, timeout=60)
+def bundles(app):
+    """Visit real nested bundles by full path, never the targets of links."""
+    yield app
+    for parent, dirs, _ in os.walk(app, followlinks=False):
+        for name in sorted(dirs):
+            path = Path(parent)/name
+            if path.suffix in ('.app','.appex') and not path.is_symlink():
+                yield path
+
+
+def protected(home, app, bundle):
+    """Exact container names declared by the measured copy and its extensions."""
+    result = set()
+    main = IDS[app]
+    for path in bundles(bundle):
+        if path != bundle and path.suffix != '.appex':
+            continue
+        info = path/'Contents/Info.plist'
+        if not info.is_file() or info.resolve() != info:
+            continue
+        ident = plistlib.loads(info.read_bytes()).get('CFBundleIdentifier','')
+        if path == bundle and ident != main:
+            raise ValueError('Wrong main bundle identifier')
+        if path != bundle and not ident.startswith(main+'.'):
+            continue
+        if not ident or Path(ident).name != ident:
+            raise ValueError('Invalid container identifier')
+        result.add(str(home/'Library/Containers'/ident))
+        output = subprocess.check_output(['codesign','-d','--xml','--entitlements','-',path],
+                                         stderr=subprocess.DEVNULL, timeout=10)
+        entitlements = plistlib.loads(output) if output else {}
+        for group in entitlements.get('com.apple.security.application-groups', []):
+            if not group or Path(group).name != group or group in ('.','..'):
+                raise ValueError('Invalid group identifier')
+            result.add(str(home/'Library/Group Containers'/group))
+    return sorted(result)
+
+
+def withdraw(app, *, guard=None, root=None):
+    if not root and not lib.RUN:
+        raise ValueError('No prepared folder')
+    root = lib.prepared(root or lib.RUN)
+    app = lib.direct_directory(app,root)
+    if app.suffix != '.app' or not app.is_dir() or app == root:
+        raise ValueError('Expected a direct app bundle in the prepared folder')
+    if guard is None:
+        # The preparation wrapper also calls withdraw before the first piece.
+        from local import QuietGuard
+        guard = QuietGuard()
+    # Finder plug-ins first, then helpers, then the top-level app. The next
+    # inventory checks the result, including already-absent registrations.
+    for path in sorted(bundles(app),key=lambda p:(p.suffix != '.appex',-len(p.parts),str(p))):
+        guard()
+        lib.direct_directory(path,root)
+        if path.suffix == '.appex':
+            subprocess.run(['pluginkit', '-r', path], capture_output=True, timeout=30)
+        else:
+            subprocess.run([REGISTER, '-u', path], capture_output=True, timeout=60)
 
 
 def plain(item):
@@ -232,7 +315,7 @@ def differences(before, after):
                 yield ('new' if key not in old else 'missing' if key not in new else 'changed'), app, key
 
 
-def remove_new(home, app, before, after, intervals=()):
+def remove_new(home, app, before, after, intervals=(), *, guard):
     # Only what a run added and nobody edited since. A newly arrived child prevents rmdir.
     if not intervals or app not in before or not after.get(app) or app == 'release':
         return
@@ -249,6 +332,9 @@ def remove_new(home, app, before, after, intervals=()):
         path = Path(name)
         if not any(path == p or p in path.parents for p in allowed):
             continue
+        if path.parent.resolve() != path.parent:
+            continue
+        guard()
         if path.parent.resolve() != path.parent:
             continue
         try:
@@ -279,24 +365,30 @@ def created_during(path, intervals):
     return during(born, intervals) and during(s.st_mtime_ns, intervals)
 
 
-def clean_piece(home, before, after, launches):
+def clean_piece(home, before, after, launches, *, guard):
     for app, intervals in launches.items():
         if app not in before or app not in IDS or app == 'release':
             continue
-        remove_new(home,app,before,after,intervals)
+        remove_new(home,app,before,after,intervals,guard=guard)
 
 
-def unexplained(home, before, after, launches):
+def unexplained(home, before, after, launches, containers=None):
     wrong = []
+    retained = set()
     for change, app, name in differences(before, after):
         old, new = before.get(app, {}).get(name), after.get(app, {}).get(name)
         if old and new and old[0] == new[0] == 'dir' and old[3] == new[3]:
             continue  # Adding and removing a child changes the directory timestamp.
-        if change == 'new' and app in launches and app in IDS:
-            container = home/'Library/Containers'/IDS[app]
+        if app in IDS and change in ('new','changed'):
             path = Path(name)
-            if (path == container or container in path.parents) and created_during(path, launches[app]):
-                print('Protected container retained', path)
+            allowed = (containers or {}).get(app, [])
+            if app in launches:
+                allowed = [*allowed, str(home/'Library/Containers'/IDS[app])]
+            container = next((p for p in allowed if path == Path(p) or Path(p) in path.parents), None)
+            if container:
+                if container not in retained:
+                    print('Protected container retained',container)
+                    retained.add(container)
                 continue
         wrong.append((change,app,name))
     return wrong

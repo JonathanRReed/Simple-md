@@ -23,7 +23,7 @@ KINDS = ('small', 'five')
 
 
 def save(path, value):
-    temporary = path.with_suffix('.new')
+    temporary = lib.direct_file(path.with_suffix('.new'), path.parent)
     temporary.write_text(json.dumps(value, indent=2)+'\n')
     temporary.replace(path)
 
@@ -33,10 +33,12 @@ def load(path):
 
 
 def configure(directory):
+    directory = lib.direct_directory(directory)
     lib.RUN = prepare.RUN = rounds.RUN = str(directory)
     lib.COPIES['ours'] = directory/'ours'/lib.SOURCE['ours']
     lib.KEEP = True
     diary.configure()
+    lib.prepared(directory)
 
 
 def recipe():
@@ -67,6 +69,7 @@ def unpack(directory, artifact, app, info):
 
 
 def prepare_local(directory, artifact, rehearsal=False):
+    lib.prepared(directory)
     report = load(artifact/'apart.json')
     if report['recipe'] != recipe():
         raise SystemExit('Run the home folder check with this version of the scripts')
@@ -118,7 +121,7 @@ def quiet(deadline):
         raise Pause('time limit')
     for limit in (.14, 2):  # A busy moment gets one longer try.
         try:
-            result = subprocess.run([QUIET], stdout=subprocess.DEVNULL, timeout=limit)
+            result = subprocess.run([QUIET], stdout=subprocess.PIPE, timeout=limit)
             break
         except OSError:
             raise Pause('idle check unavailable')
@@ -128,6 +131,49 @@ def quiet(deadline):
         raise Pause('idle check too slow')
     if result.returncode:
         raise Pause('Mac in use, locked or asleep')
+    try:
+        return float(result.stdout.split()[1])
+    except (AttributeError, IndexError, TypeError, ValueError):
+        raise Pause('Unreadable idle check')
+
+
+class UnsafeCleanup(RuntimeError):
+    pass
+
+
+class QuietGuard:
+    # One continuous idle period must cover every launch in the piece.
+    # A later quiet check must never undo an earlier refusal.
+    def __init__(self):
+        self.wall = time.time_ns()
+        self.mono = time.monotonic_ns()
+        self.failure = None
+
+    def refuse(self, reason):
+        self.failure = str(reason)
+        raise UnsafeCleanup(self.failure)
+
+    def __call__(self):
+        if self.failure:
+            raise UnsafeCleanup(self.failure)
+        try:
+            idle = quiet(float('inf'))
+        except Pause as error:
+            self.refuse(error)
+        elapsed = time.monotonic_ns()-self.mono
+        if abs(time.time_ns()-self.wall-elapsed) > 2_000_000_000:
+            self.refuse('Clock changed or Mac slept during measurements')
+        if not idle >= elapsed/1e9 + 1:  # quiet prints whole seconds
+            self.refuse('Input since the start of this piece')
+
+    def interval(self,row):
+        self()
+        start, end = row['app_start_ns'], row['app_end_ns']
+        runtime = row.get('app_runtime_ns')
+        if (runtime is None or not self.wall <= start <= end <= time.time_ns() or
+                abs((end-start)-runtime) > 2_000_000_000):
+            self.refuse('Unverified launch duration or Mac slept')
+        return [start,end+LATE]
 
 
 def plan(apps, scroll, part='all'):
@@ -268,6 +314,7 @@ def running(apps=None):
 
 
 def run(directory, shipping, minutes, copies, only=(), previews=False, part='all'):
+    lib.prepared(directory)
     deadline = time.monotonic() + minutes*60
     ready = load(directory/'ready.json')
     if ready['recipe'] != recipe():
@@ -353,6 +400,8 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         raise SystemExit('No eligible apps')
     os.environ['LOCAL_MEASURE'] = 'quiet'
     home = Path.home()
+    containers = {app: homes.protected(home,app,path) for app in homes.IDS
+                  if app != 'release' and (path := Path(lib.bundle(app))).is_dir()}
     previous = directory/'after.json'
     old = load(previous if previous.exists() else directory/'before.json')
     before = homes.state(home)
@@ -361,7 +410,8 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
     save(directory/'before.json', before)
     kept = homes.Kept(home, copies/datetime.now().strftime('%b%d-%H%M%S-%f'))
     launches = {}
-    data.setdefault('pieces', []).append(dict(launches=launches))
+    guard = QuietGuard()
+    data.setdefault('pieces', []).append(dict(launches=launches, containers=containers))
     active = directory/'piece-active'
     active.touch(exist_ok=False)
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
@@ -373,12 +423,14 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         def record(row):
             nonlocal interval
             if base in homes.IDS and 'app_start_ns' in row and 'app_end_ns' in row:
-                interval = [row['app_start_ns'], row['app_end_ns']+LATE]
+                interval = guard.interval(row)
                 launches.setdefault(base, []).append(interval)
                 data['attempted'] = sorted(set(data.get('attempted', [])) | {base})
 
         try:
             quiet(deadline)
+            if launches:
+                kept.retry(launches,guard)
             look = app != 'control' and mode == 'word' and not any(
                 r['app'] == app and r['kind'] == kind and r['mode'] == mode for r in data['runs'])
             launch = diary.launch if is_diary else rounds.launch
@@ -391,14 +443,12 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             return dict(outcome='measurement failed', why=type(e).__name__)
         finally:
-            touched, left = kept.restore(app=base, interval=interval)
+            touched, left = kept.restore(app=base, interval=interval, guard=guard)
             for name in touched:
                 data.setdefault('put_back', {}).setdefault(app, {}).setdefault(name, 0)
                 data['put_back'][app][name] += 1
             if left:
-                data['not_put_back'] = left
-                save(result, data)
-                raise SystemExit('Could not put back '+', '.join(left))
+                print('Pending service files', *left)
 
     try:
         quiet(deadline)
@@ -415,23 +465,35 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         if is_diary and not data['summary']:
             raise SystemExit('Diary set not complete')
     except Pause as e:
+        if launches and str(e) != 'time limit':
+            guard.failure = str(e)
         print('Paused,', e)
     finally:
         save(result, data)
-        for app in launches:
-            if 'registered '+str(lib.bundle(app)) in before.get(app, {}):
-                continue
-            if app == 'compare':
-                diary.withdraw(directory)
-            else:
-                homes.withdraw(Path(lib.bundle(app)))
-        time.sleep(3)
-        after = homes.state(home)
-        homes.clean_piece(home, before, after, launches)
+        try:
+            if guard.failure:
+                raise UnsafeCleanup(guard.failure)
+            for app in launches:
+                if 'registered '+str(lib.bundle(app)) in before.get(app, {}):
+                    continue
+                if app == 'compare':
+                    diary.withdraw(directory,guard=guard)
+                else:
+                    homes.withdraw(Path(lib.bundle(app)),guard=guard)
+            time.sleep(3)
+            kept.retry(launches,guard)
+            after = homes.state(home)
+            homes.clean_piece(home, before, after, launches, guard=guard)
+        except UnsafeCleanup as error:
+            print('Cleanup refused', error)
         current = compare(directory, before)
-        wrong = unexpected(before, current, launches)
+        wrong = homes.unexplained(home,before,current,launches,containers)
         foreign = is_diary and not running(['release']) and homes.simplemd_trees(home) != owner
-        if wrong or foreign or kept.wrong() or data.get('not_put_back'):
+        left = kept.wrong()
+        if left:
+            data['not_put_back'] = left
+            print('Could not put back', *left)
+        if wrong or foreign or left or guard.failure:
             data.update(outcome='not complete', summary={})
             save(result, data)
             raise SystemExit('Review the home folder changes. Cleanup stopped.')
@@ -460,8 +522,8 @@ def clean(directory):
         raise SystemExit('Cleanup did not complete')
     data = load(directory/'local.json')
     before, after = load(directory/'before.json'), load(directory/'after.json')
-    launches = data.get('pieces', [{}])[-1].get('launches', {})
-    if homes.unexplained(Path.home(), before, after, launches):
+    piece = data.get('pieces', [{}])[-1]
+    if homes.unexplained(Path.home(), before, after, piece.get('launches',{}),piece.get('containers')):
         raise SystemExit('Review the home folder changes')
 
 
@@ -483,8 +545,10 @@ def main():
             sub.add_argument('--rounds', type=int, default=10, help='fewer only to rehearse')
             sub.add_argument('--previews', action='store_true', help='also start apps that bring a Finder preview')
     args = parser.parse_args()
-    directory = args.path.resolve()
-    configure(directory)
+    directory = args.path.absolute()
+    if args.command != 'state':
+        directory = lib.direct_directory(directory).resolve()  # Only after validating the supplied path.
+        configure(directory)
     if args.command == 'state':
         current = homes.state(Path.home())
         if directory.exists():

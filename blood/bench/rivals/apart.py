@@ -156,7 +156,7 @@ def inspect(app, home, roots, text):
         time.sleep(1)
     after = inventory(home)
     # The same step as on a Mac in use, here against the real system services. Look again after a while.
-    put_back, left = kept.restore()
+    put_back, left = kept.restore(guard=lib.require_runner)
     time.sleep(10)
     late = kept.wrong()
     paths = trace.paths

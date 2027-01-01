@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -106,7 +107,7 @@ class Diary(unittest.TestCase):
             run.assert_not_called()
             path.unlink()
             (root/'other.app').rename(path)
-            diary.withdraw(root)
+            diary.withdraw(root, guard=lambda:None)
             self.assertEqual([c.args[0] for c in run.call_args_list], [[homes.REGISTER, '-u', path]])
 
     def test_launch_and_checkpoint(self):
@@ -118,7 +119,8 @@ class Diary(unittest.TestCase):
             mock(obj, 'RUN')
         mock(rounds, 'machine', return_value=dict(boot='session'))
         running = mock(local, 'running', return_value=[])
-        quiet = mock(local, 'quiet')
+        quiet = mock(local, 'quiet',return_value=99999)
+        mock(homes,'protected',return_value=[])
         inventory = mock(homes, 'state', return_value=dict(private={}))
         trees = mock(homes, 'simplemd_trees', return_value={})
         kept = mock(homes, 'Kept')
@@ -154,8 +156,11 @@ class Diary(unittest.TestCase):
             kept.return_value.wrong.return_value = []
             proc = start.return_value
             proc.returncode = 0
-            proc.communicate.return_value = (json.dumps(dict(outcome='ok', word_ms=35, window_ms=10,
-                word_step_ms=4, memory_mb=5, cpu_ms_in_10s=8, app_start_ns=1, app_end_ns=2)), None)
+            def completed(**kwargs):
+                now = time.time_ns()
+                return json.dumps(dict(outcome='ok',word_ms=35,window_ms=10,word_step_ms=4,memory_mb=5,
+                                       cpu_ms_in_10s=8,app_start_ns=now-1000,app_end_ns=now,app_runtime_ns=1000)),None
+            proc.communicate.side_effect = completed
             local.run(root, blood, 60, root/'copies', part='diary')
             result = local.load(root/'local.json')
             self.assertTrue(diary.complete(result))
@@ -208,8 +213,9 @@ class Diary(unittest.TestCase):
                 film = diary.prepare_set(root, rehearsal=True)
             local.save(root/'ready.json', dict(commit='abc', recipe=local.recipe(), apps={}, diary=film))
             def interrupt(deadline):
-                if start.call_count == 17 and len(local.load(root/'local.json')['runs']) == 17:
-                    raise local.Pause('Mac in use')
+                if deadline != float('inf') and start.call_count == 17 and len(local.load(root/'local.json')['runs']) == 17:
+                    raise local.Pause('time limit')
+                return 99999
             quiet.side_effect = interrupt
             local.run(root, blood, 60, root/'copies', part='diary')
             partial = local.load(root/'local.json')
@@ -223,7 +229,12 @@ class Diary(unittest.TestCase):
             resumed = local.load(root/'local.json')
             self.assertTrue(diary.complete(resumed))
             self.assertEqual(resumed['seed'], partial['seed'])
-            self.assertEqual(resumed['runs'][:17], partial['runs'])
+            self.assertEqual(resumed['runs'][:16], partial['runs'][:16])
+            self.assertEqual(resumed['stopped_rounds'][-1],partial['runs'][16:])
+            self.assertGreater(resumed['runs'][16]['app_start_ns'],partial['runs'][16]['app_end_ns'])
+            def without_clock(row):
+                return {k:v for k,v in row.items() if k not in ('app_start_ns','app_end_ns')}
+            self.assertEqual(without_clock(resumed['runs'][16]),without_clock(partial['runs'][16]))
             # 16 launches of whole rounds, one that was stopped, 28 after it.
             self.assertEqual(start.call_count, 45)
             self.assertIn('stand-ins only', report.diary_table(resumed))
