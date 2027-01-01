@@ -65,6 +65,146 @@ def typing_stats(data, app, rows):
     return stats
 
 
+def spread(values):
+    return dict(median=median(values), min=min(values), max=max(values))
+
+
+def verdict(metric, ours, theirs, hz=None):
+    if not ours or not theirs:
+        return 'no result'
+    if metric in TYPING and hz not in (60,120):
+        return 'no result'
+    ratio, absolute = {
+        'word_ms': (.20,50), 'memory_mb': (.20,20),
+        'still_share': (0,.05), 'standstill_ms': (0,50),
+        'download_bytes': (.10,0), 'installed_bytes': (.10,0),
+        'key_ms': (.20,1000/(hz or 60)), 'key_p95_ms': (.20,1000/(hz or 60)),
+    }[metric]
+
+    def better(a,b):
+        return a < b and b-a+1e-10 >= max(absolute,ratio*b)
+
+    a = ours.get('median',ours.get('value'))
+    b = theirs.get('median',theirs.get('value'))
+    if better(b,a):
+        return 'loss'
+    if better(a,b) and ours['max'] < theirs['min']:
+        return 'win'
+    return 'tie'
+
+
+def judge(data, view, app, kind, key):
+    stats = data['summary'].get(kind,{})
+    own = stats.get(view,{})
+    rival = stats.get(app,{})
+    against = app
+    hz = None
+    if key == 'word_ms':
+        # The same adverse endpoints apply in both directions. A missing
+        # interval cannot be replaced with an exact point estimate.
+        if app == 'vscode':
+            choices = ['vscode','vscode-source']
+            if any('earliest_ms' not in stats.get(a,{}) for a in choices):
+                return 'no result', 'both VS Code views required'
+            against = min(choices, key=lambda a: (stats[a]['earliest_ms']['median'],stats[a]['earliest_ms']['min']))
+            rival = stats[against]
+        left, right = own.get('latest_ms'),rival.get('earliest_ms')
+    elif key in SIZES:
+        def size(a):
+            info = data['apps'].get(a,{})
+            if key == 'download_bytes' and a == 'ours' and info.get('archive','').endswith('.zip'):
+                return None  # Only the shipping DMG counts.
+            return spread([info[key]]) if info.get(key) else None
+        left, right = size(view),size(app)
+    else:
+        left, right = own.get(key),rival.get(key)
+        if key in TYPING:
+            rates = {r.get('screen_hz') for r in data['runs'] if r['mode']=='word' and r['round']
+                     and r['kind']==kind and r['app'] in (app,view)}
+            hz = rates.pop() if len(rates) == 1 else None
+        if key in ('still_share','standstill_ms') and not (data.get('scroll') and data.get('calibrated')):
+            return 'no result',against
+    if key not in SIZES and data.get('rounds',10) != 10:
+        return 'no result',against
+    outcome = verdict(key,left,right,hz)
+    if key in ('still_share','standstill_ms') and outcome=='win' and own.get('empty_share',{}).get('max',0)>0:
+        outcome = 'tie'
+    return outcome,against
+
+
+def score(machines):
+    rows = []
+    kinds = machines[0]['summary']
+    part = machines[0].get('part','hosted')
+    tests = []
+    if part != 'scroll':
+        tests.extend((kind,k) for kind in kinds if kind in ('small','five') for k in ('word_ms','memory_mb'))
+        tests.extend(('all',k) for k in SIZES)
+    if part in ('all','scroll'):
+        tests.extend(('five',k) for k in ('still_share','standstill_ms'))
+    if any(r['mode']=='typing' for d in machines for r in d['runs']):
+        tests.extend(('five',k) for k in TYPING[:2])
+    for view in ('ours','ours-source'):
+        for app in machines[0]['apps']:
+            if app in ('ours','ours-source','zed') or all(
+                    d['left_out'].get(app) in ('measured in another group','measured on the other Macs') for d in machines):
+                continue
+            for kind,key in tests:
+                if (key=='word_ms' and app=='vscode-source') or (key in SIZES and (view!='ours' or app=='vscode-source')):
+                    continue
+                results,against = zip(*(judge(d,view,app,kind,key) for d in machines))
+                if 'loss' in results:
+                    outcome = 'loss'
+                elif 'no result' in results:
+                    outcome = 'no result'
+                else:
+                    outcome = 'win' if all(v=='win' for v in results) else 'tie'
+                rows.append(dict(view=view,app=app,kind=kind,metric=key,against=list(against),
+                                 machines=list(results),verdict=outcome))
+    rows.sort(key=lambda row: ('loss','tie','no result','win').index(row['verdict']))
+    claims = {}
+    for key in ('word_ms','memory_mb'):
+        apps = {r['app'] for r in rows if r['metric']==key and r['app']!='release'}
+        claims[key] = sorted(a for a in apps if {r['kind'] for r in rows if r['view']=='ours' and
+                             r['app']==a and r['metric']==key and r['verdict']=='win'} == {'small','five'}
+                             and all(d.get('kept_profiles') and d.get('rounds',10)==10 for d in machines))
+    return dict(verdicts=rows,claims=claims)
+
+
+def gaps(machines):
+    lines = ['Mac\tApp\tWindow to first picture median ms\tLargest ms']
+    for n,data in enumerate(machines,1):
+        for app in data['apps']:
+            values = [r['first_gap_ms'] for r in data['runs'] if r['app']==app and r['mode']=='word'
+                      and r['round'] and r['outcome']=='ok' and 'first_gap_ms' in r]
+            if values:
+                lines.append(f'{n}\t{app}\t{median(values):.2f}\t{max(values):.2f}')
+    return lines
+
+
+def decisions(result):
+    lines = ['Verdict\tOur view\tApp\tNote\tMeasure\tCompared with on each Mac\tPer Mac']
+    for r in result['verdicts']:
+        lines.append('\t'.join([r['verdict'],r['view'],r['app'],r['kind'],r['metric'],
+                                ', '.join(r['against']),', '.join(r['machines'])]))
+    for key,apps in result['claims'].items():
+        lines.append('Both notes, reading view, used profile\t'+key+'\t'+(', '.join(apps) or 'none'))
+    return lines
+
+
+DETAIL = {'earliest_ms':'Earliest ms','latest_ms':'Latest ms','first_gap_ms':'Window to first picture ms',
+          'load_before':'Load before launch','memory_3s_mb':'Memory at 3 s MiB','memory_ms':'Memory read ms',
+          'empty_share':'Empty share'}
+
+
+def details(stats):
+    values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else '-' for k in DETAIL]
+    status = '-'
+    if 'not_settled' in stats:
+        status = 'not settled in '+','.join(map(str,stats['not_settled'])) if stats['not_settled'] else 'settled'
+    return [*values,status]
+
+
 def summary(data, kind, app):
     if excluded(data, kind, app):
         return {}
@@ -74,10 +214,17 @@ def summary(data, kind, app):
         samples = [r for r in rows if r['mode'] == mode and r['outcome'] == 'ok' and not r.get('covered')]
         if sorted(r['round'] for r in samples) != list(range(ROUNDS+1)):
             raise ValueError(f'Incomplete rounds for {app} {kind} {mode}')
-        if key == 'memory_mb' and any(r['round'] and r.get('settled') is False for r in samples):
-            continue
         values = [r[key] for r in samples if r['round']]
-        stats[key] = dict(median=median(values), min=min(values), max=max(values))
+        stats[key] = spread(values)
+    counted = [r for r in rows if r['round'] and r['outcome']=='ok']
+    for key in DETAIL:
+        samples = [r for r in counted if r['mode'] in (('word','memory') if key=='load_before' else
+                   ('memory',) if key.startswith('memory_') else ('word',))]
+        if samples and all(key in r for r in samples):
+            stats[key] = spread([r[key] for r in samples])
+    memory = [r for r in counted if r['mode']=='memory']
+    if memory and all('settled' in r for r in memory):
+        stats['not_settled'] = [r['round'] for r in memory if not r['settled']]
     if kind == 'five':
         stats.update(typing_stats(data, app, rows))
     return stats
@@ -89,6 +236,8 @@ def comparison(data, kind, app, key):
             size = data['apps'][a].get(key)
             if size is not None:
                 return dict(median=size, min=size, max=size)
+        if key == 'word_ms':
+            return data['summary'][kind][a].get('latest_ms' if a=='ours' else 'earliest_ms')
         return data['summary'][kind][a].get(key)
 
     other, base = value(app), value('ours')
@@ -132,24 +281,26 @@ def combine(pair):
                                    ratios=list(values), agree=agree))
                 if agree:
                     deltas[kind].setdefault(app, {})[key] = list(diff)
-    return dict(machines=pair, startup=STARTUP, published=[PUBLISHED], deltas=deltas, ratios=ratios,
+    return dict(machines=pair, **score(pair), startup=STARTUP, published=[PUBLISHED], deltas=deltas, ratios=ratios,
                 units='Memory in MiB. CPU in ms per 10 s. Deltas subtract SimpleMD Blood on each Mac.')
 
 
 def table(result):
-    lines = ['Mac\tNote\tApp\tVersion\tDownload B\tInstalled B\tWindow ms\tFirst word ms\tWord step ms\tMemory MiB\tCPU ms per 10 s\tHeading copies\tExcluded']
+    lines = ['Mac\tNote\tApp\tVersion\tDownload B\tInstalled B\tWindow ms\tFirst word ms\tWord step ms\tMemory MiB\tCPU ms per 10 s\tHeading copies\tExcluded\t'+'\t'.join([*DETAIL.values(),'Memory status'])]
     for n, data in enumerate(result['machines'], 1):
         for kind in KINDS:
             for app, stats in data['summary'][kind].items():
                 info = data['apps'][app]
                 row = [n, kind, info['name'], info.get('version', '-'), *(info.get(k, '-') for k in SIZES)]
                 for k in METRICS:
-                    row.append('{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else 'did not settle' if stats else '-')
+                    row.append('{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else '-')
                 counts = {r['heading_count'] for r in data['runs'] if r['app'] == app and r['kind'] == kind
                           and r['round'] and r['outcome'] == 'ok' and 'heading_count' in r}
                 row.append(', '.join(map(str, sorted(counts))) or '-')
                 row.append(excluded(data, kind, app))
+                row.extend(details(stats))
                 lines.append('\t'.join(map(str, row)))
+    lines.extend(['',*decisions(result),'',*gaps(result['machines'])])
     lines.extend(['', f'{ROUNDS} rounds per Mac, median [minimum, maximum].',
                   '', 'Mac\t5 MB note\tKey median ms\tKey p95 ms\tPicture gap median ms\tPicture gap p95 ms\tTyping excluded'])
     for n, data in enumerate(result['machines'], 1):
@@ -186,14 +337,46 @@ def diary_table(data):
         return title + '\nSet not complete.\n'
     lines = [title, 'SHA-256 ' + data['notes']['diary'],
              f"{data['rounds']} rounds, median [minimum, maximum]. Time stops when Vision first reads Today.",
-             'App\tVersion\tReadable ms\tMemory MiB']
+             'App\tVersion\tReadable ms\tMemory MiB\t'+'\t'.join([*DETAIL.values(),'Memory status'])]
     if not data.get('rehearsal'):
         lines.insert(-1, 'SimpleMD 0.5.0 runs as Electron with updates, login items and system recents off.')
     for app, info in data['apps'].items():
         stats = summary(data, 'diary', app)
-        values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else 'did not settle' for k in ('word_ms', 'memory_mb')]
-        lines.append('\t'.join([info['name'], info['version'], *values]))
+        values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) for k in ('word_ms', 'memory_mb')]
+        lines.append('\t'.join([info['name'], info['version'], *values,*details(stats)]))
     return '\n'.join(lines) + '\n'
+
+
+def local_table(data):
+    import local
+    if data.get('complete_through') != data['rounds']:
+        raise ValueError('Incomplete local set')
+    local.rounds.ROUNDS = local.tables.ROUNDS = data['rounds']
+    data['summary'] = local.summarize(data)
+    lines = decisions(score([data])) + ['', *gaps([data])]
+    lines += ['', 'Median [minimum, maximum], excluding warm-up', '\t'.join(
+        ['App','Version','Note','Download B','Installed B','Opening ms','Memory MiB','Still share','Longest stop ms',
+         'Heading copies',*DETAIL.values(),'Memory status','Excluded'])]
+    for kind,apps in data['summary'].items():
+        if data['part']=='scroll' and kind!='five':
+            continue
+        for app,stats in apps.items():
+            reason = excluded(data,kind,app)
+            if reason == 'measured in another group':
+                continue
+            if data['part']=='scroll':
+                reason = reason or data['skipped']['scroll'].get(app,'')
+            samples = [r for r in data['runs'] if r['app']==app and r['kind']==kind and
+                       r['outcome']=='ok' and r['round']]
+            counts = sorted({r['heading_count'] for r in samples if 'heading_count' in r})
+            if samples and all('load_before' in r for r in samples):
+                stats['load_before'] = spread([r['load_before'] for r in samples])
+            values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[key]) if key in stats else '-'
+                      for key in ('word_ms','memory_mb','still_share','standstill_ms')]
+            info = data['apps'][app]
+            lines.append('\t'.join([info['name'],info.get('version','-'),kind,*(str(info.get(k,'-')) for k in SIZES),*values,
+                                    ', '.join(map(str,counts)) or '-',*details(stats),reason]))
+    return '\n'.join(lines)+'\n'
 
 
 def save(pair, dest):
@@ -212,11 +395,19 @@ def save(pair, dest):
 
 if __name__ == '__main__':
     if len(sys.argv) == 2:
-        data = json.loads(Path(sys.argv[1]).read_text())
-        if data.get('part') != 'diary':
-            sys.exit('Expected the diary set')
-        ROUNDS = data['rounds']
-        print(diary_table(data), end='')
-        sys.exit(0 if diary.complete(data) else 1)
+        path = Path(sys.argv[1])
+        files = [path/name for name in ('open-1.json','open-2.json','scroll.json','diary.json')] if path.is_dir() else [path]
+        for file in files:
+            data = json.loads(file.read_text())
+            ROUNDS = data['rounds']
+            print(file.stem, data.get('started',''), data.get('machine',{}).get('model',''),
+                  data.get('machine',{}).get('macos',''))
+            if data.get('part') == 'diary':
+                print(diary_table(data),end='')
+                if not diary.complete(data):
+                    sys.exit(1)
+            else:
+                print(local_table(data),end='')
+        sys.exit(0)
     if not save([json.loads(Path(p).read_text()) for p in sys.argv[1:]], Path('results')):
         sys.exit('No complete pair of measurements on both Macs')

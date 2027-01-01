@@ -34,7 +34,7 @@ def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None,
             return dict(outcome='ok', letters=[dict(key_ms=n, step_ms=17) for n in range(1, 61)])
         if mode == 'word':
             return dict(outcome='ok', window_ms=10 + (app != 'ours'), word_ms=20, word_step_ms=4 if app == 'ours' else 7)
-        return dict(outcome='ok', memory_mb=25, cpu_ms_in_10s=8)
+        return dict(outcome='ok', memory_mb=25, cpu_ms_in_10s=8, settled=True, load_before=3)
 
     rounds.collect(data, APPS, measure, offset=machine, deadline=deadline)
     return data
@@ -192,9 +192,67 @@ class Plan(unittest.TestCase):
         row = next(r for r in a['runs'] if r['mode']=='memory' and r['round']==1)
         row.update(settled=False, memory_ms=30500)
         result = report.combine([a,b])
-        self.assertNotIn('memory_mb', a['summary'][row['kind']][row['app']])
+        stats = a['summary'][row['kind']][row['app']]
+        self.assertEqual(stats['memory_mb']['median'],25)
+        self.assertEqual(stats['not_settled'],[1])
         self.assertIn('word_ms', a['summary'][row['kind']][row['app']])
-        self.assertIn('did not settle', report.table(result))
+        self.assertIn('not settled', report.table(result))
+
+    def test_verdict_limits(self):
+        def value(x):
+            return dict(min=x,max=x,median=x)
+        for key, ours, theirs in [('word_ms',200,250), ('memory_mb',80,100), ('installed_bytes',90,100),
+                                  ('download_bytes',90,100), ('still_share',.15,.20), ('standstill_ms',250,300),
+                                  ('key_ms',40,50), ('key_p95_ms',40,50)]:
+            a,b = value(ours), value(theirs)
+            self.assertEqual(report.verdict(key,a,b,120),'win')
+            self.assertEqual(report.verdict(key,value(ours+.01),b,120),'tie')
+            self.assertEqual(report.verdict(key,dict(a,max=theirs),b,120),'tie')
+            self.assertEqual(report.verdict(key,b,dict(a,max=theirs),120),'loss')
+        for a,b in [(49,98),(300,350)]:
+            self.assertEqual(report.verdict('word_ms',value(a),value(b)),'tie')
+        self.assertEqual(report.verdict('memory_mb',value(10),value(29)),'tie')
+        self.assertEqual(report.verdict('key_ms',value(40),value(50),60),'tie')
+        self.assertEqual(report.verdict('word_ms',None,value(50)),'no result')
+
+    def test_bounds_and_views(self):
+        pair = [simulate(1),simulate(2)]
+        for d in pair: d['kept_profiles'] = True
+        def set_time(data, app, kind, early, late):
+            for r in data['runs']:
+                if r['mode']=='word' and r['app']==app and r['kind']==kind:
+                    r.update(earliest_ms=early,latest_ms=late,word_ms=late,first_gap_ms=4,load_before=3)
+        for d in pair:
+            for kind in ('small','five'):
+                for app,early,late in (('ours',100,200),('vscode',300,400),('vscode-source',250,300)):
+                    set_time(d,app,kind,early,late)
+        def check():
+            result = report.combine(pair)
+            rows = [r for r in result['verdicts'] if r['app']=='vscode' and r['view']=='ours' and r['metric']=='word_ms']
+            row = next(r for r in rows if r['kind']=='small')
+            self.assertEqual(row['against'],['vscode-source']*2)
+            self.assertEqual(pair[0]['summary']['small']['ours']['first_gap_ms']['max'],4)
+            self.assertEqual(pair[0]['summary']['small']['ours']['load_before']['median'],3)
+            return row['verdict'], 'vscode' in result['claims']['word_ms']
+        self.assertEqual(check(),('win',True))
+        set_time(pair[1],'vscode-source','small',249,500)
+        self.assertEqual(check(),('tie',False))
+        set_time(pair[1],'vscode-source','small',150,500)
+        self.assertEqual(check(),('loss',False))
+        set_time(pair[1],'vscode-source','small',250,300)
+        pair[0]['missing']['five']['vscode-source']='unavailable'
+        self.assertEqual(check(),('win',False))
+
+    def test_scroll_verdict(self):
+        d = dict(summary={'five':{'ours':dict(still_share=report.spread([.02]),empty_share=report.spread([.01])),
+                                  'a':dict(still_share=report.spread([.08]))}},scroll=True,calibrated=True)
+        def judge():
+            return report.judge(d,'ours','a','five','still_share')[0]
+        self.assertEqual(judge(),'tie')
+        d['summary']['five']['ours']['empty_share'] = report.spread([0])
+        self.assertEqual(judge(),'win')
+        d['calibrated'] = False
+        self.assertEqual(judge(),'no result')
 
     def test_word_step(self):
         pair = [simulate(1), simulate(2)]
