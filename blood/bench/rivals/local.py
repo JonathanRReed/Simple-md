@@ -65,10 +65,11 @@ def unpack(directory, artifact, app, info):
 
 
 def unsafe_proof(home, check, back):
+    """Only changes count. The hosted trace also lists what every other program there opened.
+    What an app itself opens is looked at here, at its first launch of every note."""
     owners = homes.owner_roots(home, back)
-    return (any(homes.in_tree(n, owners) for field in ('opened_data','opened') for n in check.get(field, [])) or
-            any(homes.in_tree(n, owners) or ((home/n).exists() and n not in back)
-                for n in check.get('changed', [])))
+    return any(homes.in_tree(n, owners) or ((home/n).exists() and n not in back and not homes.in_tree(n, homes.LEFT))
+               for n in check.get('changed', []))
 
 
 def prepare_local(directory, artifact, rehearsal=False):
@@ -103,13 +104,14 @@ def prepare_local(directory, artifact, rehearsal=False):
             info['error'] = 'shares its settings with the installed app'
         elif lib.VIEWS.get(app, app) in unsafe:
             info.setdefault('error', 'uses existing app data or changes files that would not be put back')
-        elif proof.get('outcome') != 'ok' or proof.get('second_start') != 'ok' or not proof.get('traced') or not proof.get('picture') or 'changed' not in proof or 'opened_data' not in proof:
+        elif proof.get('outcome') != 'ok' or proof.get('second_start') != 'ok' or not proof.get('traced') or not proof.get('picture') or 'changed' not in proof:
             info.setdefault('error', 'home folder or window check did not pass')
         if app in lib.VIEWS and 'error' in apps[lib.VIEWS[app]]:
             info.setdefault('error', 'base app did not pass preparation')
         if info.get('error'):
             print(app, info['error'])
-    save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps, diary=film))
+    save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps, diary=film,
+                                     owners=sorted(homes.owner_roots(home, back))))
 
 
 # macOS writes an app's recent list and settings up to a few seconds after the app is gone.
@@ -429,8 +431,6 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         print('Between pieces, retained', *change)
     save(directory/'before.json', before)
     kept = homes.Kept(home, copies/datetime.now().strftime('%b%d-%H%M%S-%f'))
-    owners = {n for app in homes.IDS for n in homes.roots(app)
-              if str(home/n) in before.get(app, {}) and n not in kept.hashes}
     launches = {}
     guard = QuietGuard()
     data.setdefault('pieces', []).append(dict(launches=launches, containers=containers))
@@ -460,7 +460,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
             launch = diary.launch if is_diary else rounds.launch
             row = launch(app, kind, mode, after, 'picture', texts[kind],
                          guard=lambda: quiet(deadline), audit=look, on_exit=record)
-            private = homes.private_files(row.pop('outside', []), home, directory, owners)
+            private = homes.private_files(row.pop('outside', []), home, directory, ready['owners'])
             if private:  # Never print or store the names.
                 row = dict(outcome='dialog', why=f'opened {len(private)} files of this Mac')
             return row

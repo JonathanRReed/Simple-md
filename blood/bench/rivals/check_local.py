@@ -350,8 +350,17 @@ class Local(unittest.TestCase):
             self.assertEqual(homes.private_files([str(home/code)],home,home/'run'),[str(home/code)])
             (home/'Library/Caches/Code').mkdir(parents=True)
             for name in (code,'Library/Caches/Code/new'):
-                self.assertTrue(local.unsafe_proof(home, dict(opened_data=[name], changed=[]), set()))
-                self.assertTrue(local.unsafe_proof(home, dict(opened_data=[], changed=[name]), set()))
+                self.assertTrue(local.unsafe_proof(home, dict(changed=[name]), set()))
+            # A folder our own runs left behind doesn't count as the owner's. One beside it does.
+            left = 'Library/Containers/app.cyan.markedit'
+            for name in (left, 'Library/Containers/com.zettlr.app'):
+                (home/name/'Data').mkdir(parents=True)
+                self.assertEqual(local.unsafe_proof(home, dict(changed=[name+'/Data']), set()), name != left)
+            owners = homes.owner_roots(home, set())
+            self.assertIn('Library/Containers/com.zettlr.app', owners)
+            self.assertNotIn(left, owners)
+            self.assertEqual(homes.private_files([str(home/left/'Data/x')],home,home/'run',owners),[])
+            self.assertEqual(len(homes.private_files([str(home/'Library/Caches/Code/x')],home,home/'run',owners)),1)
 
     def test_cleanup(self):
         with tempfile.TemporaryDirectory() as d:

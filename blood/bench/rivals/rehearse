@@ -28,7 +28,7 @@ d.mkdir(mode=0o700)
 local.configure(d)
 local.save(d/'before.json', homes.state(Path.home()))
 prepare.compile_measure(local=True)
-local.save(d/'ready.json', dict(recipe=local.recipe(), commit=os.environ['GITHUB_SHA'], apps={},
+local.save(d/'ready.json', dict(recipe=local.recipe(), commit=os.environ['GITHUB_SHA'], apps={}, owners=[],
                                diary=diary.prepare_set(d, rehearsal=True)))
 PYTHON
     )
@@ -64,7 +64,7 @@ for row in d['runs']:
         assert row['stream_ready'] and row['heading_count'] == 1 and 'previous_picture_ms' in row
         assert 0 <= row['last_no_window_ms'] <= row['window_ms']
         assert abs(row['first_picture_ms'] - row['last_no_window_ms'] - row['first_gap_ms']) <= 1
-        assert 0 <= row['first_gap_ms'] <= 3000/(row['screen_hz'] or 60)
+        assert 0 <= row['first_gap_ms'] <= 100  # the widest unknown stretch named beside the table
     else:
         assert row['memory_anchor_ms'] == row['window_ms']
         assert row['memory_readable'] and row['memory_check_ms'] >= row['memory_ms']

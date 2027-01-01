@@ -22,6 +22,11 @@ EXTRA = dict(ours=['.config/simplemd-blood'], release=['.config/simplemd'],
              macdown=['Library/Application Support/MacDown', 'Library/Preferences/com.uranusjr.macdown.plist'])
 PRIVATE = {'.vscode', 'Library/Application Support/Code', 'Library/Application Support/obsidian', 'Library/Preferences/md.obsidian.plist',
            '.config/simplemd', 'Library/Application Support/SimpleMD'}
+# macOS made these for the measured copies on January 1, 2027, and protects them from removal. They aren't the owner's.
+LEFT = {f'Library/{folder}/{name}' for name in
+        ('app.cyan.markedit', 'app.cyan.markedit.quicklook-extension', 'group.app.cyan.markedit',
+         'md.obsidian.quicklook', 'app.macdown.macdown3000.QuickLook')
+        for folder in ('Group Containers' if name.startswith('group.') else 'Containers', 'Application Scripts')}
 REGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
 RECENT = 'Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/'
 
@@ -139,7 +144,7 @@ def simplemd_trees(home):
 
 def owner_roots(home, back):
     """The hosted check may create new roots, never use the owner's."""
-    return {name for app in IDS for name in roots(app) if name not in back and
+    return {name for app in IDS for name in roots(app) if name not in back and name not in LEFT and
             (name in PRIVATE or (home/name).is_symlink() or (home/name).exists())}
 
 

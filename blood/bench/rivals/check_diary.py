@@ -151,7 +151,7 @@ class Diary(unittest.TestCase):
             digest = diary.read(root/'diary.md')[1]
             local.save(root/'ready.json', dict(commit='abc', recipe=local.recipe(),
                        apps=dict(ours=dict(version='1'), **{'ours-source': {}}),
-                       diary=dict(sha256=digest, apps=dict(compare=old.return_value), rehearsal=False)))
+                       diary=dict(sha256=digest, apps=dict(compare=old.return_value), rehearsal=False), owners=[]))
             local.save(root/'before.json', dict(private={}))
             kept.return_value.restore.return_value = [], []
             kept.return_value.wrong.return_value = []
@@ -213,7 +213,7 @@ class Diary(unittest.TestCase):
                                                       version='1', name=app)
             with patch.object(subprocess, 'run'):
                 film = diary.prepare_set(root, rehearsal=True)
-            local.save(root/'ready.json', dict(commit='abc', recipe=local.recipe(), apps={}, diary=film))
+            local.save(root/'ready.json', dict(commit='abc', recipe=local.recipe(), apps={}, diary=film, owners=[]))
             def interrupt(deadline):
                 if deadline != float('inf') and start.call_count == 17 and len(local.load(root/'local.json')['runs']) == 17:
                     raise local.Pause('time limit')
