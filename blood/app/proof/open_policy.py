@@ -11,17 +11,25 @@ app = root / "app"
 cache = Path(os.environ.get("SIMPLEMD_BLOOD_ROOT",Path.home()/".t3/projects/simple-md-blood")) / "cache/alone"
 mirror = cache / hashlib.sha1(str(app).encode()).hexdigest()[:12]
 subprocess.run([app/"alone","check","app"],check=True)
+
+def swap(text, old, new):
+    # A line that reads differently now would leave the shipped behavior in place without a word.
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
 with candidate(mirror) as stage:
     # Leave the command-line open, settings and journal initialization as shipped.
     main = stage/"app/main.blood"
-    text = main.read_text().replace("Mac.start(if window { 1 } else if steps is .Some(_) { 2 } else { 0 })","Mac.start(1)")
+    text = swap(main.read_text(), "Mac.start(if window { 1 } else if steps is .Some(_) { 2 } else { 0 })", "Mac.start(1)")
     script = r"at destination\nclick 1\nmenu 51\ntype refused\nmenu 52\nsay\nopen "
     script += str(stage/"notes/target.md")+r"\nmenu 51\ntype allowed\nmenu 52\nsay\nmenu 7\nquit?"
     start = text.index("        if steps is .Some(s) { code = drive")
     stop = text.index("        let end = std.hot.box_into_inner",start)
     main.write_text(text[:start]+'        code = drive("'+script+'",id,mut papers,jobs,news,io)\n'+text[stop:])
     desk = stage/"app/desk.blood"
-    desk.write_text(desk.read_text().replace("start_hidden: beside != 0 || d.office.testing","start_hidden: true"))
+    shown = swap(desk.read_text(), "start_hidden: beside != 0 || d.office.testing", "start_hidden: true")
+    # The window appears with its first page. Show it behind the others, as in the window proofs.
+    desk.write_text(swap(shown, "if d.office.testing { Mac.front(host) } else { let _ = ui.WindowHost.set_visible(host, 1) }", "Mac.front(host)"))
     exe = stage/"policy"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","policy"],cwd=stage,check=True)
     notes = stage/"notes"

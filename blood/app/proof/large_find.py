@@ -1,6 +1,7 @@
 """Use tools/proofs APP large_find.py. Keep every note inside a private home."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,8 @@ close
     # The budget is the slowest single step by the clock. Another program can stretch one step, not all three tries.
     for left in (2, 1, 0):
         note.write_bytes(raw)
+        # A try that ends early leaves unsaved text, and the app rightly brings it back.
+        shutil.rmtree(folder/".drafts", ignore_errors=True)
         result = subprocess.run([sys.argv[1],"--window-drive",steps],env=env,text=True,capture_output=True,timeout=10)
         log = f"load {os.getloadavg()}\n"+result.stdout+result.stderr
         (root/"build"/("large-find-"+os.environ.get("SIMPLEMD_BLOOD_DRAW","default")+".log")).write_text(log)

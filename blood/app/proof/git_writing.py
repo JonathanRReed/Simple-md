@@ -15,7 +15,7 @@ failures = []
 pictures = os.environ.get("READING_PICTURES")
 
 
-def check(name, mode, actions, *, initial=base, original=base, outside=False, edit=None):
+def check(name, mode, actions, *, initial=base, original=base, outside=False, edit=None, tries=3):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         repo = root/"repo"
@@ -40,6 +40,9 @@ def check(name, mode, actions, *, initial=base, original=base, outside=False, ed
         except AssertionError as error:
             failures.append((name, mode, str(error)[-300:]))
             return
+        # A busy computer can let the pause after typing run out first. Only that earns another try.
+        if code and log.rstrip().endswith("LATE git-race") and tries>1:
+            return check(name, mode, actions, initial=initial, original=original, outside=outside, edit=edit, tries=tries-1)
         if code:
             failures.append((name, mode, log[-300:]))
         if not edit:

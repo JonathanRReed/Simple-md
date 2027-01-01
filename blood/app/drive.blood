@@ -124,7 +124,9 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             let k=d.driver_pane()
             let before=d.panes[k].revision
             let due=d.panes[k].git_due
-            let ok=d.office.headless && due>ui.WindowHost.now_ns() && !d.panes[k].git_polling
+            // The pause after typing was over before this step began. Nothing was tested.
+            let late=d.office.headless && (due<=ui.WindowHost.now_ns() || d.panes[k].git_polling)
+            let ok=d.office.headless && !late
             if ok {
                 d.panes[k].git_due=ui.WindowHost.now_ns()
                 let _=d.serve(mut papers,jobs)
@@ -140,6 +142,7 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
                     d.panes[k].git_last_good.is_some() && d.panes[k].page.marks.is_empty()
             }
             std.hot.box_put<Desk>(id,move d)
+            if late { std.sys.Stdio.eprintln("LATE $line"); return 1 }
             if !ok { std.sys.Stdio.eprintln("FAILED $line"); return 1 }
             settle(id,mut papers,jobs,news,io)
             continue

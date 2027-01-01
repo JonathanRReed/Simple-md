@@ -393,6 +393,7 @@ fn fence_filename(info: str) -> str {
     let bare=""
     let filename=""
     let tab=""
+    let option=""
     while i<d.len() {
         while i<d.len() && d[i]<=32 { i+=1 }
         if i>=d.len() { break }
@@ -415,6 +416,16 @@ fn fence_filename(info: str) -> str {
             if i==d.len() || d[i]!='=' {
                 if bare=="" && (key=="Terminal" || key=="Console" || key=="Shell" || key=="Output" || key=="CLI") {
                     bare=key.clone()
+                }
+                // An option object can name the file after other fields: {{ mark: [1], filename: 'a.ts', … }}.
+                let quote=key.byte(0)
+                if quote==34 || quote==39 {
+                    let end=std.bytes.find_byte(d,start+1,i,quote)
+                    let named=option=="filename:" || option=="fileName:" || option=="file:" || option=="title:"
+                    key=if named && end<i { info[start+1..end].clone() } else { "" }
+                } else {
+                    option=key.clone()
+                    if key.contains("'") || key.contains("\"") { key="" }
                 }
                 if bare=="" && key.contains(".") && !key.contains("{") && !key.contains(":") && !key.ends_with(".") {
                     bare=key.clone()

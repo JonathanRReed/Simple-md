@@ -46,6 +46,9 @@ test "MDX named fences distinguish example labels from highlighter options" {
     assert fence_filename("ts List groups icon=\"group\"")=="List groups"
     assert fence_filename("SnackPlayer name=My simple example")=="My simple example"
     assert fence_filename("tsx {{ filename: 'routes.tsx', mark: [1,2] }}")=="routes.tsx"
+    assert fence_filename("tsx {{ mark: [1, 2], filename: 'app/page.tsx', fold: [3] }}")=="app/page.tsx"
+    assert fence_filename("tsx {{ mark: [1, 2], filename: \"app/page.tsx\" }}")=="app/page.tsx"
+    assert fence_filename("tsx {{ mark: [1, 2], theme: 'night.dark', fold: [3] }}")==""
     assert fence_filename("ts caption='Quick start'")=="Quick start"
     for meta in ["ts twoslash","ts no-transpile","ts {2} copy","js ins={2}","ts \"match this\"","tsx name={makeName()}","ts live=true","js config-tabs","ts showLineNumbers","py disableCopy","diff hideClipboard"] {
         assert fence_filename(meta)==""
