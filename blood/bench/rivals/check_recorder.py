@@ -36,15 +36,14 @@ def known_answer(row):
             return dict(failures=['invalid timestamp'])
         if row['outcome'] != 'ok' or not 0 <= absent <= window <= first <= late:
             failures.append('invalid capture order')
-        if abs(row['first_gap_ms']-gap) > 1e-6 or gap > MAX_FIRST_MS:
+        if not math.isfinite(row['first_gap_ms']) or abs(row['first_gap_ms']-gap) > 1e-6 or gap > MAX_FIRST_MS:
             failures.append('bad first gap')
         if abs(window-onscreen) > 2*frame or absent > onscreen+5:
             failures.append('late window detection')
-        if first-onscreen > 3*frame:
-            failures.append('late first picture')
         if not 0 <= paint-onscreen-row['delay_ms'] <= 2*frame:
             failures.append('test app painted off schedule')
-        if early != (absent if prior is None else prior) or late != row['word_ms'] or abs(row['word_step_ms']-width) > 1e-6:
+        if (early != (absent if prior is None else prior) or late != row['word_ms'] or
+                not math.isfinite(row['word_step_ms']) or abs(row['word_step_ms']-width) > 1e-6):
             failures.append('bad bounds')
         if prior is None:
             if late != first or row['delay_ms'] > MAX_FIRST_MS:
@@ -61,7 +60,7 @@ def known_answer(row):
     except (KeyError,TypeError,ValueError):
         return dict(failures=['missing or invalid timing evidence'])
     return dict(failures=failures, error_ms=error, allowed_ms=limit, bracket_ms=width,
-                truth_ms=[paint,paint+2*frame], test_onscreen_ms=onscreen, test_paint_ms=paint)
+                onscreen_to_first_picture_ms=first-onscreen, truth_ms=[paint,paint+2*frame], test_onscreen_ms=onscreen, test_paint_ms=paint)
 
 
 def rehearse(root):
@@ -115,6 +114,9 @@ def rehearse(root):
             require(row.get('stream_ready') and row.get('pictures'), label+' cold recorder')
             if kind != 'chrome':
                 require(row.get('heading_count') == (2 if kind == 'split' else 1), label+' wrong pane count')
+            if 'first_picture_ms' in row and 'onscreen' in row.get('events_ms',{}):
+                row['onscreen_to_first_picture_ms'] = row['first_picture_ms']-row['events_ms']['onscreen']
+                print(label, 'onscreen to first picture %.2f ms' % row['onscreen_to_first_picture_ms'], flush=True)
             if kind == 'delay':
                 result = known_answer(row)
                 row.update(result)

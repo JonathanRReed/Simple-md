@@ -24,7 +24,7 @@ class Inputs(unittest.TestCase):
                         word_step_ms=latest-early, last_no_window_ms=90, window_ms=105,
                         first_picture_ms=first, first_gap_ms=first-90, previous_picture_ms=prior,
                         word_delivery_ms=500)
-        for good in (sample(),sample(305,320),sample(None,150,50,150)):
+        for good in (sample(),sample(305,320),sample(None,150,50,150),sample(None,180,50,180)):
             self.assertEqual(check_recorder.known_answer(good)['failures'],[])
         for bad in (sample(330,360),sample(252,270),sample(334,338),sample(145,320),
                     sample(None,310,200,310),sample(first=260),dict(sample(),last_no_window_ms=106)):

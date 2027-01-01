@@ -141,6 +141,7 @@ static double firstWord(Pictures *pictures, double absent) {
     out[@"last_no_window_ms"] = @(round(absent-t0));
     out[@"pictures"] = @(frames.count);
     out[@"first_picture_ms"] = @(round(frames.firstObject.stamp - t0));
+    out[@"onscreen_to_first_picture_ms"] = @(frames.firstObject.stamp-t0-[out[@"window_ms"] doubleValue]);
     NSUInteger low = 0, high = frames.count - 1;
     out[@"first_delivery_ms"] = @(frames.firstObject.delivered-frames.firstObject.stamp);
     NSUInteger count = [pictures read:high];

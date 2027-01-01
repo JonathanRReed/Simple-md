@@ -25,7 +25,7 @@ STARTUP = {
 }
 READING = {
     'picture': 'First word uses the display time of the first picture where Vision reads the heading in the note. '
-               'Word step starts at the previous picture or at window appearance for the first picture. '
+               'Word step starts at the previous picture or the last look without a window. '
                'Heading copies count the panes showing it in that picture.',
     'accessibility': 'First word measures when the app exposes "Sunflower" through accessibility. '
                      'The text can appear earlier or later. Word step starts when the previous check began, '
@@ -174,13 +174,16 @@ def score(machines):
 
 
 def gaps(machines):
-    lines = ['Mac\tApp\tWindow to first picture median ms\tLargest ms']
+    lines = ['Mac\tApp\tLast absent to first picture median ms\tLargest ms\tOnscreen to first picture median ms\tLargest ms']
     for n,data in enumerate(machines,1):
         for app in data['apps']:
             values = [r['first_gap_ms'] for r in data['runs'] if r['app']==app and r['mode']=='word'
                       and r['round'] and r['outcome']=='ok' and 'first_gap_ms' in r]
             if values:
-                lines.append(f'{n}\t{app}\t{median(values):.2f}\t{max(values):.2f}')
+                visible = [r['onscreen_to_first_picture_ms'] for r in data['runs'] if r['app']==app and
+                           r['mode']=='word' and r['round'] and r['outcome']=='ok' and r.get('onscreen_to_first_picture_ms') is not None]
+                pair = f'{median(visible):.2f}\t{max(visible):.2f}' if visible else '-\t-'
+                lines.append(f'{n}\t{app}\t{median(values):.2f}\t{max(values):.2f}\t{pair}')
     return lines
 
 
@@ -194,7 +197,8 @@ def decisions(result):
     return lines
 
 
-DETAIL = {'earliest_ms':'Earliest ms','latest_ms':'Latest ms','first_gap_ms':'Window to first picture ms',
+DETAIL = {'earliest_ms':'Earliest ms','latest_ms':'Latest ms','first_gap_ms':'Last absent to first picture ms',
+          'onscreen_to_first_picture_ms':'Onscreen to first picture ms',
           'load_before':'Load before launch','memory_3s_mb':'Memory at 3 s MiB','memory_ms':'Memory read ms',
           'empty_share':'Empty share'}
 
