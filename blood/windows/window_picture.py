@@ -87,6 +87,15 @@ for look in ("light", "dark"):
             time.sleep(1)
         time.sleep(2)
         print(look, ui.title(window), ui.size(window), frame(window), ctypes.windll.user32.GetDpiForWindow(ui.HWND(window)), flush=True)
-        whole(window).save(out/f"{look}.png")
+        picture = whole(window)
+        # The app only draws what is on the screen. The rest comes from the same window, moved up.
+        screen = ctypes.windll.user32.GetSystemMetrics(1)
+        x, y, _, _ = ui.gui.GetWindowRect(window)
+        ui.gui.SetWindowPos(window, 0, x, y+screen-HIGH, 0, 0, ui.con.SWP_NOZORDER | ui.con.SWP_NOSIZE | SWP_NOSENDCHANGING)
+        ui.gui.InvalidateRect(window, None, False)
+        time.sleep(2)
+        low = (0, HIGH-screen//2, WIDE, HIGH)
+        picture.paste(whole(window).crop(low), low)
+        picture.save(out/f"{look}.png")
     finally:
         proc.kill()
