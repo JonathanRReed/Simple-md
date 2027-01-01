@@ -63,24 +63,9 @@ def known_answer(row):
                 onscreen_to_first_picture_ms=first-onscreen, truth_ms=[paint,paint+2*frame], test_onscreen_ms=onscreen, test_paint_ms=paint)
 
 
-def wait_for_load():
-    cores = os.cpu_count()
-    if not cores:
-        raise SystemExit('Missing processor count')
-    deadline = time.monotonic()+480
-    while True:
-        load = os.getloadavg()[0]
-        print(f'Load {load:.2f} on {cores} cores, need below {cores*.85:.2f}',flush=True)
-        if load < .85*cores:
-            return
-        left = deadline-time.monotonic()
-        if left <= 0:
-            raise SystemExit(f'Recorder check waited eight minutes. Load {load:.2f} on {cores} cores.')
-        time.sleep(min(10,left))
-
-
 def delays(run):
-    run('delay',50,warmup=True)
+    for delay in (50, 200, 1000):
+        run('delay',delay,warmup=True)
     for _ in range(3):
         for delay in (50, 200, 1000):
             run('delay', delay)
@@ -112,7 +97,7 @@ def rehearse(root):
         row.update(test=kind, delay_ms=delay, allocated_mb=mb)
         if warmup:
             row['test'] = 'warm-up, not judged'
-            proof['warmup'] = row
+            proof.setdefault('warmup',[]).append(row)
             print(row,flush=True)
             save()
             return
@@ -158,7 +143,6 @@ def rehearse(root):
         save()
         return row
 
-    wait_for_load()
     delays(run)
     run('chrome')
     run('split')
