@@ -196,73 +196,37 @@ def validate(data, name, count, *, announce=True):
                 print('recorder check failed, nobody was scrolled')
             for app in sorted(apps): print('left out',app,'scroll','recorder check failed')
         return
-    failed = outcomes.exclusions(data)
-    stopped = {}
-    if scroll:
-        if not data.get('calibrated'):
-            raise ValueError('Scrolling failed')
-        for row in rows:
-            app = row.get('app')
-            if not app or app in stopped:
-                raise ValueError(f'Invalid scrolling row for {app}')
-            if (row['mode']=='word' and row['round']==0 and row['outcome']=='no word'
-                    and data['missing']['five'].get(app)==row.get('why','no word')):
-                stopped[app] = row.get('why','no word')
-                continue
-            if outcomes.fault(row):
-                continue
-            if row.get('covered'):
-                raise ValueError(f'Invalid scrolling row for {app}')
-            if row['outcome'] == 'not scrolled' and row['mode'] == 'scroll':
-                reason = row.get('why')
-                if (app not in apps or row['kind'] != 'five' or
-                        not isinstance(reason,str) or not reason.strip() or data['skipped']['scroll'].get(app) != reason):
-                    raise ValueError(f'{app} not scrolled: {reason}')
-                stopped[app] = reason
-            elif row['outcome'] != 'ok':
-                raise ValueError(f'Scrolling failed for {app}')
-            elif row['mode'] == 'scroll':
-                if not outcomes.moved(row):
-                    raise ValueError(f'No scrolling distance for {app}')
-    if any(app not in apps or kind not in ('five',) + (() if scroll else ('small',))
-           or mode not in (('word','scroll') if scroll else ('word','memory'))
-           or not 0 <= n <= (0 if scroll and mode=='word' else count)
-           for (kind,mode,app),n in failed.items()):
-        raise ValueError('Unexpected failed launch')
+    if scroll and not data.get('calibrated'):
+        raise ValueError('Scrolling failed')
+    cells = {}
     for app in sorted(apps):
         for kind in (('five',) if scroll else ('small','five')):
-            why = stopped.get(app) or data['left_out'].get(app) or data['missing'][kind].get(app)
-            if why and app not in stopped and not app.startswith('ours') and why != 'measured in another group':
-                if announce:
-                    print('left out', app, kind, why)
-                continue
-            expected = [(i,m) for i in range(count+1) for m in
-                        (('word','scroll') if i == 0 else ('scroll',))] if scroll else [
-                        (i,m) for i in range(count+1) for m in ('word','memory')]
-            actual = [r for r in rows if r['app']==app and r['kind']==kind]
-            expected = [(i,m) for i,m in expected if i<=failed.get((kind,m,app),count)]
-            if app in stopped:
+            why = data['left_out'].get(app) or data['missing'][kind].get(app)
+            if why and why!='measured in another group':
                 if announce:
                     print('left out',app,kind,why)
-                expected = expected[:len(actual)]
-            elif why:
-                raise ValueError(f'{app} {kind} not complete: {why}')
-            if ([(r['round'],r['mode']) for r in actual] != expected or
-                    any((r['outcome']!='ok' or r.get('covered')) and not outcomes.fault(r)
-                        for r in (actual[:-1] if app in stopped else actual))):
-                raise ValueError(f'{app} {kind} not complete: missing, duplicate or failed launch')
+                continue
+            for mode in (('word','scroll') if scroll else ('word','memory')):
+                cells[kind,mode,app] = 0 if scroll and mode=='word' else count
+    outcomes.validate_cells(data,cells)
+    if announce:
+        for end in data.get('endings',[]):
+            print('left out',end['app'],end['kind'],end['reason'])
 
 
 def summary(directory):
     for file, d in verify(directory, final=True).items():
-        rounds.print_positions(d, file)
+        if 'positions_by_mode' in d:
+            for mode,positions in d['positions_by_mode'].items():
+                rounds.print_positions(dict(positions=positions),file+' '+mode)
+        else:
+            rounds.print_positions(d,file)
         measures = 'scroll' if file == 'scroll' else 'opening and memory'
         for app, reason in d.get('left_out', {}).items():
             if reason != 'measured in another group':
                 print('left out', file, app, measures, reason)
-        for kind,modes in d.get('tool_failures',{}).items():
-            for mode,apps in modes.items():
-                for app,reason in apps.items(): print('left out',file,app,kind,mode,reason)
+        for end in d.get('endings',[]):
+            print('left out',file,end['app'],end['kind'],end['mode'],outcomes.describe(end))
         for kind, apps in d.get('missing', {}).items():
             for app, reason in apps.items(): print('left out', file, app, kind, measures, reason)
         if file == 'scroll':

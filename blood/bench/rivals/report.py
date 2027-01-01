@@ -288,7 +288,7 @@ def summary(data, kind, app):
     rows = [r for r in data['runs'] if r['kind'] == kind and r['app'] == app]
     stats = {}
     for key, mode in METRICS.items():
-        if app in outcomes.missing(data,kind,mode):
+        if outcomes.reason(data,kind,mode,app):
             continue
         samples = [r for r in rows if r['mode'] == mode and r['outcome'] == 'ok' and not r.get('covered')]
         if sorted(r['round'] for r in samples) != list(range(ROUNDS+1)):
@@ -297,15 +297,18 @@ def summary(data, kind, app):
             continue
         values = [r[key] for r in samples if r['round']]
         stats[key] = spread(values)
-    counted = [r for r in rows if r['round'] and r['outcome']=='ok']
+    counted = [r for r in rows if r['round'] and r['outcome']=='ok' and not r.get('covered')
+               and not outcomes.reason(data,kind,r['mode'],app)]
     for key in DETAIL:
         samples = [r for r in counted if r['mode'] in (('word','memory') if key=='load_before' else
                    ('memory',) if key.startswith('memory_') else ('word',))]
-        if key not in ('load_before',) and samples and app in outcomes.missing(data,kind,samples[0]['mode']):
+        if key not in ('load_before',) and samples and outcomes.reason(data,kind,samples[0]['mode'],app):
             continue
         if samples and all(r.get(key) is not None for r in samples):
             stats[key] = spread([r[key] for r in samples])
     memory = [r for r in counted if r['mode']=='memory']
+    if not stats:
+        return {}
     stats['verified_memory'] = bool(memory) and all(r.get('memory_readable') and
         r.get('memory_check_ms',-1) >= r.get('memory_ms',0) and 'settled' in r for r in memory)
     if memory and all('settled' in r for r in memory):
@@ -438,7 +441,7 @@ def diary_table(data):
             continue
         stats = summary(data, 'diary', app)
         values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else
-                  'no result '+outcomes.missing(data,'diary',METRICS[k])[app] for k in ('word_ms', 'memory_mb')]
+                  'no result '+outcomes.reason(data,'diary',METRICS[k],app) for k in ('word_ms', 'memory_mb')]
         lines.append('\t'.join([info['name'], info['version'], *values,*details(stats)]))
     return '\n'.join([*lines, *repeated(data)]) + '\n'
 
@@ -458,7 +461,8 @@ def local_table(data):
             continue
         for app,stats in apps.items():
             reason = excluded(data,kind,app)
-            faults = [mode+' '+apps[app] for mode,apps in data.get('tool_failures',{}).get(kind,{}).items() if app in apps]
+            faults = [mode+' '+why for mode in ('word','memory','scroll')
+                      if (why:=outcomes.reason(data,kind,mode,app))]
             reason = ', '.join(filter(None,[reason,*faults]))
             if reason == 'measured in another group':
                 continue

@@ -100,9 +100,14 @@ class Diary(unittest.TestCase):
         def missing(*args):
             return dict(outcome='no window') if len(data['runs']) == 9 else sample(*args)
         local.collect(data, missing, lambda: None)
-        self.assertLess(data['complete_through'], 10)
-        self.assertEqual(local.summarize(data), {})
-        self.assertIn('not complete', report.diary_table(data))
+        self.assertEqual(data['complete_through'], 10)
+        steps.validate(data,'diary',10)
+        end, = data['endings']
+        self.assertEqual((end['mode'],end['reason'],end['round']),('memory','no window',2))
+        stats = local.summarize(data)['diary'][end['app']]
+        self.assertIn('word_ms',stats)
+        self.assertNotIn('memory_mb',stats)
+        self.assertIn('no result', report.diary_table(data))
 
     def test_old_copy(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, 'run') as run:

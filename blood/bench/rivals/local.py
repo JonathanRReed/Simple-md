@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+from itertools import zip_longest
 import os
 from pathlib import Path
 import secrets
@@ -203,21 +204,24 @@ class QuietGuard:
         return [start,end+LATE]
 
 
-def plan(apps, scroll, part='all', numbers=None, missing=None):
-    """Every launch in its order. `open` leaves typing and scrolling out. `scroll` opens the big note once, then scrolls it."""
+def plan(apps, scroll, part='all', numbers=None, missing=None, data=None):
+    """Balance each measurement separately. Identical groups keep adjacent starts."""
     for number in range(rounds.ROUNDS+1) if numbers is None else numbers:
         for index, kind in enumerate(KINDS):
-            active = [a for a in apps if not missing or a not in missing[kind]]
-            for app in rounds.order(active, number, index):
-                modes = ['word', 'memory']
-                if part == 'scroll':
-                    modes = [] if kind != 'five' else ['scroll'] if number else ['word', 'scroll']
-                elif part == 'all' and kind == 'five':
-                    modes.append('typing')
-                    if scroll:
-                        modes.append('scroll')
-                for mode in modes:
-                    yield number, kind, app, mode
+            modes = ['word','memory']
+            if part=='scroll':
+                modes = [] if kind!='five' else ['scroll'] if number else ['word','scroll']
+            elif part=='all' and kind=='five':
+                modes += ['typing','scroll'] if scroll else ['typing']
+            groups = []
+            for mode in modes:
+                active = [a for a in apps if (not missing or a not in missing[kind])
+                          and not outcomes.stopped(data or {},kind,mode,a)]
+                groups.append(rounds.order(active,number,index))
+            for turn in zip_longest(*groups):
+                for mode,app in zip(modes,turn):
+                    if app is not None:
+                        yield number,kind,app,mode
 
 
 def drop_partial(data):
@@ -228,6 +232,8 @@ def drop_partial(data):
     if stopped:
         data.setdefault('stopped_tries', []).append(stopped)
         tries[:] = [r for r in tries if r['round'] <= through]
+    if 'endings' in data:
+        data['endings'][:] = [e for e in data['endings'] if e['round']<=through or e['safety']]
     partial = [r for r in data['runs'] if r['round'] > through]
     if not partial:
         return
@@ -250,6 +256,8 @@ def calibrate(data, measure, checkpoint):
         if attempt:
             time.sleep(20)
         control = measure('control', 'small', 'calibrate', 0)
+        if control['outcome'] in ('input','not quiet'):
+            raise Pause('Mac in use, locked or asleep')
         attempts.append(dict(control,call=call,attempt=attempt+1))
         if outcomes.calibrated(control):
             data['calibrated'] = True
@@ -265,23 +273,20 @@ def calibrate(data, measure, checkpoint):
 
 def collect(data, measure, checkpoint):
     drop_partial(data)
+    data.setdefault('endings',[])
     runs = data['runs']
     seen = {(r['round'], r['kind'], r['app'], r['mode']) for r in runs}
-    times = {(r['kind'], r['app']): r['word_ms'] for r in runs if r['mode'] == 'word' and r['outcome'] == 'ok'}
+    times = {(r['kind'], r['app']): r['word_ms'] for r in runs if r['mode'] == 'word' and not outcomes.ending(r)}
     is_diary = data.get('part') == 'diary'
 
     def schedule(numbers):
-        apps = [a for a in data['apps'] if a not in data['left_out']
-                and (data.get('part') != 'scroll' or a not in data['skipped']['scroll'])]
-        return plan(apps, data['scroll'], data.get('part', 'all'), numbers, data['missing'])
+        apps = [a for a in data['apps'] if a not in data['left_out']]
+        if is_diary:
+            return (key for key in diary.plan(data['seed'],rounds.ROUNDS,data.get('rehearsal',False))
+                    if key[0] in numbers and not outcomes.stopped(data,key[1],key[3],key[2]))
+        return plan(apps,data['scroll'],data.get('part','all'),numbers,data['missing'],data)
 
-    if is_diary:
-        if 'order' not in data:
-            data['order'] = [list(key) for key in diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False))]
-            checkpoint()
-        order = data['order']
-    else:
-        order = rounds.schedule(data, schedule, checkpoint)
+    order = rounds.schedule(data,schedule,checkpoint)
     if data['scroll'] and 'calibrations' in data:
         calibrate(data, measure, checkpoint)
         if data['scroll'] and not data['calibrated']:
@@ -293,7 +298,7 @@ def collect(data, measure, checkpoint):
     for index, key in enumerate(map(tuple, order)):
         number, kind, app, mode = key
         last = index+1 == len(data['order']) or data['order'][index+1][0] != number
-        if (key in seen or app in outcomes.missing(data,kind,mode) or app in data['left_out'] or app in data['missing'][kind]
+        if (key in seen or outcomes.stopped(data,kind,mode,app) or app in data['left_out'] or app in data['missing'][kind]
                 or (mode in ('typing', 'scroll') and app in data['skipped'][mode])):
             if last and number > data.get('complete_through', -1):
                 data['complete_through'] = number
@@ -301,6 +306,8 @@ def collect(data, measure, checkpoint):
             continue
         for attempt in range(3):
             row = measure(app, kind, mode, times.get((kind, app), 0))
+            if row['outcome'] in ('input','not quiet'):
+                raise Pause('Mac in use, locked or asleep')
             row.update(round=number, app=app, kind=kind, mode=mode)
             failure = outcomes.fault(row)
             if failure and (outcomes.measured(row) or row.get('covered')):
@@ -315,27 +322,29 @@ def collect(data, measure, checkpoint):
             if attempt < 2:
                 checkpoint()
         runs.append(row)
+        end = outcomes.ending(row)
+        if end:
+            data['endings'].append(end)
         if failure:
             missing = data.setdefault('tool_failures',{}).setdefault(kind,{}).setdefault(mode,{})
             missing[app] = outcomes.PREFIX+failure
-        elif row['outcome'] == 'dialog' or row.get('covered'):
-            data['left_out'][app] = row.get('why', 'window covered or dialog')
-        elif row['outcome'] != 'ok':
-            skip = data['skipped'].get(mode, data['missing'][kind])
-            skip[app] = row.get('why', row['outcome'])
+        elif end:
+            if mode in data['skipped'] and not end['safety']:
+                data['skipped'][mode][app] = end['reason']
         elif mode == 'word':
             times[kind, app] = row['word_ms']
         data['complete_through'] = number if last else number-1
         checkpoint()
-        if is_diary and (data['missing'][kind] or data['left_out']):
-            return
     data['complete_through'] = rounds.ROUNDS
     if not is_diary:
-        # A memory-only turn still occupies a position after an opening failure.
-        turns = {(r['round'],r['kind'],r['app']) for r in runs if r['mode']=='word'}
-        ordered = [dict(r,mode='word') if r['mode']=='memory' and
-                   (r['round'],r['kind'],r['app']) not in turns else r for r in runs]
-        data['positions'] = rounds.positions(dict(data,runs=ordered))
+        data['positions_by_mode'] = {}
+        for mode in ('word','memory','scroll'):
+            selected = [x for x in data['order'] if x[3]==mode and x[0]]
+            if selected:
+                turns = [dict(r,mode='word') for r in runs if r['mode']==mode]
+                data['positions_by_mode'][mode] = rounds.positions(dict(order=selected,runs=turns))
+        main = 'scroll' if data.get('part')=='scroll' else 'word'
+        data['positions'] = data['positions_by_mode'].get(main,{})
         checkpoint()
     if is_diary and diary.all_runs(data):
         data['outcome'] = 'ok'
@@ -359,7 +368,7 @@ def summarize(data):
             result[kind][app] = stats
             if (kind=='five' and (stats or data.get('part')=='scroll') and data['scroll']
                     and app not in data['left_out'] and app not in data['skipped']['scroll']
-                    and app not in data['missing'][kind] and app not in outcomes.missing(data,kind,'scroll')):
+                    and app not in data['missing'][kind] and not outcomes.reason(data,kind,'scroll',app)):
                 samples = [r for r in data['runs'] if r['app'] == app and r['mode'] == 'scroll'
                            and r['outcome'] == 'ok' and r['round']]
                 if sorted(r['round'] for r in samples) != list(range(1, rounds.ROUNDS+1)):
@@ -539,9 +548,6 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         resume_cleanup(directory,Path.home(),data,copies)
     drop_partial(data)
     rounds.select_apps(data)
-    if len(data['left_out']) == len(apps):
-        save(result, data)
-        raise SystemExit('No eligible apps')
     os.environ['LOCAL_MEASURE'] = 'quiet'
     home = Path.home()
     containers = {app: homes.protected(home,app,path) for app in homes.IDS
@@ -604,8 +610,6 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         quiet(deadline)
         if subprocess.check_output([directory/'measure', '--reader'], text=True).strip() != 'picture':
             raise Pause('window capture unavailable')
-        if is_diary and (data['missing']['diary'] or data['left_out']):
-            raise SystemExit('Diary set not complete')
         if data['complete_through'] == rounds.ROUNDS:
             if is_diary and not diary.complete(data):
                 raise SystemExit('Diary set not complete')
