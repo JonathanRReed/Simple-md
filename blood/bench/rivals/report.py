@@ -160,12 +160,16 @@ def scroll_distances(data):
 
 def distance_reason(data, view, app):
     stats = data['summary']['five']
-    ours, theirs = (stats.get(a,{}).get(DISTANCE,{}).get('median') for a in (view,app))
-    if not ours or not theirs:
+    if any(DISTANCE not in stats.get(a,{}) for a in (view,app)):
         return 'scroll distance unproven'
-    if 5*abs(ours-theirs) > ours:
-        return f'median scroll distance differs by over 20% ({ours:g} vs {theirs:g} source lines)'
     return ''
+
+
+def short(data, view, app):
+    """Letters differ in size, so the same wheel turns pass more lines in one app than in another.
+    Passing far fewer lines is less work. It can take a win from us, never a loss."""
+    ours, theirs = (data['summary']['five'][a][DISTANCE]['median'] for a in (view,app))
+    return f'we passed fewer source lines ({ours:g}, they {theirs:g})' if 5*ours < 4*theirs else ''
 
 
 def score(machines):
@@ -193,9 +197,10 @@ def score(machines):
                 reasons = [distance_reason(d,view,app) if key in SCROLL else '' for d in machines]
                 results,against = zip(*(('no result',app) if reason else judge(d,view,app,kind,key)
                                         for d,reason in zip(machines,reasons)))
-                if any(reasons):
-                    outcome = 'no result'
-                elif 'loss' in results:
+                if key in SCROLL and not any(reasons):
+                    reasons = [short(d,view,app) if result=='win' else '' for d,result in zip(machines,results)]
+                    results = ['no result' if reason else result for reason,result in zip(reasons,results)]
+                if 'loss' in results:
                     outcome = 'loss'
                 elif 'no result' in results:
                     outcome = 'no result'

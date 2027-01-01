@@ -37,10 +37,10 @@ class Inputs(unittest.TestCase):
             self.assertEqual(report.verdict(key,report.spread([theirs]),report.spread([ours])),'tie')
 
     def test_scroll_distance(self):
-        def compare(distance):
+        def compare(distance, worse=False):
             apps = ['ours','markedit']
-            stats = {a:dict(still_share=report.spread([.01 if a=='ours' else .20]),
-                            standstill_ms=report.spread([10 if a=='ours' else 100])) for a in apps}
+            stats = {a:dict(still_share=report.spread([.01 if (a=='ours') != worse else .20]),
+                            standstill_ms=report.spread([10 if (a=='ours') != worse else 100])) for a in apps}
             rows = [dict(app=a,kind='five',mode='scroll',round=i,outcome='ok',scroll_from_line=5,
                          scroll_to_line=5+n,scroll_distance_lines=n)
                     for a,n in zip(apps,(100,distance)) for i in range(11)]
@@ -49,12 +49,15 @@ class Inputs(unittest.TestCase):
                         rounds=10,scroll=True,calibrated=True)
             result = report.score([data])
             return [r for r in result['verdicts'] if r['view']=='ours']
-        for n in (80,120):
+        for n in (50,80,125):
             self.assertEqual([r['verdict'] for r in compare(n)],['win','win'])
-        for n in (0,79,121):
+        for n in (0,126):
             rows = compare(n)
             self.assertEqual([r['verdict'] for r in rows],['no result','no result'])
-            self.assertIn('distance',rows[0]['reason'])
+            self.assertIn('distance' if not n else 'fewer',rows[0]['reason'])
+        # A loss stays one, however far either of us went.
+        for n in (50,100,300):
+            self.assertEqual([r['verdict'] for r in compare(n,worse=True)],['loss','loss'])
 
     def test_host(self):
         with patch.dict(os.environ, {}, clear=True):
