@@ -112,7 +112,7 @@ static NSArray<NSNumber *> *visibleLines(CGImageRef frame, BOOL split, NSDiction
     // the other pane cannot qualify it.
     if (split) request.regionOfInterest = CGRectMake(0,0,.5,1);
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:frame options:@{}];
-    if (![handler performRequests:@[request] error:nil]) return @[];
+    if (![handler performRequests:@[request] error:nil]) finish(@"recognition failed", nil);
     NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:
         @"\\bParagraph\\s+([0-9]+)\\s+is\\s+about\\b" options:NSRegularExpressionCaseInsensitive error:nil];
     NSArray *ordered = [request.results sortedArrayUsingComparator:^NSComparisonResult(VNRecognizedTextObservation *a,
@@ -165,7 +165,7 @@ static void scrollNote(BOOL calibration, BOOL split, double after, NSString *bod
         if (!first.count) finish(@"not scrolled", @"initial note position unproven");
     }
     SCWindow *window = appWindow();
-    if (!window) finish(@"no window", nil);
+    if (!window) finish(listed ? @"no window" : @"capture failed", nil);
     CGRect frame = window.frame;
     NSScreen *main = NSScreen.screens.firstObject;
     out[@"screen_hz"] = @(main.maximumFramesPerSecond);

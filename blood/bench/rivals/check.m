@@ -3,6 +3,7 @@
 #include "measure.m"
 #undef main
 #include <assert.h>
+#import <objc/runtime.h>
 #define HEADLESS
 #include "standin.m"
 
@@ -277,7 +278,39 @@ static void checkScrollProof(NSString *body) {
     assert([proof[@"scroll_distance_lines"] intValue] == [last[0] intValue]-[first[0] intValue]);
 }
 
+// Ends this process through finish(), with macOS refusing to list windows or to read a picture.
+static void refuse(BOOL list) {
+    out = [NSMutableDictionary new];
+    if (list) {
+        Method m = class_getClassMethod(SCShareableContent.class, @selector(getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:));
+        method_setImplementation(m, imp_implementationWithBlock(^(id me, BOOL a, BOOL b, void (^done)(id, NSError *)) {
+            done(nil, [NSError errorWithDomain:@"test" code:1 userInfo:nil]);
+        }));
+        snapshot(NULL);
+    } else {
+        Method m = class_getInstanceMethod(VNImageRequestHandler.class, @selector(performRequests:error:));
+        method_setImplementation(m, imp_implementationWithBlock(^BOOL(id me, NSArray *a, NSError **e) { return NO; }));
+        scrollingDocument = YES;
+        Pictures *p = [Pictures new];
+        [p save:sample(@"Paragraph 1 is about water", SCFrameStatusComplete)];
+        visibleLines([p copyFrame:0], NO, @{});
+    }
+}
+
+static NSDictionary *refused(NSString *self, NSString *what) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:self];
+    task.arguments = @[what];
+    NSPipe *pipe = task.standardOutput = [NSPipe pipe];
+    assert([task launchAndReturnError:nil]);
+    return [NSJSONSerialization JSONObjectWithData:pipe.fileHandleForReading.readDataToEndOfFile options:0 error:nil];
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
+    if (argc == 2) { refuse(!strcmp(argv[1], "--no-list")); return 9; }
+    assert([refused(@(argv[0]), @"--no-list")[@"outcome"] isEqual:@"capture failed"]);
+    NSDictionary *unread = refused(@(argv[0]), @"--no-reading");
+    assert([unread[@"outcome"] isEqual:@"not scrolled"] && [unread[@"why"] isEqual:@"recognition failed"]);
     for (NSString *result in @[@"ok",@"no word",@"dialog",@"no window"]) {
         out = [@{@"outcome":result, @"word_ms":@1500} mutableCopy];
         recordCensus(nil);

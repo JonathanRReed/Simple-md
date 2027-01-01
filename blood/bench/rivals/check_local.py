@@ -181,7 +181,7 @@ class Local(unittest.TestCase):
                     steps.validate(d,'open-2',10)
                     d['apps'] = {a:dict(name=a) for a in d['apps']}
                     self.assertEqual(report.repeated(d),
-                                     [f'Repeated start\t{app}\tround 0\tsmall\tmemory\tincomplete process list']*attempts)
+                                     [f'Failed attempt {i+1}\t{app}\tround 0\tsmall\tmemory\tincomplete process list' for i in range(attempts)])
                     d['stopped_tries'] = [[dict(d['failed_tries'][0],round=2)]]
                     self.assertIn('round 2',report.repeated(d)[-1])
                     if attempts==3:

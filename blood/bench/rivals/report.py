@@ -1,4 +1,5 @@
 """Combine the two runners' observations without pooling their samples."""
+from collections import Counter
 import json
 from decimal import Decimal
 from pathlib import Path
@@ -485,10 +486,14 @@ def table(result):
 
 
 def repeated(data):
-    """Starts thrown away because the recorder or the process list failed, named so nobody has to take our word."""
+    """Attempts thrown away because the recorder or the process list failed, named so nobody has to take our word."""
     tries = [*data.get('failed_tries', []), *(r for batch in data.get('stopped_tries', []) for r in batch)]
-    return [f"Repeated start\t{data['apps'][r['app']]['name']}\tround {r['round']}\t{r['kind']}\t{r['mode']}\t{r.get('why') or r['outcome']}"
-            for r in tries]
+    counts = Counter()
+    lines = []
+    for r in tries:
+        counts[outcomes.key(r)] += 1
+        lines.append(f"Failed attempt {counts[outcomes.key(r)]}\t{data['apps'][r['app']]['name']}\tround {r['round']}\t{r['kind']}\t{r['mode']}\t{r.get('why') or r['outcome']}")
+    return lines
 
 
 def diary_table(data):

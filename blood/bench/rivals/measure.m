@@ -463,11 +463,13 @@ static BOOL locate(CGImageRef frame, CGRect *middle) { return headings(frame, mi
 #include "pictures.inc"
 
 // Restrict both the stream and the final check to this process's window.
+static BOOL listed;     // macOS answered the last time we asked for its windows
 static SCWindow *ownedWindow(CGWindowID wanted, pid_t owner) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block SCWindow *window;
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
+        listed = content && !error;
         for (SCWindow *w in content.windows)
             if (w.windowID == wanted && w.owningApplication.processID == owner) { window = w; break; }
         dispatch_semaphore_signal(done);
@@ -628,6 +630,7 @@ static double recordWord(SCStream *stream, Pictures *pictures, dispatch_queue_t 
 // Verify that the note stayed open. This picture never supplies a timing.
 static CGImageRef copyWindowPicture(void) {
     SCWindow *window = appWindow();
+    if (!window && !listed) finish(@"capture failed", nil);
     if (!window) return NULL;
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *config = [SCStreamConfiguration new];
@@ -961,6 +964,8 @@ int main(int argc, char **argv) { @autoreleasepool {
         }
         if (!n) finish(@"no window", nil);
         if (n > 1) finish(@"dialog", @"more than one window");
+        // The window was there, but macOS never named it to the recorder.
+        if (!read && screen && !out[@"filter_request_ms"] && !listed) finish(@"capture failed", nil);
         finish(read ? @"ok" : @"no word", nil);
     }
     measureMemory(seen);
