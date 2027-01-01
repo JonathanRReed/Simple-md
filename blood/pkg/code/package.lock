@@ -4,9 +4,9 @@ Lock {
       name: "syntax"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.23"
-      commit: "f3fc22cb0beab5bef698feaf274a7d472deb61af"
-      hash: "blake3:766fa31e2f50aed883fbf7fc5e5e79a43b9f765fb22b3e48d018837ac1831ad4"
+      ref: "refs/tags/v0.0.29"
+      commit: "e81cbcb1b714fe58b5f7105029795fb684385674"
+      hash: "blake3:f5f94c345e9f548f8c70aa8db73efaa0bb5e1e73b325fb2caafeb405cf139fde"
       path: "pkg/syntax"
     }
   ]

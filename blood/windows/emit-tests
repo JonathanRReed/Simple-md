@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Blood 0.0.23 only exposes --target on build. Compile copies of the test bodies."""
+"""Blood 0.0.29 only exposes --target on build. Compile copies of the test bodies."""
 
 from pathlib import Path
 import os

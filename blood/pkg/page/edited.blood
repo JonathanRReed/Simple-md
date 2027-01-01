@@ -102,7 +102,7 @@ priv fn Page.move_state(mut p:Page,delta:text.Delta) needs { Shaper } {
             delta.splice(0).at+delta.splice(0).gone<image.stop
         // A layout can still be showing the old picture for an unfinished URL.
         if !keep { p.drop_block_at(image.start) }
-        p.room.editing=if keep { .Some(HeldImage { stop:delta.map(image.stop,.After),..image }) } else { .None }
+        p.room.editing=if keep { .Some(HeldImage { stop:delta.map(image.stop,.After),..image.clone() }) } else { .None }
     }
 }
 

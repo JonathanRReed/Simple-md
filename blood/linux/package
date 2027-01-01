@@ -9,7 +9,7 @@ name=simplemd-blood
 app=$stage/$name
 exe=$app/bin/$name
 if [ "$#" = 0 ]; then
-    ./app/alone build app.main --release -o "$PWD/build/$name"
+    ./app/alone build app.main --release --opt s --lto full -o "$PWD/build/$name"
     set -- "build/$name"
 fi
 install -Dm755 "$1" "$exe"

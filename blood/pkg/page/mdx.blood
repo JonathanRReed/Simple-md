@@ -872,7 +872,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         if j==0 || info.frames[j-1].start!=from { return .Some(move out) }
         out.alert=info.frames[j-1].accent
         let a: u64=0
-        let b=std.num.min(stop.to_owned()-from,src.len())
+        let b=std.num.min(stop-from,src.len())
         while a<b && src[a]==':' { a+=1 }
         let name=a
         while a<b && src[a]>32 && src[a]!='[' { a+=1 }

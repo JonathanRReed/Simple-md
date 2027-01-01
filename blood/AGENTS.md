@@ -10,7 +10,7 @@ A second SimpleMD, written in Blood, native, for macOS on Apple Silicon first. T
 - No screen capture and nothing that triggers a macOS permission prompt. Make pictures with `--headless-render`. If a real window is unavoidable, open it for a few seconds and close it.
 
 ## Tools
-- Compiler: `blood/bloodw`, never a bare `blood`. It pins 0.0.23 and keeps caches in the project folder. Blood's source: `~/.t3/projects/simple-md-blood/blood-src` (read `skills/blood`, `docs/guide`, `pkg/NAME/README.md`). Don't edit it.
+- Compiler: `blood/bloodw`, never a bare `blood`. It pins 0.0.29 and keeps caches in the project folder. Blood's source: `~/.t3/projects/simple-md-blood/blood-src` (read `skills/blood`, `docs/guide`, `pkg/NAME/README.md`). Don't edit it.
 - `bloodw test` needs a name (`bloodw test -k 'store.'`) and puts itself in the Mac's queue with 4 GB and 600 s, one test run at a time over all helpers. The compiler loads the whole workspace even to list tests: 1,547 tests took 14 GB. Never call the compiler's `test` directly or through `light`.
 - `check` runs directly. A small build or program (1-2 processes, under 2 GB, about a minute) runs with `blood/tools/light CMD`: low priority, one at a time for the whole project, stopped above 2.5 GB or 150 s. Use it to get a program working before it goes to the queue.
 - Everything bigger, and every measurement you will quote, goes through the Mac's queue: `~/.local/bin/mac-slot run --project Simple-md-Blood --gb N --limit SECONDS -- CMD`, with limits close to what it really needs. We get one place at a time, so aim for one job under 5 minutes. Never go around the queue or change its order.

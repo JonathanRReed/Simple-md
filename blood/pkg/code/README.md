@@ -80,7 +80,7 @@ The held-out comparison writes totals per language only.
 ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 2 --limit 240 -- "$PWD/bench/run.sh"
 ```
 
-The queue builds the native program with Blood 0.0.23 in release mode at
+The queue builds the native program with Blood 0.0.29 in release mode at
 optimization level 3. Only the comparison script uses Node. It resolves
 Shiki from the read-only old app, uses Oniguruma and its SimpleMD CSS
 variable theme, and disables tokenization timeouts just as the renderer does.

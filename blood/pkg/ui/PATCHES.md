@@ -6,7 +6,7 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
 * Workspace and package.blood. Drop the unused inbox packages and other
   platform link commands. Keep linux/wayland_stubs.c for the Mac link and
   ios/surface.blood for the shared routing tests. Resolve abi and the
-  test dependency verify with Blood 0.0.23. Run `./bloodw pkg lock` in
+  test dependency verify with Blood 0.0.29. Run `./bloodw pkg lock` in
   blood before the first check. Run batches 0 to 5 of `spikes/host/test.sh N` through mac-slot
   for the UI tests and a headless menus build with workspace dependencies.
 * app/runner.blood. Live Mac windows share NSApp and check all inboxes

@@ -634,7 +634,7 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     r.reveal=reveal
     r.writing=writing
     if tree.options.mdx && leaf.kind==markdown.HEADING && facts.components.headings.get_view(facts.components.original(from)) is .Some(number) {
-        r.out.step = number.to_owned()
+        r.out.step = number
         if !facts.components.compact { r.out.add("$number. ",from,0,Look { to:0,bits:BOLD }) }
     }
     // A later slice goes on with what is open where it starts.

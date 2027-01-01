@@ -155,7 +155,7 @@ priv fn Targets.check(mut cache: Targets, project: Project, here: Inventory, tar
     }
     if !note_name(file) { return "Incomplete" }
     if !cache.files.contains(file) {
-        if cache.skipped.get_view(file) is .Some(blocked) { return if blocked.to_owned() { "Blocked" } else { "Incomplete" } }
+        if cache.skipped.get_view(file) is .Some(blocked) { return if blocked { "Blocked" } else { "Incomplete" } }
         if cache.pages.len()+cache.skipped.len() >= 16 { return "Incomplete" }
         if cache.buffer.is_empty() { cache.buffer = Vec.filled<u8>(LINK_LIMIT+1,0) }
         let n = Bell.local_target(project.root,file,mut cache.buffer)

@@ -9,11 +9,10 @@ root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
 small="$root/cache/alone/$(printf %s "$here" | shasum | cut -c1-12)"
 app="$here/../build/SimpleMD Blood.app"
 rm -f "$small/simplemd-blood"
-if [ -n "$MAC_SLOT_HELD" ]; then
-    "$here/alone" build app.main --release -o simplemd-blood
-else
-    "$here/alone" light build app.main --release -o simplemd-blood
-fi
+light=light
+[ -n "$MAC_SLOT_HELD" ] && light=
+# Small code, joined over the whole program. Overflow and bounds checks stay on.
+"$here/alone" $light build app.main --release --opt s --lto full -o simplemd-blood
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$small/simplemd-blood" "$app/Contents/MacOS/simplemd-blood"

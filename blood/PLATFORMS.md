@@ -205,10 +205,10 @@ that the app itself left behind. A copy of any other version always stays.
 
 ## Repeating the checks
 
-Run from `blood/` with Blood 0.0.23 (`BLOOD_LINUX_SHA256`
-`22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a`,
+Run from `blood/` with Blood 0.0.29 (`BLOOD_LINUX_SHA256`
+`9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083`,
 `BLOOD_MACOS_SHA256`
-`f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355`):
+`f9d08c66232ecf20ac9b57653e9556fd1f21e956e72cae2ba7cf829e303e7e86`):
 
 - Workspace & app check: `./bloodw check && ./app/alone check app`
 - Linux full tests & saving proofs: `./linux/tests`, `./linux/package`,

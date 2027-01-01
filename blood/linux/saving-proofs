@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 stops="${1:-10000}"
 app_exe="${2:-}"
 root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
-blood="$root/toolchain/blood-0.0.23-f3fc22cb0/bin/blood"
+blood="$root/toolchain/blood-0.0.29-e81cbcb1b/bin/blood"
 
 export SIMPLEMD_BLOOD_ROOT="$root"
 export BLOOD_PKG_CACHE="$root/cache/pkgs"
