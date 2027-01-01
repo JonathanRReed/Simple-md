@@ -43,7 +43,9 @@ def rehearse(root):
             row['events_ms'] = {k:float(v)-row['launch_uptime_ms'] for k,v in
                                 (line.split() for line in log.read_text().splitlines())}
         if mode == 'memory':
-            require('pictures' not in row and not row.get('stream_ready'), label+' took pictures')
+            require('pictures' not in row and not row.get('stream_ready'), label+' started a stream')
+            require(row.get('memory_check_ms', -1) >= row.get('memory_ms', 0) and
+                    bool(row.get('memory_readable')) == (kind != 'chrome'), label+' readiness after memory')
             require(row.get('settled') and row['memory_ms'] >= row['memory_3s_ms']+1999
                     and row['memory_3s_ms'] >= max(row['window_ms'], after)+2999, label+' memory timing')
         else:
@@ -63,6 +65,7 @@ def rehearse(root):
                 require(abs(error) <= bound, label+' missed paint')
                 require(0 <= paint-window-delay <= 2*frame, label+' test app painted late')
                 prior = row['previous_picture_ms']
+                require(row['earliest_ms'] == prior and row['latest_ms'] == row['word_ms'], label+' bad bounds')
                 require(prior is not None and row['first_picture_ms'] <= prior <= paint+1
                         and abs(row['word_ms'] - prior - row['word_step_ms']) <= 1, label+' bad bracket')
                 print(label, 'first gap %.1f ms, error %.1f ms, limit %.1f ms' % (gap, error, bound), flush=True)
@@ -74,6 +77,7 @@ def rehearse(root):
             run('delay', delay)
     run('chrome')
     run('split')
+    run('chrome', mode='memory')
     baseline = run('hold', mode='memory')
     for kind, expected in [('hold',200), ('release',100), ('helper',200)]:
         sample = run(kind, mb=200, mode='memory')

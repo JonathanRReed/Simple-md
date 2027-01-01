@@ -144,15 +144,28 @@ static double firstWord(Pictures *pictures, double seen) {
     out[@"first_delivery_ms"] = @(frames.firstObject.delivered-frames.firstObject.stamp);
     NSUInteger count = [pictures read:high];
     if (!count) return 0;
-    // The reader assumes the word stays visible. Skip identical pictures at either bound.
+    NSMutableDictionary<NSData *, NSNumber *> *read = [NSMutableDictionary new];
+    read[frames[high].bytes] = @(count);
+    // Find an upper bound quickly. A repaint can temporarily hide a heading.
     while (low < high) {
         NSUInteger mid = low + (high - low) / 2;
         if (low && frames[mid].bytes == frames[low-1].bytes) low = mid + 1;
         else if (frames[mid].bytes == frames[high].bytes) high = mid;
         else {
             NSUInteger matches = [pictures read:mid];
+            read[frames[mid].bytes] = @(matches);
             if (matches) { high = mid; count = matches; }
             else low = mid + 1;
+        }
+    }
+    // Verify every earlier distinct image, even across a blank interval.
+    for (NSUInteger i = 0; i < low; i++) {
+        NSData *image = frames[i].bytes;
+        if (!read[image]) read[image] = @([pictures read:i]);
+        if (read[image].unsignedIntegerValue) {
+            count = read[image].unsignedIntegerValue;
+            low = i;
+            break;
         }
     }
     double stamp = frames[low].stamp;
@@ -160,6 +173,9 @@ static double firstWord(Pictures *pictures, double seen) {
     out[@"heading_count"] = @(count);
     out[@"word_delivery_ms"] = @(frames[low].delivered-stamp);
     out[@"word_ms"] = @(round(stamp - t0));
+    out[@"earliest_ms"] = low ? out[@"previous_picture_ms"] : @(round(seen-t0));
+    out[@"latest_ms"] = out[@"word_ms"];
+    out[@"first_gap_ms"] = @(frames.firstObject.stamp-seen);
     out[@"word_step_ms"] = @(round(stamp - (low ? frames[low-1].stamp : seen)));
     return stamp;
 }

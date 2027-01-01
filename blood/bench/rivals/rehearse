@@ -57,9 +57,12 @@ for app in d['apps']:
 for row in d['runs']:
     assert row['load_before'] == row['load'] and 'load_after' in row
     if row['mode'] == 'word':
+        assert row['earliest_ms'] == (row['previous_picture_ms'] if row['previous_picture_ms'] is not None else row['window_ms'])
+        assert row['latest_ms'] == row['word_ms']
         assert row['stream_ready'] and row['heading_count'] == 1 and 'previous_picture_ms' in row
         assert 0 <= row['first_picture_ms'] - row['window_ms'] <= 3000/(row['screen_hz'] or 60)
     else:
+        assert row['memory_readable'] and row['memory_check_ms'] >= row['memory_ms']
         assert row['settled'] and row['memory_ms'] >= row['memory_3s_ms']+1999 and 'pictures' not in row
 PYTHON
 for step in open-1 open-2 diary windows; do [ -f "$D/steps/$step" ]; done

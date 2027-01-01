@@ -1,7 +1,7 @@
 // measure: starts one app with one note, measures it, closes it by its process id. One line of JSON on stdout.
 //   measure [--memory | --typing [--edit]] [--document] [--picture] [--last PNG] [--capture MS] [--after MS] [--limit S] [--front] [--no-recents] [--word W] [--pids FILE] [--log FILE] [--env K=V]... -- PROGRAM ARGS...
 // By default: time until the app's window is on the screen, and until WORD can be read in it by OCR or accessibility.
-// With --memory: no pictures or accessibility. Sample the whole family at +3 s and again after two quiet seconds.
+// With --memory: one picture only after the footprint, no accessibility. Sample the whole family at +3 s and again after two quiet seconds.
 // --document: open the URL through Launch Services. --typing: time keys in a separate source editor run.
 // --front: this program takes the front first and hands it to the app, as a start from the Dock would.
 // --no-recents: the app cannot reach macOS's list of recent documents. AppKit adds a note there even with a limit of 0.
@@ -218,25 +218,28 @@ static void openDocument(char **argv, char **env) {
     NSURL *exe = [NSURL fileURLWithPath:@(argv[0])].URLByResolvingSymlinksInPath;
     NSURL *bundle = exe.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
     NSWorkspaceOpenConfiguration *config = configuration(argv, env);
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    // Subscribe before requesting the document. No running-app enumeration
+    // between the first window and the common single-window capture path.
     __block NSRunningApplication *received;
+    __block BOOL completed = NO;
+    id token = [workspace.notificationCenter addObserverForName:NSWorkspaceWillLaunchApplicationNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+        NSRunningApplication *r = notification.userInfo[NSWorkspaceApplicationKey];
+        if (r.processIdentifier > 0 && [r.executableURL.URLByResolvingSymlinksInPath.path isEqual:exe.path])
+            received = r;
+    }];
     beginLaunch();
     [workspace openURLs:@[file] withApplicationAtURL:bundle configuration:config
         completionHandler:^(NSRunningApplication *running, NSError *error) {
-        received = running;
-        dispatch_semaphore_signal(done);
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!received) received = running; completed = YES; });
     }];
-    // The callback can come after the first window. Observe the process from the start.
-    while (dispatch_semaphore_wait(done, DISPATCH_TIME_NOW)) {
-        for (NSRunningApplication *r in workspace.runningApplications)
-            if ([r.executableURL.URLByResolvingSymlinksInPath.path isEqual:exe.path]) { opened = r; break; }
-        if (opened) break;
+    while (!received && !completed) {
         if (told || now() - t0 > 30000) finish(@"document launch timed out", nil);
-        systemPrompt();
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.005]];
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.001]];
     }
-    if (!opened) opened = received;
+    [workspace.notificationCenter removeObserver:token];
+    opened = received;
     if (opened.processIdentifier <= 0 || ![opened.executableURL.URLByResolvingSymlinksInPath.path isEqual:exe.path])
         finish(@"document launch failed", nil);
     app = opened.processIdentifier;
@@ -316,14 +319,14 @@ static NSArray<NSValue *> *headings(CGImageRef frame, CGRect *middle, NSArray<NS
         } else if (scorecard) {
             // Vision can join two panes into one line. Use the boxes for
             // each matching range, not the box around both paragraphs.
+            NSUInteger from = 0;
             for (NSTextCheckingResult *match in [phrases matchesInString:text options:0 range:NSMakeRange(0,text.length)]) {
                 VNRectangleObservation *part = [reading boundingBoxForRange:match.range error:nil];
                 BOOL heading = [match rangeAtIndex:1].location != NSNotFound;
-                if (heading) {
-                    NSString *prefix = [text substringToIndex:match.range.location];
-                    if ([prefix rangeOfString:@"[›»>/]|\\.mdx?\\b"
-                                     options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].length) continue;
-                }
+                NSString *prefix = [text substringWithRange:NSMakeRange(from, match.range.location-from)];
+                from = NSMaxRange(match.range);
+                // Allow a line number and Markdown's #, never a path prefix.
+                if (heading && [prefix rangeOfString:@"[^0-9#\\s]" options:NSRegularExpressionSearch].length) continue;
                 [(heading ? candidates : body) addObject:@(part ? part.boundingBox : box)];
             }
         } else if (hasWord(text)) [candidates addObject:@(box)];
@@ -527,7 +530,7 @@ static BOOL snapshot(CGRect *middle) {
 // Losing a helper can hide CPU time. Start the quiet interval over whenever
 // membership changes, counters go backwards, or a sample was delayed.
 static BOOL quietCPU(NSDictionary *before, NSDictionary *after, double elapsed) {
-    if (before.count != after.count || elapsed <= 0 || elapsed > 750) return NO;
+    if (before.count != after.count || elapsed <= 0) return NO;
     double used = 0;
     for (NSNumber *pid in after) {
         double delta = [after[pid] doubleValue] - [before[pid] doubleValue];
@@ -555,9 +558,10 @@ static void measureMemory(double seen, double after) {
     if (initial.count != all.count) finish(@"incomplete footprint", nil);
     out[@"memory_3s_mb"] = @(round(mb * 10) / 10);
     out[@"memory_3s_ms"] = @(round(from-t0));
-    NSDictionary *previous = initial;
+    NSMutableArray<NSDictionary *> *samples = [NSMutableArray arrayWithObject:initial];
+    NSMutableArray<NSNumber *> *times = [NSMutableArray arrayWithObject:@(from)];
     NSMutableDictionary *latest = [initial mutableCopy];
-    double last = from, quietSince = from;
+    double last = from;
     // Retain the original ten-second CPU observation even if memory settles early.
     while (!out[@"memory_mb"] || !out[@"cpu_ms_in_10s"]) { @autoreleasepool {
         double next = last + 500;
@@ -570,8 +574,26 @@ static void measureMemory(double seen, double after) {
         double size = footprint(sample, cpu), stamp = now();
         if (!cpu[@(app)]) finish(@"incomplete CPU sample", nil);
         if (!out[@"memory_mb"]) {
-            if (sample.count != cpu.count || !quietCPU(previous, cpu, stamp-last)) quietSince = stamp;
-            BOOL settled = stamp-quietSince >= 2000;
+            // Compare cumulative counters over the whole trailing interval.
+            // Never average across a missing sample or a change of helpers.
+            if (stamp-last > 750 || ![samples.lastObject.allKeys count] ||
+                ![sample isEqualToSet:[NSSet setWithArray:samples.lastObject.allKeys]]) {
+                [samples removeAllObjects];
+                [times removeAllObjects];
+            }
+            if (sample.count == cpu.count) {
+                [samples addObject:cpu];
+                [times addObject:@(stamp)];
+            } else {
+                [samples removeAllObjects];
+                [times removeAllObjects];
+            }
+            while (times.count > 1 && stamp-times[1].doubleValue >= 2000) {
+                [times removeObjectAtIndex:0];
+                [samples removeObjectAtIndex:0];
+            }
+            double span = stamp-times.firstObject.doubleValue;
+            BOOL settled = times.count && span >= 2000 && quietCPU(samples.firstObject, cpu, span);
             if (settled || stamp >= anchor + 30000) {
                 if (sample.count != cpu.count) finish(@"incomplete footprint", nil);
                 out[@"settled"] = @(settled);
@@ -579,6 +601,11 @@ static void measureMemory(double seen, double after) {
                 out[@"memory_mb"] = @(round(size * 10) / 10);
                 out[@"processes"] = @(sample.count);
                 out[@"programs"] = names(sample);
+                out[@"quiet_interval_ms"] = @(round(span));
+                if (windows(&covered) != 1) finish(@"memory window changed", nil);
+                out[@"memory_check_ms"] = @(round(now()-t0));
+                if (!snapshot(NULL)) finish(@"no word", @"heading missing after footprint");
+                out[@"memory_readable"] = @YES;
             }
         }
         if (!out[@"cpu_ms_in_10s"]) {
@@ -591,7 +618,6 @@ static void measureMemory(double seen, double after) {
                 out[@"cpu_ms_in_10s"] = @(round(used * 10000 / elapsed * 10) / 10);
             }
         }
-        previous = cpu;
         last = stamp;
     } }
     if (windows(&covered) != 1) finish(@"dialog", @"window count changed");
@@ -646,7 +672,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     if (scrolling && (!screen || typing || memory || (!calibration && !CGPreflightPostEventAccess()))) finish(@"scrolling unavailable", nil);
     if (typing && (!screen || memory)) finish(@"typing needs pictures", nil);
     if (typing && !CGPreflightPostEventAccess()) finish(@"posting keys unavailable", nil);
-    if (screen && !CGPreflightScreenCaptureAccess()) finish(@"capture unavailable", nil);
+    if ((screen || memory) && !CGPreflightScreenCaptureAccess()) finish(@"capture unavailable", nil);
     if (!screen && !memory && !AXIsProcessTrusted()) finish(@"no accessibility", @"the program this runs from may not use accessibility");
     diagnostic = checkFiles && screen;
     known = prompts();

@@ -90,10 +90,15 @@ static void checkPictures(NSString *body) {
     p.frames = [NSMutableArray arrayWithObject:first];
     assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == round(found - t0));
     assert(out[@"previous_picture_ms"] == NSNull.null);
+    assert([out[@"earliest_ms"] doubleValue] == 0 && [out[@"latest_ms"] isEqual:out[@"word_ms"]]);
+    p.frames = [@[first, prior, first] mutableCopy];
+    assert(firstWord(p, t0) == found && out[@"previous_picture_ms"] == NSNull.null);
+    p.frames = [NSMutableArray arrayWithObject:first];
     // Two widely spaced pictures must not be reported at the requested rate.
     prior.stamp = found - 170;
     [p.frames insertObject:prior atIndex:0];
     assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == 170);
+    assert([out[@"earliest_ms"] isEqual:out[@"previous_picture_ms"]]);
     [p.frames removeAllObjects];
     [p save:empty];
     assert(!firstWord(p, t0));
@@ -231,7 +236,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
     checkSwitch();
     checkPictures(contents(argv[1]));
-    for (NSString *text in @[@"Sunflower", @"note.md > Sunflower by the water\nSome other text",
+    for (NSString *text in @[@"Sunflower", @"Folder : Sunflower by the water\nA flower grows near the bank.",
+                             @"note.md > Sunflower by the water\nSome other text",
                              @"note.md > Sunflower by the water\nA flower grows near the bank.",
                              @"Sunflower by the water|Sunflower by the water\nA flower grows near the bank.|A flower grows near the bank."]) {
         Pictures *pictures = [Pictures new];
@@ -245,6 +251,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     }
     checkTyping(contents(argv[2]));
     NSDictionary *base = @{@1: @10, @2: @5};
+    assert(quietCPU(base, @{@1: @50, @2: @5}, 2000)); // A burst of 40 ms is only 2%.
+    assert(!quietCPU(base, @{@1: @110, @2: @5}, 2000));
     assert(quietCPU(base, @{@1: @20, @2: @19}, 500));
     assert(!quietCPU(base, @{@1: @20, @2: @20}, 500)); // Exactly 5% of a core.
     assert(!quietCPU(base, @{@1: @10, @2: @40}, 500));
