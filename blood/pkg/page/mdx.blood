@@ -180,6 +180,27 @@ priv fn card_node(name: str) -> bool {
     }
 }
 
+// A chain of equalities on one property names alternatives. A chain
+// of inequalities names exclusions. Leave other conditions as written.
+priv fn branch_caption(raw: str) -> str {
+    let fallback="When ${short(raw,192)}"
+    if !raw.starts_with("props.") || raw.len()>512 { return fallback }
+    let i=6u64
+    let field=word(std.bytes.of_str(raw),mut i)
+    if field=="" { return fallback }
+    let exclude=raw[i..raw.len()].starts_with(" !== ")
+    let prefix=if exclude { "props.$field !== " } else { "props.$field === " }
+    let names=""
+    for part in raw.split(if exclude { " && " } else { " || " }) {
+        if !part.starts_with(prefix) { return fallback }
+        let value=scalar(part[prefix.len()..part.len()].clone(),false)
+        if value=="" || value.contains(",") || value.contains(" ") || value.contains("\n") { return fallback }
+        if names!="" { names.push(", ") }
+        names.push(value)
+    }
+    if exclude { "Except $names" } else { "For $names" }
+}
+
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>,exact: Map<str,bool>) -> u32 {
     let color = accent(r.name)
     if color==0 {
@@ -202,7 +223,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
             if (r.name=="show" || r.name=="Show") && key=="when" {
-                c.preview="When ${short(raw,96)}"
+                c.preview=branch_caption(raw)
             }
             support|=c.option(r.name,key,raw)
             if r.name=="source" && key=="src" && raw.len()>17 && raw.starts_with("require(") && raw.ends_with(").default") {

@@ -234,3 +234,10 @@ test "MDX folds the import immediately following a multiline declaration" {
         assert shown.contains("Here") && !shown.contains("Secret") && !shown.contains("import *")
     }
 }
+
+test "MDX branch caption retains every alternative and the sense of an exclusion" {
+    let raw="<show when={props.framework === 'react-router' || props.framework === 'tanstack-start' || props.framework === 'waku'}>First</show>\n\n<show when={props.framework !== 'next' && props.framework !== 'astro'}>Second</show>"
+    let s=page_words(raw,false)?
+    assert s.contains("react-router") && s.contains("tanstack-start") && s.contains("waku")
+    assert s.contains("Except next, astro") && s.contains("First") && s.contains("Second")
+}
