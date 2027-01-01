@@ -46,10 +46,11 @@ priv fn open_block(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, la
     if b == '`' || b == '~' {
         let size = fence_size(p, d)
         if size > 0 {
-            // The last line of a commented example can start with backticks.
-            // Only keep it in the paragraph when a complete JSX comment owns it.
+            // A comment or JSX attribute can end on a fence marker.
+            // Only a complete token can claim that line.
             if p.o.mdx && lazy && !p.lines.is_empty() && p.end-p.lines[0].from<=65536 {
                 let start=p.lines[0].from
+                if d[start]=='<' && tag_end(d[0..p.end],start)>p.ink { return NOTHING }
                 if d[start..p.end].starts_with("{/*") {
                     let (kind,end)=mdx_token(d[0..p.end],start)
                     if kind==MDX_COMMENT && end>p.ink { return NOTHING }

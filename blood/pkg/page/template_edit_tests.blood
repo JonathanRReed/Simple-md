@@ -127,3 +127,39 @@ test "MDX imported template declarations do not leave stray disclosure headings"
     assert words.contains("Keep this") && words.contains("Follow this step.")
     assert !words.contains("Imports and exports") && !words.contains("second line")
 }
+
+test "MDX unfinished attribute cannot take the next heading or fence without a blank line" {
+    for eol in ["\n","\r\n"] {
+        for body in ["## Heading\n\nWords.\n\n## Last","- First\n- Second\n\n## Last","```js\nlet x = 1\n```\n\n## Last"] {
+            let tail=body.replace("\n",eol)
+            let raw="<X a={`$eol$tail"
+            let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+            defer tree.close()
+            let clean=markdown.parse(tail,tree.options)
+            defer clean.close()
+            let suffix=""
+            let expected=""
+            let start=raw.len()-tail.len()
+            tree.tokens(start,tree.len) { t =>
+                if t.from>=start && (t.kind==markdown.HEADING || t.kind==markdown.ITEM || t.kind==markdown.CODE) {
+                    suffix.push("${t.kind}:${t.from-start} ")
+                }
+            }
+            clean.tokens(0,clean.len) { t =>
+                if t.kind==markdown.HEADING || t.kind==markdown.ITEM || t.kind==markdown.CODE {
+                    expected.push("${t.kind}:${t.from} ")
+                }
+            }
+            assert suffix==expected
+        }
+    }
+}
+
+test "MDX complete attribute templates keep markup out of the following prose" {
+    for body in ["## Hidden\n- item","~~~js\nHidden\n~~~","first\n\n### Hidden"] {
+        let raw="<Example code={`$body`} />\n\n## After\n\nRead **on**."
+        let words=page_words(raw,false)?
+        assert !words.contains("Hidden") && words.contains("After") && words.contains("Read on.")
+        assert !words.contains("## After") && !words.contains("**on**")
+    }
+}

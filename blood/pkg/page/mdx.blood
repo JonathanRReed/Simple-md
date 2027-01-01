@@ -553,7 +553,8 @@ priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,end: u64,k
         // Markdown can split a complete MDX token into paragraphs at a
         // blank line. Keep the scanner's boundaries, including an exact
         // stop before any author text following the token.
-        if kind==markdown.MDX_ESM || std.bytes.find(d,from,to,"\n\n")<to || std.bytes.find(d,from,to,"\r\n\r\n")<to {
+        if kind==markdown.MDX_ESM || (kind==markdown.MDX_TAG && std.bytes.find_byte(d,from,to,96)<to) ||
+            std.bytes.find(d,from,to,"\n\n")<to || std.bytes.find(d,from,to,"\r\n\r\n")<to {
             c.cuts.push(from)
             c.cuts.push(to)
         }

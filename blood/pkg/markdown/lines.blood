@@ -233,15 +233,15 @@ priv fn add_text(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, open
     p.lines.push(Line { from: p.ink, to: p.next, tab: 0 })
 }
 
-// Only inspect the previous line. A template inside a declaration or a
-// JSX attribute can contain Markdown fences and lists. A
-// segment never ends inside a paragraph, so it needs no saved scan state.
+// A declaration can contain Markdown fences. Only inspect the previous
+// line. Let ordinary blocks start after unfinished JSX attributes. The
+// page joins their pieces only once the scanner finds a complete tag.
 priv fn in_template(mut p: Parser,d: [u8]) -> bool {
     let n=p.lines.len()
     if n==0 { return false }
     if n==1 { p.template_open=false }
     let start=p.lines[0].from
-    if p.end-start>65536 || (d[start]!='<' && !esm_at(d,start)) { return false }
+    if p.end-start>65536 || !esm_at(d,start) { return false }
     let last=p.lines[n-1]
     let template_line=p.template_open
     let i=last.from
@@ -252,8 +252,7 @@ priv fn in_template(mut p: Parser,d: [u8]) -> bool {
             else {
                 let j=i
                 while j>start && d[j-1]<=32 { j-=1 }
-                let attr=j>=start+2 && d[j-1]=='{' && d[j-2]=='='
-                if attr || (d[start]!='<' && j>start && (d[j-1]=='=' || d[j-1]=='(')) {
+                if j>start && (d[j-1]=='=' || d[j-1]=='(' || d[j-1]=='{') {
                     p.template_open=true
                     template_line=true
                 }
