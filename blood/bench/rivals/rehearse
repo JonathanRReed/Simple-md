@@ -15,6 +15,8 @@ git config --global --add safe.directory '*'
 D=/tmp/night
 unset COMPARE_DIR
 (cd "$here" && python3 -B check_diary.py)
+# The first start of our build registers it. Nothing else here opens .mdx, so it would become the default in the middle of a set.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$blood/build/SimpleMD Blood.app"
 # With --diary, skip the build, the other apps and every real window check.
 if [ "${1:-}" = --diary ]; then
     (cd "$here" && python3 -B - "$D" <<'PYTHON'
@@ -33,8 +35,6 @@ PYTHON
     mkdir "$D/steps"
     touch "$D/steps/"{open-1,open-2,windows,scroll}
 else
-    # The first start of our build registers it. Nothing else here opens .mdx, so it would become the default in the middle of a set.
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$blood/build/SimpleMD Blood.app"
     (cd "$here" && python3 -B local.py prepare "$D" --apart "$RUNNER_TEMP/apps" --diary-standins)
 fi
 export PERSON=1 ROUNDS=1 LOAD=12 CHECKS="window picker routes.py"
