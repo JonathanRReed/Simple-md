@@ -330,3 +330,15 @@ test "MDX attribute recovery also preserves the expression span" {
     }
     assert tag_end("<X a={\"one\n\n# Keep\n\n}/>",0)==0
 }
+
+test "MDX attribute recovery doesn't depend on the length of the rest" {
+    // The prose reading of this tag finds no end. It has to give up early.
+    let one="<X a={<b>Users' IDs start with [ and bots' with #.</b>}/>"
+    for rest in [0u64,40000] {
+        let s="$one${" ".repeat(rest)}]}/>"
+        assert tag_end(s,0)==one.len()
+    }
+    // An apostrophe in a long attribute still counts as prose within the limit.
+    let long="<X a={<p>Don't ${"word ".repeat(3000)}</p>}/>"
+    assert tag_end(long,0)==long.len()
+}

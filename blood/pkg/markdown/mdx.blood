@@ -131,8 +131,10 @@ fn js_end(d: [u8],start: u64,esm: bool,attribute: bool) -> u64 {
 
 // If treating quotes as prose lost the closing brace, try the ordinary
 // expression scanner once. Both tag bounds and syntax spans need the same end.
+// The first try stops after 16 KB, or many such tags would each read the
+// rest of the note before the second one.
 priv fn attribute_end(d: [u8],start: u64) -> u64 {
-    let end=js_end(d,start,false,true)
+    let end=js_end(d[0..std.num.min(d.len(),start+16384)],start,false,true)
     if end==0 { js_end(d,start,false,false) } else { end }
 }
 
