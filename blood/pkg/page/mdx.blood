@@ -433,6 +433,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             c.title=.Some(span)
         }
         let tab_value=key=="value" && c.tab=="" && (r.name=="Tab" || r.name=="TabItem" || r.name=="Tabs.Tab" || r.name=="TabPanel" || r.name=="TabsContent" || r.name=="TabsTrigger")
+        let named=key=="title" || key=="label" || tab_value || (key=="heading" && c.title is .None)
         if field {
             if key=="name" || key=="path" || key=="query" || key=="header" || key=="body" || key=="cookie" { name=value.clone() }
             if key=="type" || (api && key=="method") { kind=value.clone() }
@@ -449,11 +450,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if key=="text" && (r.name=="Badge" || r.name=="Button") { c.title=.Some(span) }
         if key=="icon" || (key=="name" && r.name=="Icon") { c.icon = .Some(span); c.extra=true }
         else if (key=="href" || key=="url") && card_node(r.name) { c.href = value.clone() }
-        else if key=="title" || key=="label" || key=="caption" || tab_value { c.title = .Some(span) }
+        else if named || key=="caption" { c.title = .Some(span) }
         else { c.extra = true }
-        if key=="title" || key=="label" || tab_value {
-            c.tab = value.clone()
-        }
+        if named { c.tab = value.clone() }
         if (key=="type" || key=="variant") && color==1 {
             color = match value.lower() {
                 "tip" | "success" => 2

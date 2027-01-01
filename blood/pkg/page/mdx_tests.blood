@@ -433,3 +433,13 @@ test "MDX quoted prose outside attributes stays visible across paragraphs" {
     let raw="<Box>{\n  <p>We won't leave\nuntil it's over.</p>\n\n}</Box>"
     assert page_words(raw,false)?.contains("We won't leave")
 }
+
+test "MDX heading names a tab without replacing an explicit title" {
+    let raw="<Tabs>\n<Tab heading='Local'>\n\nHere\n\n</Tab>\n<Tab heading='Remote'>\n\nThere\n\n</Tab>\n</Tabs>"
+    let s=page_words(raw,true)?
+    assert s.find("Local")?<s.find("Here")? && s.find("Remote")?<s.find("There")?
+    for attrs in ["title='First' heading='Second'","heading='Second' title='First'"] {
+        let shown=page_words("<Box $attrs>Body</Box>",false)?
+        assert shown.contains("First") && !shown.contains("Second") && shown.split("First").len()==2
+    }
+}
