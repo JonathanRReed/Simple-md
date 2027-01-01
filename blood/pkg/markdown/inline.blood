@@ -199,7 +199,29 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
     let flow = false
     while i < to {
         if o.mdx {
-            if (d[i]=='<' || d[i]=='{' || i==x.line) && mdx_start(d,i) {
+            let module=i==x.line && esm_at(d,i)
+            if !module {
+                i=mdx_stop(d,i,to)
+                if i>=to { break }
+            }
+            if d[i]=='<' {
+                // A namespace such as svg:path is also a legal URI scheme.
+                // Only unambiguous addresses take precedence over JSX.
+                let url=scan_angle_url(d,i)
+                if url>0 {
+                    let colon=std.bytes.find_byte(d,i+1,url,':')
+                    if d[colon+1..url].starts_with("//") || same_letters(d[i+1..colon],"mailto") {
+                        i=add_angle(mut x,d,i,url,AUTO_URL,o)
+                        continue
+                    }
+                }
+                let mail=scan_angle_mail(d,i)
+                if mail>0 {
+                    i=add_angle(mut x,d,i,mail,AUTO_MAIL,o)
+                    continue
+                }
+            }
+            if module || d[i]=='{' || (d[i]=='<' && mdx_start(d,i)) {
                 let (kind,end) = mdx_token(d,i)
                 let last = end
                 if end==0 {
@@ -212,9 +234,6 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
                 i = last
                 continue
             }
-            i = mdx_stop(d,i,to)
-            if i>=to { break }
-            if d[i]=='{' || (d[i]=='<' && mdx_start(d,i)) { continue }
             if d[i]=='<' { i+=1; continue }
             if d[i]==10 || d[i]==13 {
                 let at = skip_blanks(d,skip_eol(d,i))

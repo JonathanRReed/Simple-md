@@ -50,7 +50,7 @@ priv fn tag_syntax(mut r: MdxRange,d: [u8],at: u64) {
         if b==34 || b==39 {
             i = std.bytes.find_byte(d,i+1,d.len(),b)+1
         } else if b=='{' {
-            let end = js_end(d,i,false)
+            let end = js_end(d,i,false,true)
             if end==0 { break }
             r.syntax.push(MdxMark { kind:"expression",start:i,end })
             i = end
@@ -69,6 +69,34 @@ priv fn tag_syntax(mut r: MdxRange,d: [u8],at: u64) {
     }
 }
 
+// Only bare names can be placeholders. Keep the diagnostic for native
+// elements, namespaces, fragments and unfinished tags with attributes.
+priv fn placeholder(item: MdxRange) -> bool {
+    let name=item.name
+    if name=="" || item.end-item.start!=name.len()+2 || name.contains(":") { return false }
+    for tag in BLOCK_TAGS { if name==tag { return false } }
+    match name {
+        "a" | "abbr" | "audio" | "b" | "bdi" | "bdo" | "br" | "button" | "canvas" | "cite" | "code" |
+        "data" | "datalist" | "del" | "dfn" | "em" | "embed" | "i" | "img" | "input" | "ins" | "kbd" |
+        "label" | "map" | "mark" | "meta" | "meter" | "noscript" | "object" | "output" | "picture" |
+        "pre" | "progress" | "q" | "rp" | "rt" | "ruby" | "s" | "samp" | "script" | "select" | "slot" |
+        "small" | "span" | "strong" | "style" | "sub" | "sup" | "template" | "textarea" | "time" | "u" |
+        "var" | "video" | "wbr" | "area" | "svg" | "g" | "path" | "circle" | "ellipse" | "line" | "rect" |
+        "polygon" | "polyline" | "text" | "tspan" | "image" | "use" | "defs" | "symbol" | "desc" | "mask" |
+        "clipPath" | "linearGradient" | "radialGradient" | "stop" | "pattern" | "marker" | "filter" |
+        "foreignObject" | "animate" | "animateMotion" | "animateTransform" | "metadata" | "mpath" | "set" |
+        "switch" | "textPath" | "view" | "feBlend" | "feColorMatrix" | "feComponentTransfer" | "feComposite" |
+        "feConvolveMatrix" | "feDiffuseLighting" | "feDisplacementMap" | "feDistantLight" | "feDropShadow" |
+        "feFlood" | "feFuncA" | "feFuncB" | "feFuncG" | "feFuncR" | "feGaussianBlur" | "feImage" | "feMerge" |
+        "feMergeNode" | "feMorphology" | "feOffset" | "fePointLight" | "feSpecularLighting" | "feSpotLight" |
+        "feTile" | "feTurbulence" | "math" | "mi" | "mo" | "mn" | "ms" | "mrow" | "mtext" | "mfrac" | "msqrt" |
+        "msub" | "msup" | "msubsup" | "mroot" | "mtable" | "mtr" | "mtd" | "semantics" | "annotation" |
+        "annotation-xml" | "mstyle" | "mspace" | "munder" | "mover" | "munderover" | "merror" | "mmultiscripts" |
+        "mprescripts" | "mpadded" | "mphantom" | "menclose" | "mfenced" | "maction" => false
+        _ => true
+    }
+}
+
 priv fn MdxRanges.tag(mut r: MdxRanges,mut stack: Vec<u64>,d: [u8],a: u64,b: u64,flow: bool,html: bool) {
     let close = peek(d,a+1)=='/'
     let at = if close { a+2 } else { a+1 }
@@ -79,6 +107,14 @@ priv fn MdxRanges.tag(mut r: MdxRanges,mut stack: Vec<u64>,d: [u8],a: u64,b: u64
     }
     if empty && close { return }
     if close {
+        // Wait for the parent's closing tag. A later matching close
+        // anywhere in its body wins, without searching ahead per name.
+        while html && stack.len()>1 {
+            let top=stack[stack.len()-1]
+            if r.ranges[top].name==name || !placeholder(r.ranges[top]) { break }
+            r.ranges[top].kind="literal"
+            stack.truncate(stack.len()-1)
+        }
         let index = stack.pop() ?? { return r.error(a,"Unexpected closing tag $name") }
         if r.ranges[index].name!=name { return r.error(a,"Expected closing tag for ${r.ranges[index].name}") }
         r.ranges[index].end = b
@@ -198,6 +234,12 @@ pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
             }
         }
         out.ranges.push(MdxRange { kind,start:a,end,syntax:[MdxMark { kind:syntax,start:a,end }] })
+    }
+    while fences && !stack.is_empty() {
+        let top=stack[stack.len()-1]
+        if !placeholder(out.ranges[top]) { break }
+        out.ranges[top].kind="literal"
+        stack.truncate(stack.len()-1)
     }
     if !stack.is_empty() {
         let i = stack[0]

@@ -388,3 +388,58 @@ test "component math leaves the following expression and final component at thei
         assert card.source_of(card.place_of(pos),false)==pos
     }
 }
+
+test "MDX module comments stay in the disclosure only with declarations" {
+    let line="import A from 'a'\n"
+    for body in ["<!-- note -->\n$line","{/* note */}\n$line","${line}// note\n${line}// last\n"] {
+        let t=markdown.parse(body,markdown.Options.for_path("a.mdx"))
+        defer t.close()
+        let f=Facts.new()
+        f.flipped.push(0)
+        let s=mdx_section(t,body,f,0,t.len) ?? { assert false; return }
+        assert s.pieces.len()==2 && s.plain(s.pieces[1].from,s.pieces[1].to)==body
+    }
+    for body in ["// note","// note\n$line","${line}Words // note","${line}// note\nWords","<!-- note -->\n${line}Prose","${line}<Box />","${line}{value}","${line}{/* note */ value}"] {
+        let t=markdown.parse(body,markdown.Options.for_path("a.mdx"))
+        defer t.close()
+        assert mdx_section(t,body,Facts.new(),0,t.len) is .None
+    }
+}
+
+test "MDX split exports leave prose visible" {
+    let s=page_words("export const title = 'a'\nexport const blurb =\n  \"hidden\";\n\nKept.",false)?
+    assert s.contains("Imports and exports") && !s.contains("hidden") && !s.contains("export const") && s.contains("Kept.")
+    for sep in ["\n","\n\n","\r\n \r\n"] {
+        assert page_words("export const x =${sep}Keep these words.",false)?.contains("Keep these words.")
+    }
+}
+
+test "MDX angle links survive lists tables and component bodies" {
+    for body in ["<https://a.b/> and <me@example.org>","- <https://a.b/>\n- <me@example.org>","| Link | Mail |\n| --- | --- |\n| <https://a.b/> | <me@example.org> |","<Box>\n<https://a.b/> and <me@example.org>\n</Box>"] {
+        let s=page_words(body,false)?
+        assert s.contains("https://a.b/") && s.contains("me@example.org") && !s.contains("Line ")
+    }
+}
+
+test "MDX unmatched names in text keep their brackets inside a component" {
+    let raw="<Box>\nrun <COMMAND> [OPTIONS]\nSelect<RawResult> and Option<usize> and Result<Vec<R>>\n</Box>"
+    let s=page_words(raw,false)?
+    assert !s.contains("Line ") && s.contains("<COMMAND>") && s.contains("Select<RawResult>") && s.contains("Option<usize>") && s.contains("Result<Vec<R>>")
+    let real=page_words("<Box>\nUse <Item>one\n\ntwo</Item> and <em>three</em>.\n</Box>",false)?
+    assert real.contains("one") && real.contains("two") && real.contains("three") && !real.contains("<Item>") && !real.contains("<em>")
+}
+
+test "MDX quoted prose outside attributes stays visible across paragraphs" {
+    let raw="<Box>{\n  <p>We won't leave\nuntil it's over.</p>\n\n}</Box>"
+    assert page_words(raw,false)?.contains("We won't leave")
+}
+
+test "MDX heading names a tab without replacing an explicit title" {
+    let raw="<Tabs>\n<Tab heading='Local'>\n\nHere\n\n</Tab>\n<Tab heading='Remote'>\n\nThere\n\n</Tab>\n</Tabs>"
+    let s=page_words(raw,true)?
+    assert s.find("Local")?<s.find("Here")? && s.find("Remote")?<s.find("There")?
+    for attrs in ["title='First' heading='Second'","heading='Second' title='First'"] {
+        let shown=page_words("<Box $attrs>Body</Box>",false)?
+        assert shown.contains("First") && !shown.contains("Second") && shown.split("First").len()==2
+    }
+}
