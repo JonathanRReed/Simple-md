@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from statistics import median
 import secrets
 import signal
 import subprocess
@@ -217,7 +216,9 @@ def drop_partial(data):
     data.setdefault('stopped_rounds', []).append(partial)
     data['runs'][:] = [r for r in data['runs'] if r['round'] <= through]
     for r in partial:
-        if outcomes.fault(r) or r['outcome'] == 'dialog' or r.get('covered'):
+        if outcomes.fault(r):
+            outcomes.missing(data,r['kind'],r['mode']).pop(r['app'],None)
+        elif r['outcome'] == 'dialog' or r.get('covered'):
             data['left_out'].pop(r['app'], None)
         elif r['outcome'] != 'ok':
             data['skipped'].get(r['mode'], data['missing'][r['kind']]).pop(r['app'], None)
@@ -276,7 +277,7 @@ def collect(data, measure, checkpoint):
     for index, key in enumerate(map(tuple, order)):
         number, kind, app, mode = key
         last = index+1 == len(data['order']) or data['order'][index+1][0] != number
-        if (key in seen or app in data['left_out'] or app in data['missing'][kind]
+        if (key in seen or app in outcomes.missing(data,kind,mode) or app in data['left_out'] or app in data['missing'][kind]
                 or (mode in ('typing', 'scroll') and app in data['skipped'][mode])):
             if last and number > data.get('complete_through', -1):
                 data['complete_through'] = number
@@ -286,6 +287,9 @@ def collect(data, measure, checkpoint):
             row = measure(app, kind, mode, times.get((kind, app), 0))
             row.update(round=number, app=app, kind=kind, mode=mode)
             failure = outcomes.fault(row)
+            if failure and (outcomes.measured(row) or row.get('covered')):
+                row.update(close_fault=failure, outcome='covered window' if row.get('covered') else 'ok')
+                failure = None
             # Keep the existing typing retries for a momentary loss of focus.
             retry_typing = mode == 'typing' and row['outcome'] not in ('ok','dialog') and attempt < 2
             if not failure and not retry_typing:
@@ -295,7 +299,8 @@ def collect(data, measure, checkpoint):
                 checkpoint()
         runs.append(row)
         if failure:
-            data['left_out'][app] = outcomes.PREFIX+failure
+            missing = data.setdefault('tool_failures',{}).setdefault(kind,{}).setdefault(mode,{})
+            missing[app] = outcomes.PREFIX+failure
         elif row['outcome'] == 'dialog' or row.get('covered'):
             data['left_out'][app] = row.get('why', 'window covered or dialog')
         elif row['outcome'] != 'ok':
@@ -305,7 +310,7 @@ def collect(data, measure, checkpoint):
             times[kind, app] = row['word_ms']
         data['complete_through'] = number if last else number-1
         checkpoint()
-        if is_diary and (data['missing'][kind] or set(data['left_out'])-outcomes.exclusions(data).keys()):
+        if is_diary and (data['missing'][kind] or data['left_out']):
             return
     data['complete_through'] = rounds.ROUNDS
     if not is_diary:
@@ -331,14 +336,14 @@ def summarize(data):
             # The scrolling set has one opening per app, only to know when the note stands.
             stats = {} if data.get('part') == 'scroll' else tables.summary(data, kind, app)
             result[kind][app] = stats
-            if kind == 'five' and (stats or data.get('part') == 'scroll') and app not in data['left_out'] and data['scroll'] and app not in data['skipped']['scroll']:
+            if kind == 'five' and (stats or data.get('part') == 'scroll') and app not in data['left_out'] and data['scroll'] and app not in data['skipped']['scroll'] and app not in data['missing'][kind] and app not in outcomes.missing(data,kind,'scroll'):
                 samples = [r for r in data['runs'] if r['app'] == app and r['mode'] == 'scroll'
                            and r['outcome'] == 'ok' and r['round']]
                 if sorted(r['round'] for r in samples) != list(range(1, rounds.ROUNDS+1)):
                     raise ValueError('Incomplete scrolling rounds')
                 for key in ('still_share', 'standstill_ms', 'empty_share'):
                     values = [r[key] for r in samples]
-                    stats[key] = dict(median=median(values), min=min(values), max=max(values))
+                    stats[key] = tables.spread(values)
     return result
 
 
@@ -492,7 +497,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         quiet(deadline)
         if subprocess.check_output([directory/'measure', '--reader'], text=True).strip() != 'picture':
             raise Pause('window capture unavailable')
-        if is_diary and (data['missing']['diary'] or set(data['left_out'])-outcomes.exclusions(data).keys()):
+        if is_diary and (data['missing']['diary'] or data['left_out']):
             raise SystemExit('Diary set not complete')
         if data['complete_through'] == rounds.ROUNDS:
             if is_diary and not diary.complete(data):

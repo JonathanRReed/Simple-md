@@ -186,15 +186,7 @@ def all_runs(data):
         failed = outcomes.exclusions(data)
     except ValueError:
         return False
-    if set(data['left_out']) != set(failed):
-        return False
-    expected = []
-    done = set()
-    for key in plan(data['seed'], data['rounds'], rehearsal):
-        app = key[2]
-        if app not in done:
-            expected.append(key)
-        if key == failed.get(app):
-            done.add(app)
-    return (done == set(failed) and [outcomes.key(r) for r in data['runs']] == expected
+    expected = [key for key in plan(data['seed'], data['rounds'], rehearsal)
+                if key[0] <= failed.get((key[1],key[3],key[2]), data['rounds'])]
+    return (not data['left_out'] and [outcomes.key(r) for r in data['runs']] == expected
             and all(outcomes.fault(r) or (r['outcome']=='ok' and not r.get('covered')) for r in data['runs']))

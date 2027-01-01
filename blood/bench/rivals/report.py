@@ -2,7 +2,6 @@
 import json
 from decimal import Decimal
 from pathlib import Path
-from statistics import median
 import sys
 
 import diary
@@ -49,7 +48,7 @@ def p95(values):
 
 
 def typing_stats(data, app, rows):
-    if app in data['no_typing']:
+    if app in data['no_typing'] or app in outcomes.missing(data,'five','typing'):
         return {}
     trials = [r for r in rows if r['mode'] == 'typing' and r['outcome'] == 'ok']
     if (sorted(r['round'] for r in trials) != list(range(ROUNDS+1)) or
@@ -66,6 +65,14 @@ def typing_stats(data, app, rows):
         data['typing_excluded'][app] = 'pictures too far apart (p95 over 50 ms)'
         return {}
     return stats
+
+
+def median(values):
+    ordered = sorted(values)
+    i = len(ordered)//2
+    if len(ordered)%2:
+        return ordered[i]
+    return float((Decimal(str(ordered[i-1])) + Decimal(str(ordered[i])))/2)
 
 
 def spread(values):
@@ -267,15 +274,21 @@ def summary(data, kind, app):
     rows = [r for r in data['runs'] if r['kind'] == kind and r['app'] == app]
     stats = {}
     for key, mode in METRICS.items():
+        if app in outcomes.missing(data,kind,mode):
+            continue
         samples = [r for r in rows if r['mode'] == mode and r['outcome'] == 'ok' and not r.get('covered')]
         if sorted(r['round'] for r in samples) != list(range(ROUNDS+1)):
             raise ValueError(f'Incomplete rounds for {app} {kind} {mode}')
+        if key=='cpu_ms_in_10s' and any(key not in r and r.get('close_fault') for r in samples):
+            continue
         values = [r[key] for r in samples if r['round']]
         stats[key] = spread(values)
     counted = [r for r in rows if r['round'] and r['outcome']=='ok']
     for key in DETAIL:
         samples = [r for r in counted if r['mode'] in (('word','memory') if key=='load_before' else
                    ('memory',) if key.startswith('memory_') else ('word',))]
+        if key not in ('load_before',) and samples and app in outcomes.missing(data,kind,samples[0]['mode']):
+            continue
         if samples and all(r.get(key) is not None for r in samples):
             stats[key] = spread([r[key] for r in samples])
     memory = [r for r in counted if r['mode']=='memory']
@@ -410,7 +423,8 @@ def diary_table(data):
             lines.append(f"{info['name']}\t{info['version']}\tno result\t{data['left_out'][app]}")
             continue
         stats = summary(data, 'diary', app)
-        values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) for k in ('word_ms', 'memory_mb')]
+        values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else
+                  'no result '+outcomes.missing(data,'diary',METRICS[k])[app] for k in ('word_ms', 'memory_mb')]
         lines.append('\t'.join([info['name'], info['version'], *values,*details(stats)]))
     return '\n'.join([*lines, *repeated(data)]) + '\n'
 
@@ -430,6 +444,8 @@ def local_table(data):
             continue
         for app,stats in apps.items():
             reason = excluded(data,kind,app)
+            faults = [mode+' '+apps[app] for mode,apps in data.get('tool_failures',{}).get(kind,{}).items() if app in apps]
+            reason = ', '.join(filter(None,[reason,*faults]))
             if reason == 'measured in another group':
                 continue
             if data['part']=='scroll':

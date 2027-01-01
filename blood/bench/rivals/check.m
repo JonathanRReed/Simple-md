@@ -252,6 +252,12 @@ static void checkScrollProof(NSString *body) {
 }
 
 int main(int argc, char **argv) { @autoreleasepool {
+    for (NSString *result in @[@"ok",@"no word",@"dialog",@"no window"]) {
+        out = [@{@"outcome":result, @"word_ms":@1500} mutableCopy];
+        recordCensus(nil);
+        assert([out[@"outcome"] isEqual:result] && [out[@"word_ms"] intValue]==1500);
+        assert([out[@"close_fault"] isEqual:@"incomplete process list"]);
+    }
     assert(!question(@"Sunflower by the water"));
     assert(question(@"Sign in"));
     assert(question(@"Accept the Terms of Service"));

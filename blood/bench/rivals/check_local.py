@@ -156,7 +156,9 @@ class Local(unittest.TestCase):
                         return dict(outcome='ok',word_ms=1)
                     local.collect(d,measure,lambda:None)
                     self.assertEqual(len(d.get('failed_tries',[])),attempts)
-                    self.assertEqual(app in d['left_out'],attempts==3)
+                    self.assertNotIn(app,d['left_out'])
+                    failures = d.get('tool_failures',{}).get('small',{}).get('memory',{})
+                    self.assertEqual(app in failures,attempts==3)
                     steps.validate(d,'open-2',10)
                     d['apps'] = {a:dict(name=a) for a in d['apps']}
                     self.assertEqual(report.repeated(d),
@@ -164,8 +166,8 @@ class Local(unittest.TestCase):
                     d['stopped_tries'] = [[dict(d['failed_tries'][0],round=2)]]
                     self.assertIn('round 2',report.repeated(d)[-1])
                     if attempts==3:
-                        self.assertIn('tool',d['left_out'][app])
-                        self.assertIn('incomplete process list',d['left_out'][app])
+                        self.assertIn('tool',failures[app])
+                        self.assertIn('incomplete process list',failures[app])
                         before = list(d['runs'])
                         d['runs'].remove(next(r for r in before if r['app']==app))
                         with self.assertRaises(ValueError):

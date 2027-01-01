@@ -207,6 +207,10 @@ def validate(data, name, count, *, announce=True):
             app = row.get('app')
             if not app or app in stopped:
                 raise ValueError(f'Invalid scrolling row for {app}')
+            if (row['mode']=='word' and row['round']==0 and row['outcome']=='no word'
+                    and data['missing']['five'].get(app)==row.get('why','no word')):
+                stopped[app] = row.get('why','no word')
+                continue
             if outcomes.fault(row):
                 continue
             if row.get('covered'):
@@ -222,33 +226,33 @@ def validate(data, name, count, *, announce=True):
             elif row['mode'] == 'scroll':
                 if not outcomes.moved(row):
                     raise ValueError(f'No scrolling distance for {app}')
-    # A failure ends that app's turns. It cannot excuse missing earlier launches.
-    for app in failed.keys() | stopped.keys():
-        attempts = [r for r in rows if r['app']==app]
-        if scroll:
-            expected = [(0,'five','word')]+[(i,'five','scroll') for i in range(count+1)]
-        else:
-            expected = [(i,k,m) for i in range(count+1) for k in ('small','five') for m in ('word','memory')]
-        missing = {k for k,reasons in data['missing'].items() if app in reasons}
-        actual = [(r['round'],r['kind'],r['mode']) for r in attempts if r['kind'] not in missing]
-        expected = [key for key in expected if key[1] not in missing]
-        if (app not in apps or attempts[-1]['kind'] in missing or actual != expected[:len(actual)]
-                or any((r['outcome']!='ok' or r.get('covered')) and r['kind'] not in missing for r in attempts[:-1])):
-            raise ValueError(f'Invalid launches before failure for {app}')
+    if any(app not in apps or kind not in ('five',) + (() if scroll else ('small',))
+           or mode not in (('word','scroll') if scroll else ('word','memory'))
+           or not 0 <= n <= (0 if scroll and mode=='word' else count)
+           for (kind,mode,app),n in failed.items()):
+        raise ValueError('Unexpected failed launch')
     for app in sorted(apps):
         for kind in (('five',) if scroll else ('small','five')):
             why = stopped.get(app) or data['left_out'].get(app) or data['missing'][kind].get(app)
-            if app in failed or app in stopped or (why and not app.startswith('ours') and why != 'measured in another group'):
+            if why and app not in stopped and not app.startswith('ours') and why != 'measured in another group':
                 if announce:
                     print('left out', app, kind, why)
                 continue
             expected = [(i,m) for i in range(count+1) for m in
                         (('word','scroll') if i == 0 else ('scroll',))] if scroll else [
                         (i,m) for i in range(count+1) for m in ('word','memory')]
-            seen = [(r['round'],r['mode']) for r in rows if r['app']==app and r['kind']==kind
-                    and r['outcome']=='ok' and not r.get('covered')]
-            if why or seen != expected:
-                raise ValueError(f'{app} {kind} not complete: {why or "missing, duplicate or failed launch"}')
+            actual = [r for r in rows if r['app']==app and r['kind']==kind]
+            expected = [(i,m) for i,m in expected if i<=failed.get((kind,m,app),count)]
+            if app in stopped:
+                if announce:
+                    print('left out',app,kind,why)
+                expected = expected[:len(actual)]
+            elif why:
+                raise ValueError(f'{app} {kind} not complete: {why}')
+            if ([(r['round'],r['mode']) for r in actual] != expected or
+                    any((r['outcome']!='ok' or r.get('covered')) and not outcomes.fault(r)
+                        for r in (actual[:-1] if app in stopped else actual))):
+                raise ValueError(f'{app} {kind} not complete: missing, duplicate or failed launch')
 
 
 def summary(directory):
@@ -258,6 +262,9 @@ def summary(directory):
         for app, reason in d.get('left_out', {}).items():
             if reason != 'measured in another group':
                 print('left out', file, app, measures, reason)
+        for kind,modes in d.get('tool_failures',{}).items():
+            for mode,apps in modes.items():
+                for app,reason in apps.items(): print('left out',file,app,kind,mode,reason)
         for kind, apps in d.get('missing', {}).items():
             for app, reason in apps.items(): print('left out', file, app, kind, measures, reason)
         if file == 'scroll':
