@@ -6,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from PIL import ImageGrab
+from PIL import Image
+import win32ui
 import window_input as ui
 
 assert os.environ.get("GITHUB_ACTIONS") == "true"
@@ -29,6 +30,7 @@ Half a pizza.
 Nobody knows where the other half went.
 """
 WIDE, HIGH = 1920, 1200
+SWP_NOSENDCHANGING, PW_RENDERFULLCONTENT = 0x400, 2
 
 
 def found(pid):
@@ -47,6 +49,19 @@ def frame(window):
     return rect.left, rect.top, rect.right, rect.bottom
 
 
+def whole(window):
+    """The window as Windows draws it, title bar and the part below the screen included."""
+    x, y, right, bottom = ui.gui.GetWindowRect(window)
+    screen = win32ui.CreateDCFromHandle(ui.gui.GetDC(0))
+    memory, bitmap = screen.CreateCompatibleDC(), win32ui.CreateBitmap()
+    bitmap.CreateCompatibleBitmap(screen, right-x, bottom-y)
+    memory.SelectObject(bitmap)
+    assert ctypes.windll.user32.PrintWindow(ui.HWND(window), memory.GetSafeHdc(), PW_RENDERFULLCONTENT)
+    image = Image.frombuffer("RGB", (right-x, bottom-y), bitmap.GetBitmapBits(True), "raw", "BGRX", 0, 1)
+    left, top, edge, foot = frame(window)
+    return image.crop((left-x, top-y, edge-x, foot-y))
+
+
 for look in ("light", "dark"):
     root = Path(tempfile.mkdtemp())
     home = root/"home"
@@ -59,18 +74,15 @@ for look in ("light", "dark"):
     try:
         window = found(proc.pid)
         ui.focus(window)
-        ui.gui.SetWindowPos(window, ui.con.HWND_TOPMOST, 0, 0, 0, 0, ui.con.SWP_NOSIZE)
-        # The border and title bar come on top of the page.
+        # This size is taller than the screen here. Windows only allows that unasked.
         for _ in range(2):
-            left, top, right, bottom = frame(window)
-            wide, high = ui.size(window)
-            ui.resize(window, wide+WIDE-(right-left), high+HIGH-(bottom-top))
+            x, y, right, bottom = ui.gui.GetWindowRect(window)
+            left, top, edge, foot = frame(window)
+            ui.gui.SetWindowPos(window, 0, -(left-x), -(top-y), WIDE+(right-x)-(edge-left), HIGH+(bottom-y)-(foot-top),
+                                ui.con.SWP_NOZORDER | SWP_NOSENDCHANGING)
             time.sleep(1)
-        left, top, _, _ = frame(window)
-        x, y, _, _ = ui.gui.GetWindowRect(window)
-        ui.gui.SetWindowPos(window, ui.con.HWND_TOPMOST, x-left, y-top, 0, 0, ui.con.SWP_NOSIZE)
-        time.sleep(3)
+        time.sleep(2)
         print(look, ui.title(window), ui.size(window), frame(window), flush=True)
-        ImageGrab.grab(frame(window)).save(out/f"{look}.png")
+        whole(window).save(out/f"{look}.png")
     finally:
         proc.kill()
