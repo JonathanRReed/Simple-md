@@ -91,8 +91,20 @@ class Diary(unittest.TestCase):
                 local.collect(data, measure, lambda: None)
             self.assertEqual(any(e['app'] == app for e in data['endings']), not kept)
             self.assertEqual('first_check' in data, app == 'compare')
+            self.assertEqual(any('first check' in line for line in report.repeated(data)), app == 'compare')
             self.assertEqual(sum(r['app'] == app and r['mode'] == 'word' and r['outcome'] == 'ok' and r['round'] > 0
                                  for r in data['runs']), 10 if kept else 0)
+
+    def test_question_at_the_second_start(self):
+        # After one clean opening a window of macOS is a real stop, also in the warm-up.
+        data = measurements()
+        def measure(*args):
+            if args[0] == 'compare' and args[2] == 'memory':
+                return dict(outcome='dialog', why='a question from macOS itself')
+            return sample(*args)
+        local.collect(data, measure, lambda: None)
+        self.assertNotIn('first_check', data)
+        self.assertEqual([(e['app'], e['round'], e['safety']) for e in data['endings']], [('compare', 0, True)])
 
     def test_diary_tool_failure(self):
         data = measurements()

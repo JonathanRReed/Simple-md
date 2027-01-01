@@ -305,7 +305,7 @@ def collect(data, measure, checkpoint):
             continue
         for attempt in range(3):
             row = measure(app, kind, mode, times.get((kind, app), 0))
-            if (is_diary and app == 'compare' and number == 0 and 'first_check' not in data
+            if (is_diary and app == 'compare' and number == 0 and mode == 'word' and 'first_check' not in data
                     and row.get('why') == 'a question from macOS itself'):
                 # macOS shows a window of its own while it checks a new copy for the first time.
                 # Nobody clicks anything. One more warm-up start, and a second window ends the app.

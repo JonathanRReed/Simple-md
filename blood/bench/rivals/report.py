@@ -493,6 +493,8 @@ def repeated(data):
     tries = [*data.get('failed_tries', []), *(r for batch in data.get('stopped_tries', []) for r in batch)]
     counts = Counter()
     lines = []
+    if 'first_check' in data:
+        lines.append("One more warm-up start\tSimpleMD 0.5.0\tround 0\tmacOS showed its window for the first check of a new copy")
     for r in tries:
         counts[outcomes.key(r)] += 1
         lines.append(f"Failed attempt {counts[outcomes.key(r)]}\t{data['apps'][r['app']]['name']}\tround {r['round']}\t{r['kind']}\t{r['mode']}\t{r.get('why') or r['outcome']}")
