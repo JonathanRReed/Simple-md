@@ -20,7 +20,7 @@ IDS = dict(ours='com.jonathanrreed.simplemd-blood', release='com.jonathanreed.si
 EXTRA = dict(ours=['.config/simplemd-blood'], release=['.config/simplemd'],
              vscode=['.vscode'], zed=['.config/zed', '.zed'],
              macdown=['Library/Application Support/MacDown', 'Library/Preferences/com.uranusjr.macdown.plist'])
-PRIVATE = {'.vscode', 'Library/Application Support/obsidian', 'Library/Preferences/md.obsidian.plist',
+PRIVATE = {'.vscode', 'Library/Application Support/Code', 'Library/Application Support/obsidian', 'Library/Preferences/md.obsidian.plist',
            '.config/simplemd', 'Library/Application Support/SimpleMD'}
 REGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
 RECENT = 'Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/'
@@ -45,7 +45,8 @@ class Kept:
 
     def wrong(self):
         return [n for n, digest in self.hashes.items()
-                if (self.home/n).resolve() != self.home/n or not (self.home/n).is_file() or verify(self.home/n) != digest]
+                if (self.home/n).resolve() != self.home/n or not (self.home/n).is_file()
+                or (self.home/n).stat().st_nlink != 1 or verify(self.home/n) != digest]
 
     def restore(self, wait=1.5, *, guard, app=None, interval=None):
         """Put back what differs. The services that own these files may write once more, so look again later."""
@@ -88,7 +89,7 @@ class Kept:
                 continue
             stamp = path.stat().st_mtime_ns
             if not any((name == RECENT_ALL or name in roots(app)) and
-                       any(start <= stamp <= time.time_ns() for start, _ in spans)
+                       during(stamp, spans)
                        for app,spans in launches.items()):
                 continue
             print('Retrying late system write', name)
@@ -136,7 +137,18 @@ def simplemd_trees(home):
     return result
 
 
-def private_files(paths, home, own):
+def owner_roots(home, back):
+    """The hosted check may create new roots, never use the owner's."""
+    return {name for app in IDS for name in roots(app) if name not in back and
+            (name in PRIVATE or (home/name).is_symlink() or (home/name).exists())}
+
+
+def in_tree(name, folders):
+    name = name.casefold()
+    return any(name == p.casefold() or name.startswith(p.casefold()+'/') for p in folders)
+
+
+def private_files(paths, home, own, owners=()):
     """Open files of a run that belong to the person at this Mac: anything of theirs outside Library, and other apps' profiles."""
     found = []
     for path in paths:
@@ -144,7 +156,7 @@ def private_files(paths, home, own):
             continue
         name = path[len(str(home))+1:]
         if (not name.startswith(('Library/', '.')) or name.startswith('Library/Mobile Documents/')
-                or any(name == p or name.startswith(p+'/') for p in PRIVATE if not p.endswith('.plist'))):
+                or in_tree(name, owners) or in_tree(name, (p for p in PRIVATE if not p.endswith('.plist')))):
             found.append(path)
     return found
 
@@ -165,7 +177,7 @@ def roots(app, identifier=None):
 def snapshot(home, app):
     files = {}
 
-    def visit(path, opaque=False):
+    def visit(path, opaque=False, backed=False):
         try:
             s = path.lstat()
             item = [s.st_size, s.st_mtime_ns, s.st_ino]
@@ -176,7 +188,10 @@ def snapshot(home, app):
                 for child in path.iterdir():
                     visit(child)
             elif stat.S_ISREG(s.st_mode):
-                files[str(path)] = ['file', *item, verify(path)]
+                if backed and s.st_nlink == 1:
+                    files[str(path)] = ['file', *item, verify(path)]
+                else:
+                    files[str(path)] = ['metadata', *item, s.st_ctime_ns]
             else:
                 files[str(path)] = ['other', *item]
         except FileNotFoundError:
@@ -189,7 +204,8 @@ def snapshot(home, app):
         if path.parent.resolve() != path.parent:
             files[str(path)] = ['indirect']
         else:
-            visit(path, app == 'release' or name in PRIVATE or name.startswith('Library/Containers/'))
+            visit(path, app == 'release' or name in PRIVATE or name.startswith('Library/Containers/'),
+                  name == f'Library/Preferences/{IDS[app]}.plist' or name.startswith(RECENT))
     for folder in ([Path('/Applications'), home/'Applications'] if home == Path.home() else [home/'Applications']):
         visit(folder/SOURCE[app], True)
     return files
@@ -221,12 +237,15 @@ def state(home):
         for line in plugins.splitlines():
             if ident.lower() in line.lower() or SOURCE[app].lower() in line.lower():
                 result[app]['plugin '+line.strip()] = ['plugin']
-    result['private'] = {n: tree(home/n) for n in ('.vscode', 'Library/Application Support/obsidian') if (home/n).is_dir()}
+    result['private'] = {n: tree(home/n) for n in PRIVATE
+                         if not n.endswith('.plist') and (home/n).resolve() == home/n and (home/n).is_dir()}
     result['shared'] = {}
     shared = home/RECENT_ALL
-    if shared.exists() or shared.is_symlink():
+    if shared.resolve() != shared:
+        result['shared'][RECENT_ALL] = ['indirect']
+    elif shared.exists():
         # By content: a list that was put back is a new file.
-        result['shared'][RECENT_ALL] = ['name', verify(shared) if shared.is_file() and not shared.is_symlink() else 'not a file']
+        result['shared'][RECENT_ALL] = ['name', verify(shared) if shared.is_file() and shared.stat().st_nlink == 1 else 'not a file']
     result['defaults'] = {}
     with tempfile.TemporaryDirectory() as folder:
         for ext in ('md', 'markdown', 'mdx'):
@@ -321,11 +340,12 @@ def remove_new(home, app, before, after, intervals=(), *, guard):
         return
     current = snapshot(home, app)
     # macOS protects sandbox containers. They stay and are named.
-    allowed = [home/name for name in roots(app) if name not in PRIVATE and not name.startswith('Library/Containers/')]
+    allowed = [home/name for name in roots(app) if name not in PRIVATE and not name.startswith('Library/Containers/')
+               and str(home/name) not in before[app] and created_during(home/name, intervals, birth_only=True)]
     # Check timestamps before removing any children, since removal changes
     # their parent's modification time. Recheck identity at deletion.
     approved = {name for name,item in current.items() if name not in before[app]
-                and item[0] in ('file','dir') and after[app].get(name) == item
+                and item[0] in ('file','metadata','dir') and after[app].get(name) == item
                 and created_during(Path(name), intervals)}
     for name in sorted(approved, key=lambda n: -len(Path(n).parts)):
         item = current[name]
@@ -333,6 +353,16 @@ def remove_new(home, app, before, after, intervals=(), *, guard):
         if not any(path == p or p in path.parents for p in allowed):
             continue
         if path.parent.resolve() != path.parent:
+            continue
+        try:
+            if item[0] == 'metadata':
+                s = path.lstat()
+                if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or s.st_ctime_ns != item[4]:
+                    continue
+                digest = verify(path)
+            elif item[0] == 'file':
+                digest = item[4]
+        except OSError:
             continue
         guard()
         if path.parent.resolve() != path.parent:
@@ -343,7 +373,7 @@ def remove_new(home, app, before, after, intervals=(), *, guard):
                 continue
             if item[0] == 'dir':
                 path.rmdir()
-            elif s.st_nlink == 1 and s.st_mtime_ns == item[2] and verify(path) == item[4]:
+            elif s.st_nlink == 1 and s.st_mtime_ns == item[2] and verify(path) == digest:
                 path.unlink()
         except OSError:
             print('Kept', name)
@@ -353,7 +383,7 @@ def during(stamp, intervals):
     return any(start <= stamp <= end for start, end in intervals)
 
 
-def created_during(path, intervals):
+def created_during(path, intervals, *, birth_only=False):
     try:
         s = path.lstat()
     except OSError:
@@ -362,7 +392,7 @@ def created_during(path, intervals):
     if not hasattr(s, 'st_birthtime'):
         return False
     born = getattr(s, 'st_birthtime_ns', round(s.st_birthtime * 1e9))
-    return during(born, intervals) and during(s.st_mtime_ns, intervals)
+    return during(born, intervals) and (birth_only or during(s.st_mtime_ns, intervals))
 
 
 def clean_piece(home, before, after, launches, *, guard):

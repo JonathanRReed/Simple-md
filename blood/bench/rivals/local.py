@@ -68,6 +68,13 @@ def unpack(directory, artifact, app, info):
     return dict(info, **checked)
 
 
+def unsafe_proof(home, check, back):
+    owners = homes.owner_roots(home, back)
+    return (any(homes.in_tree(n, owners) for field in ('opened_data','opened') for n in check.get(field, [])) or
+            any(homes.in_tree(n, owners) or ((home/n).exists() and n not in back)
+                for n in check.get('changed', [])))
+
+
 def prepare_local(directory, artifact, rehearsal=False):
     lib.prepared(directory)
     report = load(artifact/'apart.json')
@@ -93,14 +100,14 @@ def prepare_local(directory, artifact, rehearsal=False):
     home = Path.home()
     back = homes.changeable(home)
     unsafe = {lib.VIEWS.get(a, a) for a, check in report['checks'].items()
-              if any((home/n).exists() and n not in back for n in check.get('changed', []))}
+              if unsafe_proof(home, check, back)}
     for app, info in apps.items():
         proof = report['checks'].get(app, {})
         if app == 'release':
             info['error'] = 'shares its settings with the installed app'
         elif lib.VIEWS.get(app, app) in unsafe:
-            info.setdefault('error', 'changes files that would not be put back')
-        elif proof.get('outcome') != 'ok' or proof.get('second_start') != 'ok' or not proof.get('traced') or not proof.get('picture') or 'changed' not in proof:
+            info.setdefault('error', 'uses existing app data or changes files that would not be put back')
+        elif proof.get('outcome') != 'ok' or proof.get('second_start') != 'ok' or not proof.get('traced') or not proof.get('picture') or 'changed' not in proof or 'opened_data' not in proof:
             info.setdefault('error', 'home folder or window check did not pass')
         if app in lib.VIEWS and 'error' in apps[lib.VIEWS[app]]:
             info.setdefault('error', 'base app did not pass preparation')
@@ -409,6 +416,8 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         print('Between pieces, retained', *change)
     save(directory/'before.json', before)
     kept = homes.Kept(home, copies/datetime.now().strftime('%b%d-%H%M%S-%f'))
+    owners = {n for app in homes.IDS for n in homes.roots(app)
+              if str(home/n) in before.get(app, {}) and n not in kept.hashes}
     launches = {}
     guard = QuietGuard()
     data.setdefault('pieces', []).append(dict(launches=launches, containers=containers))
@@ -430,13 +439,15 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         try:
             quiet(deadline)
             if launches:
-                kept.retry(launches,guard)
+                left = kept.retry(launches,guard)
+                if left:
+                    raise UnsafeCleanup('Review service files ' + ' '.join(left))
             look = app != 'control' and mode == 'word' and not any(
                 r['app'] == app and r['kind'] == kind and r['mode'] == mode for r in data['runs'])
             launch = diary.launch if is_diary else rounds.launch
             row = launch(app, kind, mode, after, 'picture', texts[kind],
                          guard=lambda: quiet(deadline), audit=look, on_exit=record)
-            private = homes.private_files(row.pop('outside', []), Path.home(), directory)
+            private = homes.private_files(row.pop('outside', []), home, directory, owners)
             if private:  # Never print or store the names.
                 row = dict(outcome='dialog', why=f'opened {len(private)} files of this Mac')
             return row
@@ -496,7 +507,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         if wrong or foreign or left or guard.failure:
             data.update(outcome='not complete', summary={})
             save(result, data)
-            raise SystemExit('Review the home folder changes. Cleanup stopped.')
+            raise SystemExit('Review the home folder changes. Cleanup stopped. ' + ' '.join(left))
         active.unlink()
 
 

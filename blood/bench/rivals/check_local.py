@@ -230,6 +230,37 @@ class Local(unittest.TestCase):
                 for app in homes.IDS:
                     homes.snapshot(home, app)
 
+    def test_owner_trees(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, 'check_output', return_value='default'):
+            home = Path(tmp).resolve()
+            code = 'Library/Application Support/Code'
+            folders = {home/n for app in homes.IDS for n in homes.roots(app)
+                       if not n.endswith(('.plist', '.sfl4', '.binarycookies'))}
+            for folder in folders:
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder/'mine').write_text('owner')
+            with patch.object(homes, 'verify', side_effect=AssertionError('opened a private file')):
+                before = homes.state(home)
+                start = time.time_ns()
+                for folder in folders:
+                    (folder/'new').write_text('still mine')
+                after = homes.state(home)
+                spans = {a:[(start,time.time_ns())] for a in homes.IDS}
+                homes.clean_piece(home,before,after,spans,guard=self.fail)
+            self.assertIn(code, homes.PRIVATE)
+            self.assertNotEqual(before['private'][code], after['private'][code])
+            self.assertTrue(all((folder/'new').exists() for folder in folders))
+
+    def test_private_proof(self):
+        code = 'Library/Application Support/Code/User/settings.json'
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            self.assertEqual(homes.private_files([str(home/code)],home,home/'run'),[str(home/code)])
+            (home/'Library/Caches/Code').mkdir(parents=True)
+            for name in (code,'Library/Caches/Code/new'):
+                self.assertTrue(local.unsafe_proof(home, dict(opened_data=[name], changed=[]), set()))
+                self.assertTrue(local.unsafe_proof(home, dict(opened_data=[], changed=[name]), set()))
+
     def test_cleanup(self):
         with tempfile.TemporaryDirectory() as d:
             home = Path(d).resolve()
@@ -248,8 +279,20 @@ class Local(unittest.TestCase):
             self.assertTrue(new.exists())
             homes.remove_new(home, 'zed', before, after, intervals,guard=lambda:None)
             self.assertTrue(old.exists())
-            self.assertFalse(new.exists())
+            self.assertEqual(new.read_text(), 'new')
+            # A new root and its contents can still be removed together.
+            folder = home/'Library/Caches/Zed'
             start = time.time_ns()
+            folder.mkdir()
+            new = folder/'new'
+            new.write_text('new')
+            intervals = [(start,time.time_ns())]
+            after = {'zed': homes.snapshot(home, 'zed')}
+            homes.remove_new(home, 'zed', before, after, intervals,guard=lambda:None)
+            self.assertFalse(new.exists())
+            self.assertFalse(folder.exists())
+            start = time.time_ns()
+            folder.mkdir()
             new.write_text('new')
             intervals = [(start,time.time_ns())]
             after = {'zed': homes.snapshot(home, 'zed')}
@@ -321,6 +364,8 @@ class Local(unittest.TestCase):
             end = time.time_ns()-20_000_000_000
             interval = [end-1_000_000_000,end+local.LATE]
             for file in (recent,other): file.write_text('late')
+            # A retry can occur much later, but the write must be inside the interval.
+            for file in (recent,other): os.utime(file, ns=(end+3_000_000_000,)*2)
             guard = Mock()
             launches = {'zettlr':[interval]}
             with patch.object(time,'sleep'), patch('builtins.print') as notice:
@@ -334,6 +379,19 @@ class Local(unittest.TestCase):
             new.mkdir(parents=True)
             homes.clean_piece(home,{'zettlr':{}},{'zettlr':homes.snapshot(home,'zettlr')},launches,guard=guard)
             self.assertTrue(new.exists())
+
+    def test_owner_write_after_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()/'home'
+            path = home/homes.RECENT_ALL
+            path.parent.mkdir(parents=True)
+            path.write_text('before')
+            kept = homes.Kept(home, home.parent/'copy')
+            path.write_text('owner')
+            end = path.stat().st_mtime_ns-39_000_000_000
+            left = kept.retry({'zettlr':[(end-1_000_000_000,end+local.LATE)]},lambda:None)
+            self.assertEqual(path.read_text(),'owner')
+            self.assertEqual(left,[homes.RECENT_ALL])
 
     def test_late_writes_are_put_back(self):
         # macOS writes the recent lists shortly after the app is gone. Later writes are the owner's.
@@ -368,18 +426,20 @@ class Local(unittest.TestCase):
             early = cache/'before launch'
             early.write_text('mine')
             start = time.time_ns()
-            created = cache/'during'
+            fresh = home/'Library/Caches/Zettlr'
+            fresh.mkdir()
+            created = fresh/'during'
             created.write_text('runner')
             foreign = other/'untouched'
             foreign.write_text('mine')
-            changed = cache/'rewritten'
+            changed = fresh/'rewritten'
             changed.write_text('runner')
             protected = home/'Library/Containers/com.zettlr.app'
             protected.mkdir(parents=True)
             end = time.time_ns()
             time.sleep(.01)
             changed.write_text('mine')
-            late = cache/'after'
+            late = fresh/'after'
             late.write_text('mine')
             windows = {'zettlr': [(start,end)]}
             homes.clean_piece(home,before,state(),windows,guard=lambda:None)

@@ -154,6 +154,7 @@ class Diary(unittest.TestCase):
             local.save(root/'before.json', dict(private={}))
             kept.return_value.restore.return_value = [], []
             kept.return_value.wrong.return_value = []
+            kept.return_value.retry.return_value = []
             proc = start.return_value
             proc.returncode = 0
             def completed(**kwargs):
