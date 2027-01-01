@@ -414,6 +414,13 @@ test "MDX split exports leave prose visible" {
     }
 }
 
+test "MDX angle links survive lists tables and component bodies" {
+    for body in ["<https://a.b/> and <me@example.org>","- <https://a.b/>\n- <me@example.org>","| Link | Mail |\n| --- | --- |\n| <https://a.b/> | <me@example.org> |","<Box>\n<https://a.b/> and <me@example.org>\n</Box>"] {
+        let s=page_words(body,false)?
+        assert s.contains("https://a.b/") && s.contains("me@example.org") && !s.contains("Line ")
+    }
+}
+
 test "MDX quoted prose outside attributes stays visible across paragraphs" {
     let raw="<Box>{\n  <p>We won't leave\nuntil it's over.</p>\n\n}</Box>"
     assert page_words(raw,false)?.contains("We won't leave")

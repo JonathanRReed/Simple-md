@@ -236,3 +236,13 @@ test "MDX JSX attribute text keeps apostrophes and stray quotes local" {
     let nested="<X a={<div>{ok ? <span/> : \"} >\"}</div>} />"
     assert tag_end(nested,0)==nested.len()
 }
+
+test "MDX angle links use Markdown events and leave namespace tags intact" {
+    let s="<svg:path>\n<https://a.b> <me@a.b> <https://a.b/>\n</svg:path>"
+    let t=parse(s,Options.for_path("a.mdx"))
+    defer t.close()
+    let links=0u64
+    t.tokens(0,t.len) { k => if k.kind==AUTO { links+=1 } }
+    let r=t.mdx_ranges(s)
+    assert links==3 && t.fault(s) is .None && r.problem=="" && r.ranges.len()==1 && r.ranges[0].name=="svg:path"
+}
