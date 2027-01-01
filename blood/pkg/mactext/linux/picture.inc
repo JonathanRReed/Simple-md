@@ -41,6 +41,21 @@ static void dimensions(GdkPixbufLoader *loader, int w, int h, gpointer data) {
     gdk_pixbuf_loader_set_size(loader, 1, 1);
 }
 extern int sm_picture_fd(uint64_t) __attribute__((weak));
+// The size that was checked is the most that is read: the file can grow meanwhile.
+// Returns whether all of it arrived.
+int smt_feed_picture(GdkPixbufLoader *loader, int fd, GByteArray *copy, const float *stop) {
+    struct stat st;
+    if (fstat(fd, &st) || st.st_size <= 0 || st.st_size > 25 * 1024 * 1024) return 0;
+    size_t left = st.st_size;
+    uint8_t buf[16384];
+    while (left && !(stop && *stop)) {
+        ssize_t got = read(fd, buf, MIN(sizeof buf, left));
+        if (got <= 0 || !gdk_pixbuf_loader_write(loader, buf, got, NULL)) return 0;
+        if (copy) g_byte_array_append(copy, buf, got);
+        left -= got;
+    }
+    return !left;
+}
 static int picture(const uint8_t *path, size_t n, float *size) {
     size[0] = size[1] = 0;
     int web = n>4 && !memcmp(path, "web:", 4) && sm_picture_fd;
@@ -53,18 +68,16 @@ static int picture(const uint8_t *path, size_t n, float *size) {
         return -1;
     }
     struct stat st;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 25 * 1024 * 1024) {
+    bool svg = n >= 4 && !g_ascii_strncasecmp(name + n - 4, ".svg", 4);
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 25 * 1024 * 1024 ||
+        (svg && st.st_size >= 8 * 1024 * 1024)) {
         size[0] = -1;
         close(fd);
         return -1;
     }
     GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
     g_signal_connect(loader, "size-prepared", G_CALLBACK(dimensions), size);
-    uint8_t buf[16384];
-    for (;;) {
-        ssize_t got = read(fd, buf, sizeof buf);
-        if (got <= 0 || !gdk_pixbuf_loader_write(loader, buf, got, NULL) || size[0]) break;
-    }
+    smt_feed_picture(loader, fd, NULL, size);
     gdk_pixbuf_loader_close(loader, NULL);
     GdkPixbuf *image = gdk_pixbuf_loader_get_pixbuf(loader);
     const char *orientation = image ? gdk_pixbuf_get_option(image, "orientation") : NULL;
@@ -93,12 +106,9 @@ uint32_t smt_picture_pixels(const uint8_t *path, uint64_t n, uint32_t w, uint32_
     if (fd < 0) return 0;
     GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
     gdk_pixbuf_loader_set_size(loader, w, h);
-    uint8_t buf[16384];
-    ssize_t got;
-    while ((got = read(fd, buf, sizeof buf)) > 0 && gdk_pixbuf_loader_write(loader, buf, got, NULL)) {
-    }
+    int whole = smt_feed_picture(loader, fd, NULL, NULL);
     close(fd);
-    int ok = gdk_pixbuf_loader_close(loader, NULL) && !got;
+    int ok = gdk_pixbuf_loader_close(loader, NULL) && whole;
     GdkPixbuf *source = ok ? gdk_pixbuf_loader_get_pixbuf(loader) : NULL;
     GdkPixbuf *image = source ? gdk_pixbuf_apply_embedded_orientation(source) : NULL;
     g_object_unref(loader);

@@ -43,10 +43,15 @@ static wstring project(wstring dir, bool &astro) {
         auto profile = environment_path(L"SIMPLEMD_BLOOD_HOME");
         if (!profile.empty()) limit = parent_of(profile);
     }
+    // A command can set a USERPROFILE other than the account's own folder. Neither grants a root.
     auto home = environment_path(L"USERPROFILE");
+    wstring account;
+    PWSTR known = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &known))) account = drive_name(known);
+    CoTaskMemFree(known);
     for (int i = 0; i < 32 && local(dir) && dir.size() > 3; ++i) {
         if (!limit.empty() && !is_under_ci(dir, limit)) break;
-        if (!home.empty() && is_under_ci(home, dir)) break;
+        if ((!home.empty() && is_under_ci(home, dir)) || (!account.empty() && is_under_ci(account, dir))) break;
         DWORD a = GetFileAttributesW(dir.c_str());
         if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) break;
         for (size_t j = 0; j < std::size(markers); ++j) {

@@ -113,3 +113,10 @@ uint64_t blood_ui_now_ns(void) {
 }
 
 #include "events.inc"
+
+// Blood lays out its own text here: 0 means no offsets from the host. GTK sends finished input
+// through the editor bridge, so these two queues stay empty.
+uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t n, float size, uint64_t face,
+                                const uint64_t *bytes, uint64_t count, float *out, uint64_t cap) { return 0; }
+uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t cap) { return 0; }
+uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t cap) { return 0; }

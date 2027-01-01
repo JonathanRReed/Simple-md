@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <pwd.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <time.h>

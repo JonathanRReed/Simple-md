@@ -2917,6 +2917,11 @@ static void detach_appkit(MacShell *s) {
     s->right_drag_sibling = nil;
     s->middle_drag_sibling = nil;
     s->pointer_on_sibling = false;
+    // AppKit can hold the view longer than the editor lives.
+    if ([s->metal_view isKindOfClass:UiMetalView.class]) {
+        ((UiMetalView *)s->metal_view).editorBox = 0;
+        ((UiMetalView *)s->metal_view).editorRequest = NULL;
+    }
     s->metal_view = nil;
     s->vibrancy = nil;
     s->content_bg = nil;

@@ -5,6 +5,7 @@
 extern void smt_draw(cairo_t *, unsigned, unsigned, double, double);
 extern void smt_outline(cairo_t *, unsigned, unsigned, double, double);
 extern int smt_open_picture(const uint8_t *, size_t, float *);
+extern int smt_feed_picture(GdkPixbufLoader *, int, GByteArray *, const float *);
 
 uint64_t sm_language(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) {
     if (!n || n > 64 || memchr(raw, 0, n))
@@ -72,15 +73,10 @@ static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char *
     }
     g_autoptr(GdkPixbufLoader) loader = gdk_pixbuf_loader_new();
     gdk_pixbuf_loader_set_size(loader, pw, ph);
-    uint8_t buf[16384];
     bool capture = original && !svg && (n<4 || memcmp(path,"web:",4));
-    ssize_t got;
-    while ((got = read(fd, buf, sizeof buf)) > 0 && gdk_pixbuf_loader_write(loader, buf, got, NULL)) {
-        if (capture && original->len+got<=25u*1024*1024) g_byte_array_append(original,buf,got);
-        else if (capture) { capture=false; g_byte_array_set_size(original,0); }
-    }
+    int whole = smt_feed_picture(loader, fd, capture ? original : NULL, NULL);
     close(fd);
-    if (!gdk_pixbuf_loader_close(loader, NULL) || got)
+    if (!gdk_pixbuf_loader_close(loader, NULL) || !whole)
         return NULL;
     GdkPixbuf *image = gdk_pixbuf_loader_get_pixbuf(loader);
     return image ? gdk_pixbuf_apply_embedded_orientation(image) : NULL;
