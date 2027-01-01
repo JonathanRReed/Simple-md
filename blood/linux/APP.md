@@ -25,13 +25,13 @@ app. Keep the folder in place if you link the command into your PATH.
 
 The package loads the system print, spelling and download libraries when you first use them. You can find their names in
 `libraries.txt`. To install them on Ubuntu 24.04, along with Git, fonts, an English
-dictionary and SVG support, run
+dictionary, SVG and WebP support, run
 
 ```sh
 sudo apt-get install libatk1.0-0t64 libc6 libcairo2 libcurl4t64 libenchant-2-2 \
   libfontconfig1 libgdk-pixbuf-2.0-0 libglib2.0-0t64 libgtk-3-0t64 \
   libharfbuzz0b libicu74 libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 \
-  libpoppler-glib8t64 librsvg2-common git xdg-utils hunspell-en-us fonts-dejavu-extra \
+  libpoppler-glib8t64 librsvg2-common webp-pixbuf-loader git xdg-utils hunspell-en-us fonts-dejavu-extra \
   fonts-inter fonts-noto-core fonts-noto-color-emoji fonts-noto-cjk
 ```
 

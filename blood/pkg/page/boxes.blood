@@ -113,10 +113,19 @@ priv fn site_picture(folder: str,project: str,relative: str,fixed: bool = false)
         root=found
     }
     if !absolute(root) || root=="/" || !(folder==root || folder.starts_with("$root/")) { return .None }
-    here=if fixed { site.clone() } else { folder.clone() }
+    if fixed {
+        if !relative_asset(relative) || !(relative.starts_with("static/") || relative.starts_with("public/") ||
+            relative.starts_with("src/assets/")) { return .None }
+        let path="$site/$relative"
+        let size=Shaper.picture(path)
+        if size.w>0.0 && size.h>0.0 { return .Some((path,size)) }
+        return .None
+    }
+    let cut=relative.find("/") ?? relative.len()
+    let mounted=cut<relative.len() && relative_asset(relative)
+    here=folder.clone()
     for _ in 0..12 {
         for area in ["public","static"] {
-            if fixed && area=="public" { continue }
             let base="$here/$area"
             let path=path_of(base,relative)
             if !path.starts_with("$base/") || path.contains("\u{0}") || path[base.len()..path.len()].contains("/.") { return .None }
@@ -124,11 +133,21 @@ priv fn site_picture(folder: str,project: str,relative: str,fixed: bool = false)
             if size.w<0.0 { return .None }
             if size.w>0.0 && size.h>0.0 { return .Some((path,size)) }
         }
-        if fixed || here==root { break }
+        // A site can mount /docs/img under docs/public/img. Try the
+        // original URL first. Never strip a different site's name.
+        if mounted && here.ends_with("/${relative[0..cut]}") {
+            let rest=relative[cut+1..relative.len()]
+            for area in ["public","static"] {
+                let path="$here/$area/$rest"
+                let size=Shaper.picture(path)
+                if size.w<0.0 { return .None }
+                if size.w>0.0 && size.h>0.0 { return .Some((path,size)) }
+            }
+        }
+        if here==root { break }
         here=parent_path(here)
         if here=="" { break }
     }
-    if fixed { return .None }
     // A documentation tree can publish its own asset folders. A route
     // like /v3/img/a.png also needs the page to be inside that section.
     for suffix in ["","/docs","/src","/website","/content"] {
@@ -179,8 +198,8 @@ priv fn local_picture(folder:str,mdx:bool,address:str,fixed:bool) -> (str,Size,b
 
 pub fn export_picture(folder:str,mdx:bool,written:str) -> Option<(str,Size)> needs { Shaper } {
     if written=="" || is_far(written) || !address_limit(written) { return .None }
-    let fixed=mdx && written.starts_with("@site/static/")
-    let address=if fixed { written[12..written.len()].clone() } else { written.clone() }
+    let fixed=mdx && written.starts_with("@site/")
+    let address=if fixed { written[5..written.len()].clone() } else { written.clone() }
     let (path,size,blocked)=local_picture(folder,mdx,address,fixed)
     if blocked || size.w<=0.0 || size.h<=0.0 { return .None }
     .Some((path,size))
@@ -188,8 +207,8 @@ pub fn export_picture(folder:str,mdx:bool,written:str) -> Option<(str,Size)> nee
 
 priv fn picture_box(mut out: Laid, at: u32, written: str, alt: str, own_w: f32, own_h: f32, part: f32, width: f32, alone: bool, s: Style, room: Room, t: Theme) -> Boxed needs { Shaper } {
     let z = t.zoom
-    let fixed=room.mdx && written.starts_with("@site/static/")
-    let address=if fixed { written[12..written.len()].clone() } else { written.clone() }
+    let fixed=room.mdx && written.starts_with("@site/")
+    let address=if fixed { written[5..written.len()].clone() } else { written.clone() }
     if hidden_picture(address,t.dark) {
         return Boxed { at, w: 0.0, up: 0.0, down: 0.0, pic: .None, chip: 0, chip_w: 0.0, formula: .None }
     }

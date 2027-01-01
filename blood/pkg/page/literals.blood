@@ -64,6 +64,7 @@ fn Components.constants(mut c: Components,tree: markdown.Tree,source: [u8],range
 }
 
 fn relative_asset(path: str) -> bool {
+    for b in std.bytes.of_str(path) { if b<32 || b==127 { return false } }
     path!="" && !path.starts_with("/") && !path.starts_with("..") && !path.contains("\\") &&
         !path.contains(":") && !path.contains("%") && !path.contains("?") && !path.contains("#") &&
         !path.contains("/.") && !path.contains("//")
@@ -125,11 +126,15 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
             return
         }
     }
-    if path.starts_with("@site/static/") {
-        let asset=path[13..path.len()]
+    for alias in ["@site/static/","@/public/","@site/public/","~/assets/"] {
+        if !path.starts_with(alias) { continue }
+        let asset=path[alias.len()..path.len()]
         if !asset.starts_with(".") && relative_asset(asset) &&
-            (asset.ends_with(".png") || asset.ends_with(".jpg") || asset.ends_with(".jpeg") || asset.ends_with(".svg") || asset.ends_with(".webp") || asset.ends_with(".gif")) {
-            c.pictures.insert(name.clone(),"/$asset")
+            (asset.ends_with(".png") || asset.ends_with(".jpg") || asset.ends_with(".jpeg") || asset.ends_with(".svg") ||
+             asset.ends_with(".webp") || asset.ends_with(".avif") || asset.ends_with(".gif")) {
+            if alias=="@site/static/" { c.pictures.insert(name.clone(),"/$asset") }
+            else if alias=="~/assets/" { c.pictures.insert(name.clone(),"@site/src/assets/$asset") }
+            else { c.pictures.insert(name.clone(),"@site/public/$asset") }
             c.exact.insert(name.clone(),true)
         }
         return

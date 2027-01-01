@@ -94,3 +94,45 @@ import None from '@site/static/none.png'
 <Include name="near/part.mdx" />""")
     assert colors == [RIGHT] * 3, colors
     print("Pictures in an included file come from its own folder.")
+
+    picture("site/public/img/photo.png", RIGHT)
+    picture("site/static/img/photo.png", WRONG)
+    picture("site/src/assets/photo.png", RIGHT)
+    picture("site/public/img/no.png", WRONG)
+    picture("site/static/img/only.png", RIGHT)
+    picture("site/public/site/img/both.png", RIGHT)
+    picture("site/public/img/both.png", WRONG)
+    (project / "site/public/img/link.png").symlink_to(project / "public/map.png")
+    (project / "site/public/out").symlink_to(project / "public")
+    _, colors = render("site/docs/page.mdx", """import Photo from '@/public/img/photo.png'
+import Asset from '~/assets/photo.png'
+import Missing from '@site/static/img/no.png'
+import Escaped from '@/public/../static/img/photo.png'
+import Encoded from '~/assets/%252e%252e/photo.png'
+
+<Image src={Photo} />
+
+<Image src={Asset} />
+
+<Image src={Missing} />
+
+<Image src={Escaped} />
+
+<Image src={Encoded} />
+
+![Base](/site/img/photo.png)
+
+![Static](/site/img/only.png)
+
+![Original](/site/img/both.png)
+
+![Wrong](/unrelated/img/photo.png)
+
+![File](/site/img/link.png)
+
+![Folder](/site/out/map.png)
+
+![Escape](/site/%2e%2e/static/img/photo.png)
+""")
+    assert colors == [RIGHT]*5, colors
+    print("Site prefixes, exact picture aliases, namesakes and links passed.")
