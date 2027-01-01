@@ -215,14 +215,20 @@ test "MDX incremental edits around unfinished exports equal a fresh parse" {
     }
 }
 
-test "MDX split declarations continue at operators only for values" {
-    for s in ["export const x =\n  'text';","export const x = 'a' +  \r\n  \"b\"","export const x = 1,\n  y = 2","export const x =\n  `two\nlines`"] {
+test "MDX split declarations continue only for a complete quoted assignment" {
+    for s in ["export const x =\n  'text';","export const x =  \r\n  \"b\"","export const x =\n 'can\\'t' ;  "] {
         assert js_end(s,0,true,false)==s.len()
+    }
+    for (head,tail) in [("export const x = 'a' +  ","  \"b\""),("export const x = 1,","  y = 2"),("export const x =","  `two\nlines`")] {
+        assert js_end("$head\r\n$tail",0,true,false)==head.len()
     }
     for tail in ["\n'not a value'","Keep this text.","# Heading","  \n  42","[link](url)","(Read on.)","`code` is visible","'quote' and prose"] {
         assert js_end("export const x =\n$tail",0,true,false)==16
     }
     assert js_end("export const x = 1 // +\n  'prose'",0,true,false)==23
+    for tail in ["[\n\n# H\n\n]","2FA","42","null","'unclosed","'has\\\na break'","'text'; // note","'a' + 'b'"] {
+        assert js_end("export const x =\n$tail",0,true,false)==16
+    }
 }
 
 test "MDX JSX attribute text keeps apostrophes and stray quotes local" {
@@ -259,4 +265,14 @@ test "MDX angle links use Markdown events and leave namespace tags intact" {
     t.tokens(0,t.len) { k => if k.kind==AUTO { links+=1 } }
     let r=t.mdx_ranges(s)
     assert links==3 && t.fault(s) is .None && r.problem=="" && r.ranges.len()==1 && r.ranges[0].name=="svg:path"
+}
+
+test "MDX current and obsolete native elements keep their missing close warning" {
+    for name in ["hgroup","selectedcontent","acronym","applet","bgsound","big","blink","font","isindex","keygen","listing",
+        "marquee","multicol","nextid","nobr","noembed","plaintext","rb","rtc","spacer","strike","tt","xmp"] {
+        let raw="<$name>"
+        let tree=parse(raw,Options.for_path("a.mdx"))
+        defer tree.close()
+        assert tree.component_ranges(raw,true).problem=="Unclosed tag $name"
+    }
 }

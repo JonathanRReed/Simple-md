@@ -76,6 +76,9 @@ priv fn placeholder(item: MdxRange) -> bool {
     if name=="" || item.end-item.start!=name.len()+2 || name.contains(":") { return false }
     for tag in BLOCK_TAGS { if name==tag { return false } }
     match name {
+        "hgroup" | "selectedcontent" | "acronym" | "applet" | "bgsound" | "big" | "blink" | "font" | "isindex" |
+        "keygen" | "listing" | "marquee" | "multicol" | "nextid" | "nobr" | "noembed" | "plaintext" | "rb" |
+        "rtc" | "spacer" | "strike" | "tt" | "xmp" => false
         "a" | "abbr" | "audio" | "b" | "bdi" | "bdo" | "br" | "button" | "canvas" | "cite" | "code" |
         "data" | "datalist" | "del" | "dfn" | "em" | "embed" | "i" | "img" | "input" | "ins" | "kbd" |
         "label" | "map" | "mark" | "meta" | "meter" | "noscript" | "object" | "output" | "picture" |
