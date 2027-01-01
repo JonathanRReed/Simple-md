@@ -1,0 +1,22 @@
+namespace app
+
+test "prepared lines keep the same baseline in all three native renderers" {
+    let s = Stage.new()
+    let clip = page.Rect { x: 0.0, y: 0.0, w: 640.0, h: 480.0 }
+    for reach in [200.0f32, 1024.25, 4095.0] {
+        s.words(page.Words { text: 4, line: 0, x: 80.0, base: 64.0, reach, clip }, false)
+        let r = s.runs[0]
+        assert r.face == 255 && r.byte_off == 4 && r.byte_len == 0
+        assert std.simd.f32x4.to_array(r.rect)[1u64] + r.size_milli.to_f32() / 16.0 == 64.0
+        s.clear()
+    }
+}
+
+test "disclosure symbols use the original point size at a fractional zoom" {
+    if std.os.target_os() != 1u8 { return }
+    let s = Stage.new()
+    let clip = page.Rect { x: 0.0, y: 0.0, w: 640.0, h: 480.0 }
+    s.symbol("arrowtriangle.right.fill", 0.0, 0.0, 9.6, 0x202020ff, clip, 4, false)
+    assert s.icons[0].size_milli == 616
+    assert std.simd.f32x4.to_array(s.icons[0].rect)[2u64] == 9.6
+}
