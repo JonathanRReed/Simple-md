@@ -215,14 +215,20 @@ test "MDX incremental edits around unfinished exports equal a fresh parse" {
     }
 }
 
-test "MDX split declarations continue at operators only for values" {
-    for s in ["export const x =\n  'text';","export const x = 'a' +  \r\n  \"b\"","export const x = 1,\n  y = 2","export const x =\n  `two\nlines`"] {
+test "MDX split declarations continue only for a complete quoted assignment" {
+    for s in ["export const x =\n  'text';","export const x =  \r\n  \"b\"","export const x =\n 'can\\'t' ;  "] {
         assert js_end(s,0,true,false)==s.len()
+    }
+    for (head,tail) in [("export const x = 'a' +  ","  \"b\""),("export const x = 1,","  y = 2"),("export const x =","  `two\nlines`")] {
+        assert js_end("$head\r\n$tail",0,true,false)==head.len()
     }
     for tail in ["\n'not a value'","Keep this text.","# Heading","  \n  42","[link](url)","(Read on.)","`code` is visible","'quote' and prose"] {
         assert js_end("export const x =\n$tail",0,true,false)==16
     }
     assert js_end("export const x = 1 // +\n  'prose'",0,true,false)==23
+    for tail in ["[\n\n# H\n\n]","2FA","42","null","'unclosed","'has\\\na break'","'text'; // note","'a' + 'b'"] {
+        assert js_end("export const x =\n$tail",0,true,false)==16
+    }
 }
 
 test "MDX JSX attribute text keeps apostrophes and stray quotes local" {

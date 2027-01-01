@@ -443,3 +443,16 @@ test "MDX heading names a tab without replacing an explicit title" {
         assert shown.contains("First") && !shown.contains("Second") && shown.split("First").len()==2
     }
 }
+
+test "MDX comparisons and generic calls in attributes leave the next heading and children intact" {
+    let s=page_words("<X a={(i<n&&j>k)}/>\n\n# Keep\n\n}/>",false)?
+    assert s.contains("Keep") && !s.contains("Line ")
+    let call=page_words("<X a={f<T>(\"}\")}>Hi</X>",false)?
+    assert call.contains("Hi") && !call.contains("Line ")
+}
+
+test "MDX incomplete exports cannot take a heading or a word starting with a digit" {
+    let s=page_words("export const x =\n[\n\n# H\n\n]",false)?
+    assert s.contains("H") && s.contains("[") && s.contains("]")
+    assert page_words("export const x =\n2FA",false)?.contains("2FA")
+}
