@@ -214,3 +214,9 @@ test "MDX site reader closes a template before real headings and code" {
     let words=page_words(tag,false)?
     assert words.contains("After.") && !words.contains("export default") && !words.contains("foo:")
 }
+
+test "MDX site reader leaves inline code ending in an equals sign inside a note" {
+    let body="<Info>\nSet `api_key=` here.\n</Info>\n\n```py\n# Kept comment\nrun()\n```"
+    let s=page_words(body,false)?
+    assert s.contains("# Kept comment") && !s.contains("```py")
+}

@@ -250,7 +250,11 @@ priv fn in_template(mut p: Parser,d: [u8]) -> bool {
             else {
                 let j=i
                 while j>start && d[j-1]<=32 { j-=1 }
-                if j>start && (d[j-1]=='{' || d[j-1]=='=' || d[j-1]=='(') { p.template_open=true; template_line=true }
+                let attr=j>=start+2 && d[j-1]=='{' && d[j-2]=='='
+                if attr || (d[start]!='<' && j>start && (d[j-1]=='=' || d[j-1]=='(')) {
+                    p.template_open=true
+                    template_line=true
+                }
             }
         }
         i+=1
