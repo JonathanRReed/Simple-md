@@ -159,6 +159,9 @@ pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
             out.error(a,if d[a]=='<' { "Unclosed JSX tag" } else { "Incomplete expression" })
             return
         }
+        if actual==MDX_ESM {
+            for frame in tree.open_at(a) { if frame.kind==LIST || frame.kind==QUOTE { return } }
+        }
         if k==MDX_ERROR { k = actual }
         until = end
         if k==MDX_EXPRESSION && missing_operand(d[a..end]) { out.error(a,"Incomplete expression"); return }

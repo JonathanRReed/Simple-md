@@ -174,3 +174,101 @@ test "MDX pages after random edits show the same words as when opened anew" {
         }
     }
 }
+
+test "MDX site reader folds only declarations and leaves examples and paths alone" {
+    for expand in [false,true] {
+        let s=page_words("- import it over the original file\n- import MyThing from './x'\n\n> import that file\n\n<waypoint_app_folder>/.waypoint/plugins/\n\nMore.",expand)?
+        assert s.contains("import it over") && s.contains("import MyThing") && s.contains("import that")
+        assert !s.contains("Line ") && s.contains("<waypoint_app_folder>/.waypoint/plugins/")
+        let code="import {\n  secretBinding,\n\n  Other\n} from 'package'\n\nexport async function Demo() {\n  const inside = `first\n~~~md\nsecretBody\n~~~\n`\n  return <p>Here's the result</p>\n}\n\nKeep this."
+        // Live editing deliberately exposes the declarations. Check the
+        // mounted reader and imported excerpt separately.
+        let doc=text.Document.open(std.bytes.of_str(code),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(code,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+        let shown=read.excerpt(tree,doc.text(),"")
+        let words=if expand { shown.plain(0,shown.here()) } else { page_words(code,false)? }
+        assert page_words(code,true)?.contains("secretBody")
+        assert words.contains("Keep this.") && !words.contains("Line ") && !words.contains("secretBinding") && !words.contains("secretBody") && !words.contains("function Demo")
+    }
+}
+
+test "MDX site reader marks both branches and distinguishes fence switches" {
+    for expand in [false,true] {
+        let s=page_words("<show when={props.framework === 'next'}>Use A</show>\n\n<show when={props.framework === 'vite'}>Use B</show>",expand)?
+        assert s.find("next")?<s.find("Use A")? && s.find("Use A")?<s.find("vite")? && s.find("vite")?<s.find("Use B")?
+    }
+    for label in ["unregister","eventTrigger()","available","unavailable"] { assert fence_filename("ts $label")==label }
+    for flag in ["npm2yarn","ts2js","disableCopy","diff","live","twoslash","showLineNumbers","switcher","wrap","lines","oxfmt:false","oxfmt","[5]","copy","no-transpile","config-tabs","hideClipboard"] {
+        assert fence_filename("ts $flag")==""
+    }
+}
+
+test "MDX site reader closes a template before real headings and code" {
+    let body="export async function Section() {\n  const raw = `~~~js\n\u{24}{run(`example`)}\n~~~`\n  return <View />\n}\n\n# Title\n\n<Steps>\n\n```js\nreal()\n```\n\n</Steps>"
+    let s=page_words(body,false)?
+    assert s.contains("Title") && s.contains("real()") && !s.contains("<Steps>") && !s.contains("```") && !s.contains("example")
+    let tag="<APIDocs\n  code={`\ntype Item = {\n  /**\n   * text\n   */\n  foo: string\n}\nexport default Item`}\n/>\n\nAfter."
+    let words=page_words(tag,false)?
+    assert words.contains("After.") && !words.contains("export default") && !words.contains("foo:")
+}
+
+test "MDX site reader leaves inline code ending in an equals sign inside a note" {
+    let body="<Info>\nSet `api_key=` here.\n</Info>\n\n```py\n# Kept comment\nrun()\n```"
+    let s=page_words(body,false)?
+    assert s.contains("# Kept comment") && !s.contains("```py")
+}
+
+test "MDX keeps the description after a union in a function parameter" {
+    let raw="| Name | Type | Description |\n| --- | --- | --- |\n| onLoad | (key: string | number) => void | Called **once** per page |\n| onExit | string | Where to go |"
+    let s=page_words(raw,false)?
+    assert s.contains("string | number") && s.contains("Called once per page") && s.contains("Where to go")
+}
+
+test "MDX folds the import immediately following a multiline declaration" {
+    for eol in ["\n","\r\n"] {
+        let raw="import {\n  A,\n  B\n} from 'one'\nimport { Secret } from 'two'\nimport * as End from 'three'\n\n# Here".replace("\n",eol)
+        let shown=page_words(raw,false)?
+        assert shown.contains("Here") && !shown.contains("Secret") && !shown.contains("import *")
+    }
+}
+
+test "MDX branch caption retains every alternative and the sense of an exclusion" {
+    let raw="<show when={props.framework === 'react-router' || props.framework === 'tanstack-start' || props.framework === 'waku'}>First</show>\n\n<show when={props.framework !== 'next' && props.framework !== 'astro'}>Second</show>"
+    let s=page_words(raw,false)?
+    assert s.contains("react-router") && s.contains("tanstack-start") && s.contains("waku")
+    assert s.contains("Except next, astro") && s.contains("First") && s.contains("Second")
+}
+
+test "MDX authored summaries and quoted badge versions stay visible" {
+    for expanded in [false,true] {
+        let s=page_words("<Details summary='Using the app'>\n\nSettings.\n\n</Details>\n\n<Badges version={'0.8.x'}>\n\n## The web\n\n</Badges>",expanded)?
+        assert s.contains("Using the app") && s.contains("0.8.x") && s.contains("The web")
+        if expanded { assert s.contains("Settings.") }
+        let computed=page_words("<VersionBadge version={read()} />",expanded)?
+        assert !computed.contains("read()")
+    }
+}
+
+test "MDX fence titles after ranges keep the name without exposing switches" {
+    assert fence_filename("yaml {2-4}title=\"router.config.yaml\"")=="router.config.yaml"
+    assert fence_filename("yaml {1,3-5}filename='config.yml'")=="config.yml"
+    assert fence_filename("json title=\"package.json")=="package.json"
+    for meta in ["json title=\"a.json wrap","js {value}title='not-a-title'","tsx ts2js","mdx 'title=\"matched text\"'","js {3}live","json title=\"a.js{b}"] {
+        assert fence_filename(meta)==""
+    }
+}
+
+test "MDX property lists accept either literal attribute and two complete levels" {
+    for key in ["props","content"] {
+        let source="<PropertiesTable $key={[{name:'option',properties:[{type:'Options',parameters:[{name:'memory',properties:[{type:'Memory',parameters:[{name:'thread',type:'string',description:'Request ID'}]}]}]}]}]} />"
+        let words=page_words(source,false)?
+        assert words.contains("option / Options / memory / Memory / thread") && words.contains("Request ID") && !words.contains("unavailable")
+        for bad in ["description:run()","description:'PARTIAL',...rest","unknown:'PARTIAL'","unknown:{}"] {
+            let shown=page_words(source.replace("description:'Request ID'",bad),false)?
+            assert shown.contains("unavailable") && !shown.contains("PARTIAL") && !shown.contains("memory")
+        }
+    }
+}

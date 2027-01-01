@@ -637,6 +637,10 @@ uint64_t sm_project(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
             guard = [NSProcessInfo.processInfo.environment[@"SIMPLEMD_BLOOD_HOME"] stringByDeletingLastPathComponent];
         }
         NSString *home = NSHomeDirectory();
+        // A CLI can have a different HOME from the account directory.
+        // A marker in either directory must not grant a project root.
+        NSString *configured = NSProcessInfo.processInfo.environment[@"HOME"];
+        BOOL alternate = configured.isAbsolutePath && ![configured isEqual:home];
         dev_t device = 0;
         for (int level = 0; level < 32 && folder.length > 1; level++) {
             struct stat st;
@@ -644,7 +648,7 @@ uint64_t sm_project(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
                 (level && st.st_dev != device)) break;
             device = st.st_dev;
             NSString *real = folder.stringByResolvingSymlinksInPath;
-            if (!nearbyRoot(real,home)) break;
+            if (!nearbyRoot(real,home) || (alternate && !nearbyRoot(real,configured))) break;
             if (guard.length && ![real isEqual:guard.stringByResolvingSymlinksInPath] &&
                 ![real hasPrefix:[guard.stringByResolvingSymlinksInPath stringByAppendingString:@"/"]]) break;
             for (NSString *marker in @[@"astro.config.mjs",@"astro.config.ts",@"astro.config.js",

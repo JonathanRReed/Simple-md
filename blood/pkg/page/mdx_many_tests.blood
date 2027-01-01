@@ -153,3 +153,29 @@ test "MDX picture aliases and base URL arguments stay literal" {
     }
     assert addresses.len()==2 && addresses[0]=="/images/moon.png" && addresses[1]=="/img/sun.png"
 }
+
+test "MDX literal reader recognizes complete text and lists regardless of component name" {
+    for name in ["West","Station.Notice"] {
+        let raw="<$name title='Board here' description='Leave at noon' href='/schedule' />\n\n<$name text='Bring a ticket' />\n\n<$name items={[{title:'First train',description:'Leaves at ten',href:'/one'},{title:'Second train',href:'https://example.org/two'}]} />\n\n<$name beforeYouStart={[{title:'Pay the fare',link:'/fares',icon:'card-symbol'}]} />"
+        let words=page_words(raw,false)?
+        for part in ["Board here","Leave at noon","Bring a ticket","First train","Leaves at ten","Second train","Pay the fare"] { assert words.contains(part) }
+        assert !words.contains("unavailable") && !words.contains("card-symbol")
+    }
+    let table=page_words("<PropertiesTable content={[{name:'value',type:'number',typeDescription:'A count of stops'}]} />",false)?
+    assert table.contains("A count of stops")
+}
+
+test "MDX literal reader never drops the label for guesses or incomplete data" {
+    for attr in ["id='xx'","className='blue'","size='xl'","color='navy'","onClick={send}","title={choose()}","{...rest}","href='file:/bad'","href='//remote'","disabled","class='p'","icon={Icon}","title='One' title='Two'","type='string'"] {
+        let words=page_words("<West text='Board here' $attr />",false)?
+        assert words.contains("unavailable") && !words.contains("send")
+    }
+    for row in ["...bad","{title:'Next',hidden:{}}","{title:'Next',href:run()}","{title:'Next',...bad}","{title:42}","{title:'Next',className:'nav'}","{title:'Next',href:'javascript:run()'}","{title:'Next',title:'Other'}","{title:'Next',icon:<Demo/>}"] {
+        let words=page_words("<West items={[{title:'PARTIAL'},$row]} />",false)?
+        assert words.contains("unavailable") && !words.contains("PARTIAL")
+    }
+    for value in ["./README.md","/img/a.png","#123abc","true","18px","/etc/passwd","a/b.ts"] {
+        let words=page_words("<West text='$value' />",false)?
+        assert words.contains("unavailable") && !words.contains(value)
+    }
+}

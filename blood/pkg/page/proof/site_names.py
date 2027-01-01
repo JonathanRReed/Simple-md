@@ -94,3 +94,93 @@ import None from '@site/static/none.png'
 <Include name="near/part.mdx" />""")
     assert colors == [RIGHT] * 3, colors
     print("Pictures in an included file come from its own folder.")
+
+    picture("site/public/img/photo.png", RIGHT)
+    picture("site/static/img/photo.png", WRONG)
+    picture("site/src/assets/photo.png", RIGHT)
+    picture("site/public/img/no.png", WRONG)
+    picture("site/static/img/only.png", RIGHT)
+    picture("site/public/site/img/both.png", RIGHT)
+    picture("site/public/img/both.png", WRONG)
+    (project / "site/public/img/link.png").symlink_to(project / "public/map.png")
+    (project / "site/public/out").symlink_to(project / "public")
+    _, colors = render("site/docs/page.mdx", """import Photo from '@/public/img/photo.png'
+import Asset from '~/assets/photo.png'
+import Missing from '@site/static/img/no.png'
+import Escaped from '@/public/../static/img/photo.png'
+import Encoded from '~/assets/%252e%252e/photo.png'
+
+<Image src={Photo} />
+
+<Image src={Asset} />
+
+<Image src={Missing} />
+
+<Image src={Escaped} />
+
+<Image src={Encoded} />
+
+![Base](/site/img/photo.png)
+
+![Static](/site/img/only.png)
+
+![Original](/site/img/both.png)
+
+![Wrong](/unrelated/img/photo.png)
+
+![File](/site/img/link.png)
+
+![Folder](/site/out/map.png)
+
+![Escape](/site/%2e%2e/static/img/photo.png)
+""")
+    assert colors == [RIGHT]*5, colors
+    print("Site prefixes, exact picture aliases, namesakes and links passed.")
+
+    # A package can shadow the project marker, but never grants access
+    # by itself. Resolve only leading parent steps, never a sibling project.
+    picture("site/docs/images/trip.png", RIGHT)
+    picture("site/docs/assets/extra.png", WRONG)
+    (project/"site/docs/images/jump").symlink_to(project/"site/docs/assets")
+    _, colors = render("site/docs/v2/page.mdx", """![Parent](../images/trip.png)
+
+![Dot parent](./../images/trip.png)
+
+![Middle link](../images/jump/extra.png)
+
+![Encoded](../images/%2e%2e/assets/extra.png)
+
+![Encoded twice](../images/%252e%252e/assets/extra.png)
+
+![Above](../../../../project/site/docs/assets/extra.png)
+""")
+    assert colors == [RIGHT, RIGHT], colors
+
+    picture("documentation/assets/port.jpg", RIGHT)
+    picture("unrelated/assets/wrong.png", WRONG)
+    picture("documentation/assets/brand/ship.png", RIGHT)
+    _, colors = render("documentation/guides/docs/components/page.mdx", """<Image src="/port.jpg" alt="Port" />
+
+<Image src="/brand/ship.png" alt="Ship" />
+
+<Image src="/wrong.png" />
+
+<Image src="/other/../port.jpg" />
+""")
+    assert len(colors) == 2 and colors[0][2] > 245 and colors[1] == RIGHT, colors
+
+    picture("public/images/signal.png", RIGHT)
+    picture("images/head.png", RIGHT)
+    picture("docs/guide/images/head.png", WRONG)
+    text("_snippets/top.mdx", "![Root](/images/head.png)\n\n![Hidden](/.secret/key.png)")
+    _, colors = render("docs/guide/page.mdx", """![Route](/docs/images/signal.png)
+
+![Other](/wrong/images/signal.png)
+
+<Snippet file="top.mdx" />""")
+    assert colors == [RIGHT, RIGHT], colors
+    (project/".git/HEAD").unlink()
+    (project/".git").rmdir()
+    _, colors = render("site/docs/v2/page.mdx", "![Denied](../images/trip.png)")
+    assert colors == [], colors
+    print("Project parents, asset roots, route prefixes and imported site pictures passed.")

@@ -44,7 +44,7 @@ A plain Live edit can shift a later component through the old and new paragraph 
 
 - Source keys cover cuts, declaration and markup ends, diagnostics, frame start, body, end, closing boundary and summary, panel positions, caption title, icon and description spans.
 - The same scan supplies multiline token bounds, silent regions, directive ends, heading steps, card grid parts, tables, captions, replacements, template and include positions, lengths and closing tags.
-- Frame parents, groups, panel numbers, selected tab and focus are indices. Module names, files, constants, picture and import names, URLs, literal data and tab triggers use text keys. Rebuilding checks the import binding before reusing a preview.
+- Frame parents, groups, panel numbers, selected tab and focus are indices. Module names, files, constants, picture and import names, URLs, literal data and tab triggers use text keys. Rebuilding checks the import binding, named export and literal variables before reusing a preview. The substitution result belongs to that preview.
 
 The test in `position_tests.blood` lists the retained fields. When a field changes, record its rule here and compare its effect with an independently read page. The test compares visible results for caches whose contents depend on which blocks the reader has visited.
 

@@ -12,7 +12,23 @@ pub fn Options.for_path(path: str) -> Options {
 }
 
 priv fn esm_at(d: [u8],i: u64) -> bool {
-    i+6<d.len() && is_blank_byte(d[i+6]) && (d[i..i+6]==std.bytes.of_str("import") || d[i..i+6]==std.bytes.of_str("export"))
+    if i+6>=d.len() || (d[i]!='i' && d[i]!='e') || !is_blank_byte(d[i+6]) { return false }
+    let at=skip_blanks(d,i+6)
+    let rest=d[at..d.len()]
+    if d[i..i+6].eq("export") {
+        return rest.starts_with("{") || rest.starts_with("*") || rest.starts_with("const ") ||
+            rest.starts_with("let ") || rest.starts_with("var ") || rest.starts_with("function ") ||
+            rest.starts_with("async function ") || rest.starts_with("default ") || rest.starts_with("class ") ||
+            rest.starts_with("type ") || rest.starts_with("interface ")
+    }
+    if !d[i..i+6].eq("import") { return false }
+    if rest.starts_with("type ") { at=skip_blanks(d,at+4) }
+    let first=peek(d,at)
+    if first==34 || first==39 || first=='*' || first=='{' { return true }
+    let end=name_end(d,at)
+    if end==at { return false }
+    let next=skip_blanks(d,end)
+    peek(d,next)==',' || (next>end && d[next..d.len()].starts_with("from") && is_blank_byte(peek(d,next+4)))
 }
 
 fn js_end(d: [u8],start: u64,esm: bool) -> u64 {
@@ -25,6 +41,9 @@ fn js_end(d: [u8],start: u64,esm: bool) -> u64 {
         if quote!=0 {
             if b==92 && i<d.len() { i+=1 }
             else if b==quote { quote = 0 }
+        } else if esm && b==39 && i>1 && is_alpha(d[i-2]) && is_alpha(peek(d,i)) {
+            // An apostrophe between letters in exported JSX text.
+            continue
         } else if b==34 || b==39 || b==96 { quote = b }
         else if b=='/' && peek(d,i)=='/' {
             while i<d.len() && d[i]!=10 && d[i]!=13 { i+=1 }
@@ -81,6 +100,11 @@ priv fn mdx_start(d: [u8],i: u64) -> bool {
     if d[i]=='{' || esm_at(d,i) { return true }
     if d[i]!='<' { return false }
     let b = peek(d,i+1)
+    // A placeholder in a path, such as <app_folder>/plugins/.
+    if is_alpha(b) {
+        let end=name_end(d,i+1)
+        if peek(d,end)=='>' && peek(d,end+1)=='/' && std.bytes.find_byte(d,i,end,'_')<end { return false }
+    }
     is_alpha(b) || b=='/' || b=='>' || b=='!' || b=='_' || b=='$'
 }
 

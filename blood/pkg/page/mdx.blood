@@ -180,6 +180,27 @@ priv fn card_node(name: str) -> bool {
     }
 }
 
+// A chain of equalities on one property names alternatives. A chain
+// of inequalities names exclusions. Leave other conditions as written.
+priv fn branch_caption(raw: str) -> str {
+    let fallback="When ${short(raw,192)}"
+    if !raw.starts_with("props.") || raw.len()>512 { return fallback }
+    let i=6u64
+    let field=word(std.bytes.of_str(raw),mut i)
+    if field=="" { return fallback }
+    let exclude=raw[i..raw.len()].starts_with(" !== ")
+    let prefix=if exclude { "props.$field !== " } else { "props.$field === " }
+    let names=""
+    for part in raw.split(if exclude { " && " } else { " || " }) {
+        if !part.starts_with(prefix) { return fallback }
+        let value=scalar(part[prefix.len()..part.len()].clone(),false)
+        if value=="" || value.contains(",") || value.contains(" ") || value.contains("\n") { return fallback }
+        if names!="" { names.push(", ") }
+        names.push(value)
+    }
+    if exclude { "Except $names" } else { "For $names" }
+}
+
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>,exact: Map<str,bool>) -> u32 {
     let color = accent(r.name)
     if color==0 {
@@ -201,10 +222,19 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if mark.kind=="expression" {
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
+            if (r.name=="show" || r.name=="Show") && key=="when" {
+                c.preview=branch_caption(raw)
+            }
             support|=c.option(r.name,key,raw)
             if r.name=="source" && key=="src" && raw.len()>17 && raw.starts_with("require(") && raw.ends_with(").default") {
                 let path=scalar(raw[8..raw.len()-9].trim(),false)
                 if path.starts_with("@site/static/") && relative_asset(path) { c.hint=media_name(path) }
+            }
+            if (key=="source" && r.name=="Snippet") || (key=="src" && r.name=="CollapsibleCode") {
+                if sources.get_view(raw) is .Some(path) {
+                    c.file=path.to_owned()
+                    c.original=r.syntax.len()>3
+                }
             }
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop {
                 if sources.get_view(raw) is .Some(source) { c.file=source.to_owned() }
@@ -254,7 +284,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 c.choices=language_choices(raw,key)
             }
             if (key=="items" && r.name=="ComponentCatalog") || (key=="types" && r.name=="TypeList") ||
-                (key=="content" && r.name=="PropertiesTable") ||
+                (r.name=="PropertiesTable" && (key=="content" || (key=="props" && raw.starts_with("[")))) ||
                 (key=="parameters" && r.name=="ParametersTable") ||
                 (key=="models" && r.name=="ProviderModelsTable") ||
                 (key=="props" && (r.name=="PropsTable" || r.name=="PropTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
@@ -378,16 +408,24 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 if c.hint!="" { c.hint.push(" · ") }
                 c.hint.push(value)
             }
-            if key=="version" && (r.name=="Badges" || r.name=="VersionBadge" || r.name=="MinVersionBadge") {
-                c.preview=if r.name=="MinVersionBadge" { "Since" } else { "Version" }
-                if c.title is .Some(_) { c.credits.push(" · $value") }
-                else { c.hint=value.clone() }
-            }
             if (key=="version" && r.name=="Since") || key=="name" || (key=="packages" && r.name=="InstallPackages") || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
                 if c.hint!="" { c.hint.push(" · ") }
                 c.hint.push(value)
             }
         } else { continue }
+        if key=="version" && (r.name=="Badges" || r.name=="VersionBadge" || r.name=="MinVersionBadge") {
+            let version=if mark.kind=="expression" {
+                scalar(std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim(),false)
+            } else { value.clone() }
+            if version!="" {
+                c.preview=if r.name=="MinVersionBadge" { "Since" } else { "Version" }
+                if c.title is .Some(_) { c.credits.push(" · $version") }
+                else { c.hint=version }
+            }
+        }
+        if key=="summary" && c.title is .None && (r.name=="Details" || r.name=="Expandable" || r.name=="Accordion") {
+            c.title=.Some(span)
+        }
         let tab_value=key=="value" && c.tab=="" && (r.name=="Tab" || r.name=="TabItem" || r.name=="Tabs.Tab" || r.name=="TabPanel" || r.name=="TabsContent" || r.name=="TabsTrigger")
         if field {
             if key=="name" || key=="path" || key=="query" || key=="header" || key=="body" || key=="cookie" { name=value.clone() }
@@ -474,6 +512,7 @@ priv fn torn_string(d: [u8],from: u64,to: u64,tag: bool) -> bool {
     let depth=0u64
     let markup=false
     let crossed_tag=false
+    let esm=d[from..to].starts_with("export ")
     while i<to {
         let b=d[i]
         let script=!tag || depth>0
@@ -485,7 +524,8 @@ priv fn torn_string(d: [u8],from: u64,to: u64,tag: bool) -> bool {
             // later paragraph. Keep real multiline templates intact.
             else if quote==96 && markup && b=='<' && i<to && d[i]=='/' { crossed_tag=true }
             else if script && (quote!=96 || crossed_tag) && (b==10 || b==13) { return true }
-        } else if b==34 || b==39 || (b==96 && script) { quote=b; crossed_tag=false }
+        } else if esm && markup && b==39 && i>1 && i<to && d[i-2]>='A' && d[i-2]<='z' && d[i]>='A' && d[i]<='z' { continue }
+        else if b==34 || b==39 || (b==96 && script) { quote=b; crossed_tag=false }
         else if script && b=='/' && i<to && d[i]=='/' { while i<to && d[i]!=10 && d[i]!=13 { i+=1 } }
         else if script && b=='/' && i<to && d[i]=='*' { i=std.num.min(std.bytes.find(d,i+1,to,"*/")+2,to) }
         else if b=='<' && i<to { markup=d[i]!='/' }
@@ -497,16 +537,24 @@ priv fn torn_string(d: [u8],from: u64,to: u64,tag: bool) -> bool {
 
 // Line prefixes can split one expression or opening tag into several
 // tokens. Keep the scanner's original bounds for those tokens only.
-priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,to: u64,kind: u32) {
+priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,end: u64,kind: u32) {
+    let to=end
     if to<=from || to-from>65536 { return }
     if std.bytes.find_byte(d,from,to,10)<to || std.bytes.find_byte(d,from,to,13)<to {
         // Never let one value hide the paragraphs that such a range covers.
         if kind!=markdown.MDX_COMMENT && torn_string(d,from,to,kind==markdown.MDX_TAG) { return }
+        // The next disclosure starts on the keyword, not its preceding
+        // line break. Otherwise a following import becomes ordinary text.
+        if kind==markdown.MDX_ESM {
+            if to<d.len() && d[to]==13 { to+=1 }
+            if to<d.len() && d[to]==10 { to+=1 }
+        }
         c.multiline.insert(from,markdown.Token { kind,from,to,value:0 })
         // Markdown can split a complete MDX token into paragraphs at a
         // blank line. Keep the scanner's boundaries, including an exact
         // stop before any author text following the token.
-        if std.bytes.find(d,from,to,"\n\n")<to || std.bytes.find(d,from,to,"\r\n\r\n")<to {
+        if kind==markdown.MDX_ESM || (kind==markdown.MDX_TAG && std.bytes.find_byte(d,from,to,96)<to) ||
+            std.bytes.find(d,from,to,"\n\n")<to || std.bytes.find(d,from,to,"\r\n\r\n")<to {
             c.cuts.push(from)
             c.cuts.push(to)
         }
@@ -554,14 +602,9 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         // enclosing component contributes to the MDX boundary.
         if r.kind!="fence" { out.markup_end=std.num.max(out.markup_end,r.end) }
         if r.kind=="esm" {
-            // "export your handler" can be prose. An apostrophe in that
-            // sentence must never extend a declaration across a real fence.
-            let raw=source[r.start..r.end]
-            if raw.len()<=65536 && (raw.starts_with("export const ") || raw.starts_with("export function ") ||
-                raw.starts_with("export async function ") || raw.starts_with("export default function ")) &&
-                std.bytes.find(raw,0,raw.len(),"```")==raw.len() && std.bytes.find(raw,0,raw.len(),"~~~")==raw.len() {
-                out.remember_lines(source,r.start,r.end,markdown.MDX_ESM)
-            }
+            // The scanner already balanced strings and braces. Fences
+            // inside a template belong to the declaration too.
+            out.remember_lines(source,r.start,r.end,markdown.MDX_ESM)
             continue
         }
         if r.kind=="expression-flow" || r.kind=="expression-text" || r.kind=="mdx-comment" {
@@ -643,7 +686,21 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         if imported!="" && source[r.end-2]=='/' {
             let previous=out.includes.len()
             out.include_file(r,imported)
-            if label.original && out.includes.len()>previous { out.includes[previous].area="original" }
+            if out.includes.len()>previous && snippet_file(imported) && label.tab!="" {
+                out.includes[previous].display=label.tab.clone()
+            }
+            if label.original && out.includes.len()>previous && !(snippet_file(imported) && label.tab!="" && r.syntax.len()==4) {
+                out.includes[previous].area="original"
+                if (r.name=="Partial" || r.name=="\u{24}Partial") && r.syntax.len()==4 {
+                    for j in 1..3 {
+                        let key=r.syntax[j]
+                        let value=r.syntax[j+1]
+                        if source[key.start..key.end].eq("variables") && value.kind=="expression" && value.end-value.start<=4096 {
+                            out.includes[previous].variables=std.text.from_utf8_lossy(source[value.start+1..value.end-1])
+                        }
+                    }
+                }
+            }
             if out.exact.contains(r.name) && out.includes.len()>previous { out.includes[previous].exact=true }
         }
         if r.name=="Step" && parent>0 {
@@ -716,6 +773,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
         let file = file_node(r.name) || r.name=="FileTree" || r.name=="Files"
         let framed = frameworks || file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image" || (r.name=="ThemedImage" && label.image!="")
+        if !fence && !directive && !framed && !card && !pill && !grid && group==0 && body==r.end &&
+            body>r.start+r.name.len()+3 && source[r.start+1]>='A' && source[r.start+1]<='Z' &&
+            label.preview=="" && label.records=="" && label.choices.is_empty() && label.excerpt=="" &&
+            label.file=="" && !out.files.contains(r.name) && (!out.modules.contains(r.name) || out.exact.contains(r.name)) {
+            let entries=written_choices(source[r.start+1+r.name.len()..body-2])
+            if !entries.is_empty() { label=Caption { choices:move entries } }
+        }
         if framed || card || grid || panel>0 {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
@@ -895,6 +959,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         return .Some(move out)
     }
     if (info.expand && info.compact) || !(src.starts_with("import ") || src.starts_with("export ")) { return .None }
+    for frame in tree.open_at(from) { if frame.kind==markdown.LIST || frame.kind==markdown.QUOTE { return .None } }
     let esm = false
     let only = true
     // The index can include the prefix of the next list in this slice.
@@ -1114,13 +1179,20 @@ fn example_caption(info: str,after: u64) -> str {
     let named=tail.starts_with("name=")
     if named { tail=tail[5..tail.len()].trim() }
     if tail=="" { return "" }
-    let first=tail.byte(0)
-    if !named && (first<'A' || first>'Z') && (first<'0' || first>'9') &&
-        tail!="example" && tail!="curl" && tail!="cURL" && tail!="npm" && tail!="pnpm" && tail!="yarn" && tail!="bun" &&
-        !tail.contains(" ") && !tail.contains("/") { return "" }
+    if !named && !tail.contains(" ") && !tail.contains("/") && tail.byte(0)>='a' && tail.byte(0)<='z' {
+        let id=if tail.ends_with("()") { tail[0..tail.len()-2] } else { tail }
+        let i=0u64
+        if word(std.bytes.of_str(id),mut i)!=id { return "" }
+    }
     let end=0u64
     for part in tail.split(" ") {
-        if part.contains("=") || part.starts_with("{") || part=="copy" || part=="showLineNumbers" || part=="twoslash" || part=="live" { break }
+        if part.contains("=") || part.contains(":") || part.starts_with("{") { break }
+        if !named && match part {
+            "npm2yarn" | "ts2js" | "copy" | "disableCopy" | "hideClipboard" | "showLineNumbers" | "lineNumbers" | "noLineNumbers" |
+            "twoslash" | "live" | "diff" | "switcher" | "lines" | "wrap" | "oxfmt" | "no-transpile" |
+            "config-tabs" | "highlight" | "noInline" | "playground" | "editable" | "collapsed" => true
+            _ => false
+        } { break }
         for b in std.bytes.of_str(part) {
             if b==34 || b==39 || b==96 || b=='<' || b=='>' || b=='[' || b==']' || b=='{' || b=='}' || b==92 { return "" }
         }
