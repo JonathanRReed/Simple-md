@@ -421,8 +421,11 @@ static NSArray<NSValue *> *headings(CGImageRef frame, CGRect *middle, NSArray<NS
                 BOOL heading = [match rangeAtIndex:1].location != NSNotFound;
                 NSString *prefix = [text substringWithRange:NSMakeRange(from, match.range.location-from)];
                 from = NSMaxRange(match.range);
-                // Allow a line number and Markdown's #, never a path prefix.
-                if (heading && [prefix rangeOfString:@"[^0-9#\\s]" options:NSRegularExpressionSearch].length) continue;
+                // Allow a line number, Markdown's #, and what Vision makes of a text cursor or
+                // an editor's small level mark there ("•", "h1 #"). Never a path prefix.
+                NSString *mark = [prefix stringByReplacingOccurrencesOfString:@"[0-9#\\s]" withString:@""
+                                  options:NSRegularExpressionSearch range:NSMakeRange(0,prefix.length)];
+                if (heading && (mark.length > 1 || [mark rangeOfString:@"[>\u203a/:.\\\\]" options:NSRegularExpressionSearch].length)) continue;
                 [(heading ? candidates : body) addObject:@(part ? part.boundingBox : box)];
             }
         } else if (hasWord(text)) [candidates addObject:@(box)];

@@ -16,6 +16,18 @@ import rounds
 # six observed adjacent brackets were 15-18 ms. Allow two ticks + 5 ms.
 MAX_FIRST_MS = 100
 MAX_MEMORY_ERROR_MB = 5
+# A counted set starts below load 12 on 14 cores. Judge the known answers at the same
+# load per core: a hosted Mac has three and is often far above that.
+LOAD_PER_CORE = 12/14
+LOAD_WAIT_S = 600
+
+
+def settle(budget, sleep=time.sleep, load=os.getloadavg):
+    """Wait for that load. Returns the seconds left for the other starts. The limits stay the same without it."""
+    while budget > 0 and load()[0] >= LOAD_PER_CORE*os.cpu_count():
+        sleep(5)
+        budget -= 5
+    return budget
 
 
 def known_answer(row):
@@ -78,7 +90,7 @@ def rehearse(root):
     os.environ['LOCAL_MEASURE'] = 'quiet'
     app = diary.STANDINS[0]
     note = lib.notes()['small']
-    proof = dict(starts=[], calibrations=[], apps=[app], skipped={'scroll':{}}, scroll=True)
+    proof = dict(starts=[], calibrations=[], apps=[app], skipped={'scroll':{}}, scroll=True, load_wait_left_s=LOAD_WAIT_S)
     errors = []
 
     def save():
@@ -93,6 +105,8 @@ def rehearse(root):
         lib.STAND['text'] = (kind, delay, mb)
         log = root/app/'kept-probe/h/paint'
         log.unlink(missing_ok=True)
+        if kind == 'delay' and not warmup:
+            proof['load_wait_left_s'] = settle(proof['load_wait_left_s'])
         row = rounds.launch(app, 'probe', mode, after, 'picture', note)
         row.update(test=kind, delay_ms=delay, allocated_mb=mb)
         if warmup:
@@ -136,10 +150,10 @@ def rehearse(root):
                 print(label, 'onscreen to first picture %.2f ms' % row['onscreen_to_first_picture_ms'], flush=True)
             if kind == 'delay':
                 result = known_answer(row)
-                row.update(result)
+                row.update(result, load_per_core=row.get('load_before',0)/os.cpu_count())
                 for reason in result['failures']:
                     require(False, label+' '+reason)
-                print(label, result, flush=True)
+                print(label, 'load per core %.2f' % row['load_per_core'], result, flush=True)
         save()
         return row
 

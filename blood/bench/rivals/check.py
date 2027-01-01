@@ -16,6 +16,15 @@ import rounds
 
 
 class Inputs(unittest.TestCase):
+    def test_known_answers_wait_for_the_load_but_not_forever(self):
+        busy, idle = (20*os.cpu_count(),)*3, (0,0,0)
+        loads = iter([busy,busy,idle])
+        slept = []
+        self.assertEqual(check_recorder.settle(600,slept.append,lambda: next(loads)),590)
+        self.assertEqual(slept,[5,5])
+        self.assertEqual(check_recorder.settle(600,lambda s: None,lambda: busy),0)
+        self.assertEqual(check_recorder.settle(0,self.fail,lambda: busy),0)
+
     def test_recorder_warmup(self):
         starts = []
         check_recorder.delays(lambda *a,**kw: starts.append((a,kw)))

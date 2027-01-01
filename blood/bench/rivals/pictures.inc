@@ -16,6 +16,8 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 10
 @property dispatch_semaphore_t warm;
 @property double switched;
 @property NSData *placeholder;
+@property int early;            // pictures after the switch that carry a display time from before it
+@property double slowest;       // the longest way from the screen to us
 @property (atomic) NSString *failure;
 @end
 
@@ -41,17 +43,20 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 10
         if (!buffer) return;
         double stamp = delivered;
         if (_warm) {
+            if (!_switched && _placeholder) return; // The warm-up surface is static.
             NSNumber *ticks = info.firstObject[SCStreamFrameInfoDisplayTime];
             mach_timebase_info_data_t tb;
             mach_timebase_info(&tb);
             stamp = ticks.doubleValue > 0 ? ticks.doubleValue * tb.numer / tb.denom / 1e6 :
                 CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))*1000;
-            if (!isfinite(stamp) || fabs(stamp-delivered) > 1000) {
+            if (!isfinite(stamp) || stamp > delivered+50) {
                 self.failure = @"invalid picture time";
                 return;
             }
-            if (_switched && stamp < _switched) return;
-            if (!_switched && _placeholder) return; // The warm-up surface is static.
+            // A window that stood still since before the switch brings its old display time.
+            // It was on the screen by now at the latest, so that is the time it gets.
+            if (_switched && stamp < _switched) { stamp = delivered; _early++; }
+            else if (_switched) _slowest = MAX(_slowest, delivered-stamp);
         }
         if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
             CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)) {
@@ -141,6 +146,8 @@ static double firstWord(Pictures *pictures, double absent) {
     if (!frames.count) finish(@"no pictures", nil);
     out[@"last_no_window_ms"] = @(absent-t0);
     out[@"pictures"] = @(frames.count);
+    out[@"pictures_from_before_switch"] = @(pictures.early);
+    out[@"slowest_picture_ms"] = @(pictures.slowest);
     out[@"first_picture_ms"] = @(frames.firstObject.stamp - t0);
     out[@"onscreen_to_first_picture_ms"] = @(frames.firstObject.stamp-t0-[out[@"window_ms"] doubleValue]);
     NSUInteger low = 0, high = frames.count - 1;

@@ -141,6 +141,24 @@ static void checkSwitch(void) {
     [p save:note];
     assert(p.frames.count == 1 && !p.failure);
     assert(p.frames.firstObject.stamp >= p.switched && p.frames.firstObject.delivered-p.frames.firstObject.stamp >= 9);
+    // A window that stood still since before the switch: old display time, real picture.
+    Pictures *still = [Pictures new];
+    still.warm = dispatch_semaphore_create(0);
+    a.firstObject[SCStreamFrameInfoDisplayTime] = @(mach_absolute_time());
+    [still save:tool];
+    a.firstObject[SCStreamFrameInfoDisplayTime] = @1;
+    [still save:tool];                      // the recorder's own window again, hours old
+    assert(!still.failure);
+    still.switched = now();
+    [still save:tool];
+    assert(!still.frames.count && !still.failure);
+    b.firstObject[SCStreamFrameInfoDisplayTime] = @1;
+    [still save:note];
+    assert(still.frames.count == 1 && !still.failure && still.frames.firstObject.stamp == still.frames.firstObject.delivered);
+    mach_timebase_info_data_t tb; mach_timebase_info(&tb);
+    b.firstObject[SCStreamFrameInfoDisplayTime] = @(mach_absolute_time() + 1e9*tb.denom/tb.numer);
+    [still save:note];
+    assert([still.failure isEqual:@"invalid picture time"]);
     CFRelease(tool);
     CFRelease(note);
 }
@@ -326,6 +344,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     for (NSString *text in @[@"Sunflower", @"Folder : Sunflower by the water\nA flower grows near the bank.",
                              @"note.md > Sunflower by the water\nSome other text",
                              @"note.md > Sunflower by the water\nA flower grows near the bank.",
+                             @"> # Sunflower by the water\nA flower grows near the bank.",
+                             @"note.md a # Sunflower by the water\nA flower grows near the bank.",
                              @"Sunflower by the water|Sunflower by the water\nA flower grows near the bank.|A flower grows near the bank."]) {
         Pictures *pictures = [Pictures new];
         CMSampleBufferRef frame = sample(text, SCFrameStatusComplete);
@@ -335,6 +355,17 @@ int main(int argc, char **argv) { @autoreleasepool {
         BOOL split = [text containsString:@"|"];
         assert((firstWord(pictures, t0) != 0) == split);
         assert([out[@"heading_count"] intValue] == (split ? 2 : 0));
+    }
+    // A cursor in front of the # is read as a bullet, and some editors write the level beside it.
+    for (NSString *text in @[@"\u2022 Sunflower by the water\nA flower grows near the bank.",
+                             @"1 # Sunflower by the water\nA flower grows near the bank.",
+                             @"h1 # Sunflower by the water\nA flower grows near the bank."]) {
+        Pictures *pictures = [Pictures new];
+        CMSampleBufferRef frame = sample(text, SCFrameStatusComplete);
+        [pictures save:frame];
+        CFRelease(frame);
+        out = [NSMutableDictionary new];
+        assert(firstWord(pictures, t0) != 0 && [out[@"heading_count"] intValue] == 1);
     }
     checkTyping(contents(argv[2]));
     checkScrollProof(contents(argv[2]));
