@@ -44,10 +44,19 @@ def rehearse(root):
                                 (line.split() for line in log.read_text().splitlines())}
         if mode == 'memory':
             require('pictures' not in row and not row.get('stream_ready'), label+' started a stream')
-            require(row.get('memory_check_ms', -1) >= row.get('memory_ms', 0) and
-                    bool(row.get('memory_readable')) == (kind != 'chrome'), label+' readiness after memory')
-            require(row.get('settled') and row['memory_ms'] >= row['memory_3s_ms']+1999
-                    and row['memory_3s_ms'] >= max(row['window_ms'], after)+2999, label+' memory timing')
+            checks = row.get('memory_checks', [])
+            require(checks and all(c['read_ms'] <= c['check_ms'] for c in checks), label+' readiness after memory')
+            require(row.get('memory_anchor_ms') == row.get('window_ms') and
+                    2999 <= row['memory_3s_ms']-row['window_ms'] <= 3300, label+' memory timing')
+            if kind == 'chrome':
+                require(len(checks)>1 and not any(c['readable'] for c in checks)
+                        and 'memory_mb' not in row, label+' accepted a blank note')
+            else:
+                require(row.get('memory_readable') and row['memory_check_ms'] >= row['memory_ms']
+                        and row['memory_ms'] >= row['memory_3s_ms']+1999, label+' unverified memory')
+                if kind == 'delay':
+                    require(len(checks)>1 and not checks[0]['readable'] and checks[-1]['readable']
+                            and checks[-1]['read_ms']-checks[-2]['check_ms'] >= 1999, label+' missing retry')
         else:
             require(row.get('stream_ready') and row.get('pictures'), label+' cold recorder')
             if kind != 'chrome':
@@ -55,7 +64,8 @@ def rehearse(root):
             if kind == 'delay' and row['outcome'] == 'ok':
                 window, paint = [row['events_ms'][k] for k in ('window', 'paint')]
                 frame = 1000/(row['screen_hz'] or 60)
-                gap = row['first_picture_ms']-row['window_ms']
+                gap = row['first_gap_ms']
+                require(abs(gap-row['first_picture_ms']+row['last_no_window_ms']) <= 1,label+' wrong first gap')
                 error = row['word_ms']-paint
                 bound = 2*frame + max(0, row['word_delivery_ms'])
                 row.update(test_window_ms=window, test_paint_ms=paint, error_ms=error, allowed_ms=bound,
@@ -78,6 +88,7 @@ def rehearse(root):
     run('chrome')
     run('split')
     run('chrome', mode='memory')
+    run('delay', delay=6500, mode='memory', after=22000)
     baseline = run('hold', mode='memory')
     for kind, expected in [('hold',200), ('release',100), ('helper',200)]:
         sample = run(kind, mb=200, mode='memory')

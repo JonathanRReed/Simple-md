@@ -59,11 +59,14 @@ for row in d['runs']:
     assert any(a == row['app_start_ns'] and b > row['app_end_ns'] for p in d['pieces'] for a, b in p['launches'].get(row['app'],[]))
     assert row['load_before'] == row['load'] and 'load_after' in row
     if row['mode'] == 'word':
-        assert row['earliest_ms'] == (row['previous_picture_ms'] if row['previous_picture_ms'] is not None else row['window_ms'])
+        assert row['earliest_ms'] == (row['previous_picture_ms'] if row['previous_picture_ms'] is not None else row['last_no_window_ms'])
         assert row['latest_ms'] == row['word_ms']
         assert row['stream_ready'] and row['heading_count'] == 1 and 'previous_picture_ms' in row
-        assert 0 <= row['first_picture_ms'] - row['window_ms'] <= 3000/(row['screen_hz'] or 60)
+        assert 0 <= row['last_no_window_ms'] <= row['window_ms']
+        assert abs(row['first_picture_ms'] - row['last_no_window_ms'] - row['first_gap_ms']) <= 1
+        assert 0 <= row['first_gap_ms'] <= 3000/(row['screen_hz'] or 60)
     else:
+        assert row['memory_anchor_ms'] == row['window_ms']
         assert row['memory_readable'] and row['memory_check_ms'] >= row['memory_ms']
         assert row['settled'] and row['memory_ms'] >= row['memory_3s_ms']+1999 and 'pictures' not in row
 PYTHON

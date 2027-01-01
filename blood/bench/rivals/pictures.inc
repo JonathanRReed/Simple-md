@@ -133,11 +133,12 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 10
 
 // The note should stay open. Require the last picture to show the word,
 // then halve the remaining interval until the two pictures are adjacent.
-static double firstWord(Pictures *pictures, double seen) {
+static double firstWord(Pictures *pictures, double absent) {
     NSArray<WordPicture *> *frames = pictures.frames;
     if (lastPath && frames.count) [pictures saveLast:lastPath];
     if (pictures.failure) finish(pictures.failure, nil);
     if (!frames.count) finish(@"no pictures", nil);
+    out[@"last_no_window_ms"] = @(round(absent-t0));
     out[@"pictures"] = @(frames.count);
     out[@"first_picture_ms"] = @(round(frames.firstObject.stamp - t0));
     NSUInteger low = 0, high = frames.count - 1;
@@ -173,9 +174,9 @@ static double firstWord(Pictures *pictures, double seen) {
     out[@"heading_count"] = @(count);
     out[@"word_delivery_ms"] = @(frames[low].delivered-stamp);
     out[@"word_ms"] = @(round(stamp - t0));
-    out[@"earliest_ms"] = low ? out[@"previous_picture_ms"] : @(round(seen-t0));
+    out[@"earliest_ms"] = low ? out[@"previous_picture_ms"] : out[@"last_no_window_ms"];
     out[@"latest_ms"] = out[@"word_ms"];
-    out[@"first_gap_ms"] = @(frames.firstObject.stamp-seen);
-    out[@"word_step_ms"] = @(round(stamp - (low ? frames[low-1].stamp : seen)));
+    out[@"first_gap_ms"] = @(frames.firstObject.stamp-absent);
+    out[@"word_step_ms"] = @(round(stamp - (low ? frames[low-1].stamp : absent)));
     return stamp;
 }

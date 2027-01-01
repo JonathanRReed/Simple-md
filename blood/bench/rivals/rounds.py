@@ -155,7 +155,7 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False, on_exi
         if app in ('ours', 'release'):
             args.append('--edit')
     if mode == 'memory':
-        args += ['--memory', '--after', str(after)]
+        args.append('--memory')
     if app.startswith('standin-'):
         args += ['--limit', '6']
     else:

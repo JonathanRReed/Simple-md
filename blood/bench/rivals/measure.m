@@ -101,6 +101,7 @@ static void closeApp(void) {
     if (app <= 0) return;
     NSSet *pids = family(); int status;
     out[@"app_end_ns"] = @(clock_gettime_nsec_np(CLOCK_REALTIME));
+    out[@"app_runtime_ns"] = @(llround((now()-t0)*1e6));
     if (opened) {
         // Launch Services owns this process. It isn't a child we can waitpid().
         [opened forceTerminate];
@@ -474,7 +475,7 @@ static SCStream *prime(Pictures *pictures, dispatch_queue_t queue) {
 }
 
 static double recordWord(SCStream *stream, Pictures *pictures, dispatch_queue_t queue,
-                         SCWindow *window, double seen, double end) {
+                         SCWindow *window, double absent, double end) {
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     dispatch_sync(queue, ^{ pictures.switched = now(); });
     out[@"filter_request_ms"] = @(pictures.switched-t0);
@@ -497,7 +498,7 @@ static double recordWord(SCStream *stream, Pictures *pictures, dispatch_queue_t 
         usleep(50000);
     } }
     stopStream(stream, pictures, queue);
-    return firstWord(pictures, seen);
+    return firstWord(pictures, absent);
 }
 
 // Verify that the note stayed open. This picture never supplies a timing.
@@ -540,16 +541,24 @@ static BOOL quietCPU(NSDictionary *before, NSDictionary *after, double elapsed) 
     return used < .05 * elapsed;
 }
 
-static void measureMemory(double seen, double after) {
-    // A picture-free start cannot know its own first readable frame. The
-    // paired opening is a floor, as is this start's own window time.
-    double anchor = MAX(seen, t0 + after);
+enum MemoryDecision { MemoryRetry, MemoryInvalid, MemoryKeep };
+static enum MemoryDecision memoryDecision(BOOL readable, double checked, double deadline) {
+    if (readable) return MemoryKeep;
+    return checked < deadline ? MemoryRetry : MemoryInvalid;
+}
+
+static void measureMemory(double anchor) {
+    CGWindowID original = target;
+    double deadline = anchor + 30000;
+    NSMutableArray *attempts = [NSMutableArray new];
+    out[@"memory_checks"] = attempts;
     out[@"memory_anchor_ms"] = @(round(anchor-t0));
     rest(anchor + 3000 - now());
     systemPrompt();
     BOOL covered = NO;
     int n = windows(&covered);
     out[@"windows"] = @(n);
+    if (n == 1 && target != original) finish(@"memory window changed", nil);
     if (n != 1) finish(n ? @"dialog" : @"no window", n ? @"more than one window" : @"it closed again");
     NSSet *all = family();
     if (!all) finish(@"incomplete process list", nil);
@@ -565,7 +574,7 @@ static void measureMemory(double seen, double after) {
     // Retain the original ten-second CPU observation even if memory settles early.
     while (!out[@"memory_mb"] || !out[@"cpu_ms_in_10s"]) { @autoreleasepool {
         double next = last + 500;
-        if (!out[@"memory_mb"]) next = MIN(next, anchor + 30000);
+        if (!out[@"memory_mb"]) next = MIN(next, deadline);
         rest(next - now());
         systemPrompt();
         NSSet *sample = family();
@@ -594,18 +603,33 @@ static void measureMemory(double seen, double after) {
             }
             double span = stamp-times.firstObject.doubleValue;
             BOOL settled = times.count && span >= 2000 && quietCPU(samples.firstObject, cpu, span);
-            if (settled || stamp >= anchor + 30000) {
+            if (settled || stamp >= deadline) {
                 if (sample.count != cpu.count) finish(@"incomplete footprint", nil);
-                out[@"settled"] = @(settled);
-                out[@"memory_ms"] = @(round(stamp-t0));
-                out[@"memory_mb"] = @(round(size * 10) / 10);
-                out[@"processes"] = @(sample.count);
-                out[@"programs"] = names(sample);
-                out[@"quiet_interval_ms"] = @(round(span));
-                if (windows(&covered) != 1) finish(@"memory window changed", nil);
-                out[@"memory_check_ms"] = @(round(now()-t0));
-                if (!snapshot(NULL)) finish(@"no word", @"heading missing after footprint");
-                out[@"memory_readable"] = @YES;
+                if (windows(&covered) != 1 || target != original) finish(@"memory window changed", nil);
+                double checked = now();
+                BOOL readable = snapshot(NULL);
+                [attempts addObject:@{@"read_ms": @(round(stamp-t0)), @"check_ms": @(round(checked-t0)),
+                                      @"readable": @(readable), @"settled": @(settled)}];
+                switch (memoryDecision(readable, now(), deadline)) {
+                    case MemoryInvalid:
+                        finish(@"no word", @"heading missing after footprint");
+                    case MemoryRetry:
+                        // A quiet blank window proves nothing. Collect a new
+                        // interval after recognition, under the original deadline.
+                        [samples removeAllObjects];
+                        [times removeAllObjects];
+                        break;
+                    case MemoryKeep:
+                        out[@"settled"] = @(settled);
+                        out[@"memory_ms"] = @(round(stamp-t0));
+                        out[@"memory_mb"] = @(round(size * 10) / 10);
+                        out[@"processes"] = @(sample.count);
+                        out[@"programs"] = names(sample);
+                        out[@"quiet_interval_ms"] = @(round(span));
+                        out[@"memory_check_ms"] = @(round(checked-t0));
+                        out[@"memory_readable"] = @YES;
+                        break;
+                }
             }
         }
         if (!out[@"cpu_ms_in_10s"]) {
@@ -620,7 +644,7 @@ static void measureMemory(double seen, double after) {
         }
         last = stamp;
     } }
-    if (windows(&covered) != 1) finish(@"dialog", @"window count changed");
+    if (windows(&covered) != 1 || target != original) finish(@"memory window changed", nil);
     out[@"covered"] = @(covered);
 }
 
@@ -732,7 +756,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     BOOL covered = NO, handed = !front;
     AXUIElementRef ax = (memory || screen) ? NULL : AXUIElementCreateApplication(app);
     if (ax) AXUIElementSetMessagingTimeout(ax, 1);
-    double end = t0 + limit * 1000, seen = 0, read = 0, before = 0;
+    double end = t0 + limit * 1000, seen = 0, read = 0, before = 0, absent = t0;
     while (now() < end && (!seen || (!memory && !typing && !scrolling && !read))) { @autoreleasepool {
         check();
         if (!handed) {
@@ -740,13 +764,17 @@ int main(int argc, char **argv) { @autoreleasepool {
             if (r) handed = r.active || [r activateFromApplication:NSRunningApplication.currentApplication options:0];
         }
         BOOL blocked = NO;
+        double look = now();
         int n = windows(&blocked);
+        // Use the beginning of the last negative query. If launch completed
+        // after the first window, only the launch request is a safe bound.
+        if (!n && !seen) absent = look;
         if (n > 1) finish(@"dialog", @"more than one window");
         if (n && !blocked && !seen) out[@"window_ms"] = @(round((seen = now()) - t0));
         if (n && !blocked && screen && !memory && !typing && !scrolling) {
             SCWindow *window = appWindow();
             if (window) {
-                read = recordWord(stream, pictures, queue, window, seen, MIN(end, seen + capture));
+                read = recordWord(stream, pictures, queue, window, absent, MIN(end, seen + capture));
                 break;
             }
         }
@@ -778,6 +806,6 @@ int main(int argc, char **argv) { @autoreleasepool {
         if (n > 1) finish(@"dialog", @"more than one window");
         finish(read ? @"ok" : @"no word", nil);
     }
-    measureMemory(seen, after);
+    measureMemory(seen);
     finish(@"ok", nil);
 } }

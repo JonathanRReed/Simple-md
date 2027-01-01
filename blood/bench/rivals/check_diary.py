@@ -162,12 +162,11 @@ class Diary(unittest.TestCase):
             self.assertEqual(result['notes'], {'diary': digest})
             self.assertEqual(set(result['apps']), {'compare', 'ours'})
             self.assertEqual(start.call_count, 44)
-            for call in start.call_args_list:
+            for index, call in enumerate(start.call_args_list):
                 args = call.args[0]
                 self.assertEqual(args[args.index('--word')+1], 'Today')
-                self.assertEqual('--after' in args, '--memory' in args)
-                if '--after' in args:
-                    self.assertEqual(args[args.index('--after')+1], '35')
+                self.assertNotIn('--after', args)
+                self.assertEqual('--memory' in args, index % 2 == 1)
                 self.assertFalse({'--scroll', '--typing', '--edit'} & set(args))
                 exe = args[args.index('--')+1]
                 if 'Electron' in exe:

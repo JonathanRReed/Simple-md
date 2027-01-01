@@ -91,6 +91,11 @@ static void checkPictures(NSString *body) {
     assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == round(found - t0));
     assert(out[@"previous_picture_ms"] == NSNull.null);
     assert([out[@"earliest_ms"] doubleValue] == 0 && [out[@"latest_ms"] isEqual:out[@"word_ms"]]);
+    out[@"window_ms"] = @95;
+    assert(firstWord(p, t0+60) == found);
+    assert([out[@"earliest_ms"] intValue] == 60 && [out[@"last_no_window_ms"] intValue] == 60);
+    assert(fabs([out[@"first_gap_ms"] doubleValue] - (found-t0-60)) < .01);
+    assert([out[@"word_step_ms"] intValue] == round(found-t0-60));
     p.frames = [@[first, prior, first] mutableCopy];
     assert(firstWord(p, t0) == found && out[@"previous_picture_ms"] == NSNull.null);
     p.frames = [NSMutableArray arrayWithObject:first];
@@ -250,6 +255,9 @@ int main(int argc, char **argv) { @autoreleasepool {
         assert([out[@"heading_count"] intValue] == (split ? 2 : 0));
     }
     checkTyping(contents(argv[2]));
+    assert(memoryDecision(NO, 5000, 30000) == MemoryRetry);
+    assert(memoryDecision(NO, 30000, 30000) == MemoryInvalid);
+    assert(memoryDecision(YES, 30000, 30000) == MemoryKeep);
     NSDictionary *base = @{@1: @10, @2: @5};
     assert(quietCPU(base, @{@1: @50, @2: @5}, 2000)); // A burst of 40 ms is only 2%.
     assert(!quietCPU(base, @{@1: @110, @2: @5}, 2000));
