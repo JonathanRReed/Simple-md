@@ -86,16 +86,24 @@ modules unresolved.
 
 Each `<show when={...}>` keeps its text and shows the condition above it.
 The reader folds multiline declarations, keeps imports in lists as text
-and recognizes short code captions such as `eventTrigger()`.
+and recognizes short code captions such as `eventTrigger()`. An unfinished
+JSX attribute leaves the next heading, list or code block in place.
 
 A picture at `/docs/img/a.png` can come from `docs/public/img/a.png`
 or `docs/static/img/a.png`. An import that names one folder stays there.
+Pictures in a snippet can use the site's `/images/`, `/img/` and `/assets/`
+directories. A package marker alone grants no access to parent folders.
 The Ubuntu package recommends the system WebP loader.
 
 An unfamiliar tag can supply a text field, a title with a description
 or link, or a list of literal entries. A spread, call or unknown field
 keeps the label. A named component must match its export. A simple
 template can insert one quoted property into a string.
+
+Property tables can contain two levels of parameter groups. For a
+Markdown import under `@components/`, the reader tries `src/components`
+first. It tries `components` only if the first file is absent. An empty
+file and a refused file both stop the search.
 
 The reader shows text files and raw loader examples as code. It fills
 `{{ .city }}` in a partial only when every placeholder has a quoted
