@@ -472,3 +472,14 @@ test "MDX tab heading outranks value and yields to title or label in either orde
         assert visible.find(want)?<visible.find("Body")?
     }
 }
+
+test "MDX attribute prose with possessives or wrapped quotes keeps the child visible" {
+    for raw in ["<X a={<b>It's users' data</b>}>Hi</X>","<X a={<p>\"Go\nnow!\"</p>}>Hi</X>","<X a={<p>\"Go\r\nnow!\"</p>}>Hi</X>"] {
+        let s=page_words(raw,false)?
+        assert s.contains("Hi") && !s.contains("Line ") && !s.contains("<X")
+    }
+    let s="<X a={<b>It's users' data\n</b>}>"
+    assert !torn_string(s,0,s.len(),true)
+    let code="<X a={return'}'\n}>"
+    assert !torn_string(code,0,code.len(),true)
+}

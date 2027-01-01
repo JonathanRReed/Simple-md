@@ -53,6 +53,27 @@ priv fn export_string(d: [u8],eol: u64) -> u64 {
     eol
 }
 
+// A possessive in JSX text ends in an apostrophe. A keyword can instead
+// introduce a quoted string with no space, as in return'x'.
+pub fn attribute_apostrophe(d: [u8],at: u64) -> bool {
+    if at==0 { return false }
+    if d[at-1]>=128 {
+        let a=at-1
+        while a>0 && at-a<4 && d[a]&0xC0==0x80 { a-=1 }
+        return is_word_scalar(scalar_at(d,a))
+    }
+    if !is_alnum(d[at-1]) { return false }
+    let a=at-1
+    while a>0 && (is_word(d[a-1]) || d[a-1]=='$' || d[a-1]>=128) {
+        if at-a>=6 { return true }
+        a-=1
+    }
+    let word=d[a..at]
+    !(word.eq("return") || word.eq("typeof") || word.eq("case") || word.eq("in") || word.eq("of") ||
+        word.eq("void") || word.eq("delete") || word.eq("else") || word.eq("new") || word.eq("throw") ||
+        word.eq("await") || word.eq("yield"))
+}
+
 fn js_end(d: [u8],start: u64,esm: bool,attribute: bool) -> u64 {
     let i = start
     let depth: u64 = 0
@@ -70,14 +91,18 @@ fn js_end(d: [u8],start: u64,esm: bool,attribute: bool) -> u64 {
                 interrupted=quote
                 quote=0
             }
-        } else if (esm || attribute) && b==39 && i>1 && is_alpha(d[i-2]) && is_alpha(peek(d,i)) {
-            // An apostrophe between letters in JSX text.
-            continue
         } else if b==34 || b==39 || b==96 {
-            // After a line break, read script again. A closing quote
-            // attached to the last word of wrapped prose isn't an opener.
-            if b!=interrupted || i<2 || !is_alnum(d[i-2]) { quote=b }
-            interrupted=0
+            if b==interrupted {
+                interrupted=0
+                // A value can start here even after a quote on the previous line.
+                match d[i-2] {
+                    ' ' | '\t' | '=' | '(' | '[' | '{' | ',' | ':' | '?' | '&' | '|' => {}
+                    _ => continue
+                }
+            }
+            if b==39 && attribute && attribute_apostrophe(d,i-1) { continue }
+            if b==39 && esm && i>1 && is_alpha(d[i-2]) && is_alpha(peek(d,i)) { continue }
+            quote=b
         }
         else if b=='/' && peek(d,i)=='/' {
             while i<d.len() && d[i]!=10 && d[i]!=13 { i+=1 }

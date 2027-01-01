@@ -276,3 +276,31 @@ test "MDX current and obsolete native elements keep their missing close warning"
         assert tree.component_ranges(raw,true).problem=="Unclosed tag $name"
     }
 }
+
+test "MDX attribute apostrophes follow words and numbers but keywords can introduce strings" {
+    for words in ["Don't go","The users' data","It's users' data","It's users' data and It's users' data","90's","café's","myreturn'","_in'"] {
+        let s="<X a={<b>$words</b>}>"
+        assert tag_end(s,0)==s.len()
+    }
+    for key in ["return","typeof","case","in","of","void","delete","else","new","throw","await","yield"] {
+        let s="<X a={${key}'}'}>"
+        assert tag_end(s,0)==s.len()
+    }
+    for s in ["<X a={cond ? 'x' : \"y}\"}>","<X a={{b: 'it', c: \"}\"}}>","<X a={f(x,'}')}>","<X a={`a'b\n\"}`}>"] {
+        assert tag_end(s,0)==s.len()
+    }
+}
+
+test "MDX attribute quotes after a line break close prose or start a new value" {
+    for eol in ["\n","\r\n"] {
+        for quote in ["'","\""] {
+            let wrapped="<X a={<p>${quote}Go${eol}now!${quote}</p>}>"
+            assert tag_end(wrapped,0)==wrapped.len()
+            for before in [" ","\t","=","(","[","{",",",":","?","&","|"] {
+                let close=match before { "(" => ")", "[" => "]", "{" => "}", _ => "" }
+                let s="<X a={${quote}Go${eol}now${before}${quote}}>${quote}${close}}>"
+                assert tag_end(s,0)==s.len()
+            }
+        }
+    }
+}
