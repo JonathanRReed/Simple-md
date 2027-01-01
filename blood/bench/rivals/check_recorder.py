@@ -92,6 +92,9 @@ def rehearse(root):
         label = f'{kind} {delay} ms {mb} MiB'
         require(row['outcome'] == ('no word' if kind == 'chrome' else 'ok'), label+' '+row['outcome'])
         require(row.get('load_before') == row.get('load') and 'load_after' in row, label+' load')
+        if row['outcome'] in ('ok','no word'):
+            require(all((row.get(key) or 0)>0 for key in ('window_width_pt','window_height_pt','window_scale',
+                    'recording_width_px','recording_height_px')),label+' missing capture geometry')
         if log.exists():
             row['events_ms'] = {k:float(v)-row['launch_uptime_ms'] for k,v in
                                 (line.split() for line in log.read_text().splitlines())}

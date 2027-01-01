@@ -51,6 +51,7 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 10
                 return;
             }
             if (_switched && stamp < _switched) return;
+            if (!_switched && _placeholder) return; // The warm-up surface is static.
         }
         if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
             CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)) {
@@ -138,9 +139,9 @@ static double firstWord(Pictures *pictures, double absent) {
     if (lastPath && frames.count) [pictures saveLast:lastPath];
     if (pictures.failure) finish(pictures.failure, nil);
     if (!frames.count) finish(@"no pictures", nil);
-    out[@"last_no_window_ms"] = @(round(absent-t0));
+    out[@"last_no_window_ms"] = @(absent-t0);
     out[@"pictures"] = @(frames.count);
-    out[@"first_picture_ms"] = @(round(frames.firstObject.stamp - t0));
+    out[@"first_picture_ms"] = @(frames.firstObject.stamp - t0);
     out[@"onscreen_to_first_picture_ms"] = @(frames.firstObject.stamp-t0-[out[@"window_ms"] doubleValue]);
     NSUInteger low = 0, high = frames.count - 1;
     out[@"first_delivery_ms"] = @(frames.firstObject.delivered-frames.firstObject.stamp);
@@ -171,13 +172,13 @@ static double firstWord(Pictures *pictures, double absent) {
         }
     }
     double stamp = frames[low].stamp;
-    out[@"previous_picture_ms"] = low ? @(round(frames[low-1].stamp-t0)) : NSNull.null;
+    out[@"previous_picture_ms"] = low ? @(frames[low-1].stamp-t0) : NSNull.null;
     out[@"heading_count"] = @(count);
     out[@"word_delivery_ms"] = @(frames[low].delivered-stamp);
-    out[@"word_ms"] = @(round(stamp - t0));
+    out[@"word_ms"] = @(stamp - t0);
     out[@"earliest_ms"] = low ? out[@"previous_picture_ms"] : out[@"last_no_window_ms"];
     out[@"latest_ms"] = out[@"word_ms"];
     out[@"first_gap_ms"] = @(frames.firstObject.stamp-absent);
-    out[@"word_step_ms"] = @(round(stamp - (low ? frames[low-1].stamp : absent)));
+    out[@"word_step_ms"] = @(stamp - (low ? frames[low-1].stamp : absent));
     return stamp;
 }

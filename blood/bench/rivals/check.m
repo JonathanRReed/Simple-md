@@ -74,28 +74,30 @@ static void checkPictures(NSString *body) {
     }
     assert(!p.failure && p.frames.count == 32 && !p.reads && p.bytes < MaxBytes);
     lastPath = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    out[@"window_ms"] = @22.125;
     double found = firstWord(p, t0);
+    assert([out[@"onscreen_to_first_picture_ms"] doubleValue] == p.frames.firstObject.stamp-t0-22.125);
     NSBitmapImageRep *saved = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:lastPath]];
     assert(saved.pixelsWide == 800 && saved.pixelsHigh == 450);
     assert([NSFileManager.defaultManager removeItemAtPath:lastPath error:nil]);
     lastPath = nil;
     assert([out[@"heading_count"] intValue] == 1);
-    assert([out[@"previous_picture_ms"] doubleValue] == round(p.frames[12].stamp-t0));
+    assert([out[@"previous_picture_ms"] doubleValue] == p.frames[12].stamp-t0);
     assert(found == p.frames[13].stamp && p.reads <= 6);
-    assert([out[@"word_ms"] doubleValue] == round(found - t0));
-    assert([out[@"word_step_ms"] doubleValue] == round(found - p.frames[12].stamp));
+    assert([out[@"word_ms"] doubleValue] == found - t0);
+    assert([out[@"word_step_ms"] doubleValue] == found - p.frames[12].stamp);
     printf("Stand-in: 32 pictures, %zu bytes, %d reads, word %.0f ms, step %.0f ms\n",
            p.bytes, p.reads, found - t0, found - p.frames[12].stamp);
     WordPicture *first = p.frames[13], *prior = p.frames[12];
     p.frames = [NSMutableArray arrayWithObject:first];
-    assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == round(found - t0));
+    assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == found - t0);
     assert(out[@"previous_picture_ms"] == NSNull.null);
     assert([out[@"earliest_ms"] doubleValue] == 0 && [out[@"latest_ms"] isEqual:out[@"word_ms"]]);
     out[@"window_ms"] = @95;
     assert(firstWord(p, t0+60) == found);
     assert([out[@"earliest_ms"] intValue] == 60 && [out[@"last_no_window_ms"] intValue] == 60);
     assert(fabs([out[@"first_gap_ms"] doubleValue] - (found-t0-60)) < .01);
-    assert([out[@"word_step_ms"] intValue] == round(found-t0-60));
+    assert(fabs([out[@"word_step_ms"] doubleValue]-(found-t0-60)) < .000001);
     p.frames = [@[first, prior, first] mutableCopy];
     assert(firstWord(p, t0) == found && out[@"previous_picture_ms"] == NSNull.null);
     p.frames = [NSMutableArray arrayWithObject:first];
@@ -239,6 +241,27 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(config.createsNewApplicationInstance && !config.addsToRecentItems && !config.promptsUserIfNeeded);
     assert(config.arguments.count == 2 && [config.arguments[0] isEqual:@"-ApplePersistenceIgnoreState"]);
     assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
+    __block int reads = 0;
+    pid_t parent, owner;
+    BOOL (^alive)(pid_t) = ^BOOL(pid_t pid){ return YES; };
+    pid_t (^good)(pid_t) = ^pid_t(pid_t pid){ return 20; };
+    pid_t (^bad)(pid_t) = ^pid_t(pid_t pid){ reads++; return -1; };
+    assert(relations(9, bad, good, alive, &parent, &owner) == RelationMissing && reads == 2);
+    reads = 0;
+    assert(relations(9, good, bad, alive, &parent, &owner) == RelationMissing && reads == 2);
+    reads = 0;
+    assert(relations(9, good, ^pid_t(pid_t pid){ return ++reads == 1 ? -1 : 42; },
+                     alive, &parent, &owner) == RelationOK && reads == 2 && parent == 20 && owner == 42);
+    assert(relations(9, bad, bad, ^BOOL(pid_t pid){ return NO; }, &parent, &owner) == RelationGone);
+    NSMutableSet *members = [NSMutableSet setWithArray:@[@1,@5]];
+    NSDictionary *parents = @{@2:@1,@3:@2,@4:@0,@5:@0,@6:@5};
+    NSSet *missing = [NSSet setWithArray:@[@3,@4,@6]];
+    assert(!completeFamily(members,parents,missing,^BOOL(pid_t pid){ return NO; }));
+    assert(completeFamily(members,parents,missing,^BOOL(pid_t pid){ return pid == 4; }));
+    assert([members containsObject:@3] && [members containsObject:@6] && ![members containsObject:@4]);
+    app = getpid();
+    printf("Headless process inventory: %s\n", [family() containsObject:@(app)] ? "complete" : "incomplete");
+    app = 0;
     checkSwitch();
     checkPictures(contents(argv[1]));
     for (NSString *text in @[@"Sunflower", @"Folder : Sunflower by the water\nA flower grows near the bank.",

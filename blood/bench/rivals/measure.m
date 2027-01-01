@@ -17,6 +17,7 @@
 #include <mach/mach_time.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <sys/sysctl.h>
 
 static NSInteger ownCopy;
 static BOOL scrolling;
@@ -46,6 +47,41 @@ static double idle(void) {
 #endif
 
 // ---- the app and its helpers: children, and what macOS charges to it (WebKit's helpers are not its children)
+enum Relation { RelationOK, RelationGone, RelationMissing };
+static enum Relation relations(pid_t pid, pid_t (^readParent)(pid_t), pid_t (^readOwner)(pid_t),
+                               BOOL (^alive)(pid_t), pid_t *parent, pid_t *owner) {
+    for (int attempt = 0; attempt < 2; attempt++) {
+        *parent = readParent(pid);
+        *owner = readOwner(pid);
+        if (*parent >= 0 && *owner > 0) return RelationOK;
+        if (!alive(pid)) return RelationGone;
+    }
+    return RelationMissing;
+}
+
+static BOOL predatesLaunch(pid_t pid) {
+    struct kinfo_proc k = {0};
+    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+    size_t size = sizeof k;
+    if (sysctl(mib,4,&k,&size,NULL,0) || size != sizeof k || k.kp_proc.p_pid != pid) return NO;
+    struct timeval start = k.kp_proc.p_starttime;
+    uint64_t micros = (uint64_t)start.tv_sec * 1000000 + start.tv_usec;
+    return micros && micros < [out[@"app_start_ns"] unsignedLongLongValue]/1000;
+}
+
+static BOOL completeFamily(NSMutableSet *set, NSDictionary *parent, NSSet *unresolved,
+                           BOOL (^older)(pid_t)) {
+    // Include descendants of both the main PID and any charged helper,
+    // regardless of UID. Resolve unreadable owners only after closing the tree.
+    for (NSUInteger before = 0; before != set.count;) {
+        before = set.count;
+        for (NSNumber *p in parent) if ([set containsObject:parent[p]]) [set addObject:p];
+    }
+    for (NSNumber *pid in unresolved)
+        if (![set containsObject:pid] && !older(pid.intValue)) return NO;
+    return YES;
+}
+
 static NSMutableSet<NSNumber *> *family(void) {
     static pid_t (*owner)(pid_t);
     if (!owner) owner = dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid");
@@ -53,15 +89,35 @@ static NSMutableSet<NSNumber *> *family(void) {
     if (n <= 0 || n >= 8192) return nil;
     NSMutableDictionary *parent = [NSMutableDictionary new];
     NSMutableSet *set = [NSMutableSet setWithObject:@(app)];
-    for (int i = 0; i < n; i++) {
+    NSMutableSet *unresolved = [NSMutableSet new];
+    NSUInteger other = 0;
+    uid_t user = getuid();
+    __block BOOL sameUser;
+    pid_t (^readParent)(pid_t) = ^pid_t(pid_t pid) {
         struct proc_bsdshortinfo b;
-        if (proc_pidinfo(all[i], PROC_PIDT_SHORTBSDINFO, 0, &b, sizeof b) == sizeof b) parent[@(all[i])] = @(b.pbsi_ppid);
-        if (owner && owner(all[i]) == app) [set addObject:@(all[i])];
+        if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &b, sizeof b) != sizeof b || b.pbsi_pid != pid) return -1;
+        sameUser = b.pbsi_uid == user || b.pbsi_ruid == user || b.pbsi_svuid == user;
+        return b.pbsi_ppid;
+    };
+    pid_t (^readOwner)(pid_t) = ^pid_t(pid_t pid) { return owner ? owner(pid) : -1; };
+    BOOL (^alive)(pid_t) = ^BOOL(pid_t pid) { return !kill(pid,0) || errno != ESRCH; };
+    for (int i = 0; i < n; i++) {
+        pid_t pid = all[i], ppid, responsible;
+        if (!pid) continue; // kernel_task cannot belong to the measured app.
+        enum Relation state = relations(pid, readParent, readOwner, alive, &ppid, &responsible);
+        if (state == RelationGone) continue;
+        if (ppid < 0) return nil;
+        if (state == RelationMissing) {
+            if (sameUser) [unresolved addObject:@(pid)];
+            else other++;
+        }
+        parent[@(pid)] = @(ppid);
+        if (responsible == app) [set addObject:@(pid)];
     }
-    for (NSUInteger before = 0; before != set.count;) {
-        before = set.count;
-        for (NSNumber *p in parent) if ([set containsObject:parent[p]]) [set addObject:p];
-    }
+    // The row records the largest count in a single census, not the sum of repeats.
+    out[@"unreadable_other_users"] = @(MAX(other, [out[@"unreadable_other_users"] unsignedIntegerValue]));
+    if (!completeFamily(set,parent,unresolved,^BOOL(pid_t pid){ return predatesLaunch(pid) || !alive(pid); }))
+        return nil;
     return set;
 }
 static double footprint(NSSet *pids, NSMutableDictionary *cpu) {
@@ -76,9 +132,9 @@ static double footprint(NSSet *pids, NSMutableDictionary *cpu) {
     return bytes / 1048576;
 }
 // Files the family holds open in the real home folder outside our own one. lib.py's real_files says which are not allowed.
-static NSArray *outside(NSString *ours) {
+static NSArray *outside(NSString *ours, NSSet *pids) {
     NSMutableSet *found = [NSMutableSet new];
-    for (NSNumber *p in family()) {
+    for (NSNumber *p in pids) {
         struct proc_fdinfo f[4096]; int n = proc_pidinfo(p.intValue, PROC_PIDLISTFDS, 0, f, sizeof f) / (int)sizeof *f;
         for (int i = 0; i < n; i++) {
             struct vnode_fdinfowithpath v;
@@ -101,6 +157,7 @@ static NSArray *names(NSSet *pids) {
 static void closeApp(void) {
     if (app <= 0) return;
     NSSet *pids = family(); int status;
+    if (!pids && [out[@"outcome"] isEqual:@"ok"]) out[@"outcome"] = @"incomplete process list";
     out[@"app_end_ns"] = @(clock_gettime_nsec_np(CLOCK_REALTIME));
     out[@"app_runtime_ns"] = @(llround((now()-t0)*1e6));
     if (opened) {
@@ -124,7 +181,7 @@ static void closeApp(void) {
 }
 static NSNumber *loadAverage(void) {
     double load;
-    return getloadavg(&load, 1) == 1 ? @(round(load * 100) / 100) : nil;
+    return getloadavg(&load, 1) == 1 ? @(load) : nil;
 }
 static void beginLaunch(void) {
     out[@"load"] = out[@"load_before"] = loadAverage();
@@ -170,11 +227,12 @@ static void check(void) {
 static void rest(double ms) { for (double end = now() + ms; now() < end; usleep(50000)) check(); }
 
 // ---- windows, from the window list: no picture and no accessibility
-static NSArray *prompts(void) {     // windows of the system's own question boxes
+static NSSet *promptOwners;
+static NSArray *prompts(void) {
     NSMutableArray *a = [NSMutableArray new];
-    NSSet *who = [NSSet setWithArray:@[@"SecurityAgent", @"UserNotificationCenter", @"CoreServicesUIAgent", @"universalAccessAuthWarn", @"coreautha"]];
+    if (!promptOwners) promptOwners = [NSSet setWithArray:@[@"SecurityAgent", @"UserNotificationCenter", @"CoreServicesUIAgent", @"universalAccessAuthWarn", @"coreautha"]];
     for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, 0)))
-        if ([who containsObject:w[(id)kCGWindowOwnerName] ?: @""]) [a addObject:w[(id)kCGWindowNumber]];
+        if ([promptOwners containsObject:w[(id)kCGWindowOwnerName] ?: @""]) [a addObject:w[(id)kCGWindowNumber]];
     return a;
 }
 static NSArray *known;
@@ -182,12 +240,20 @@ static CGWindowID target;
 static int windows(BOOL *covered) {
     int n = 0; NSMutableArray *above = [NSMutableArray new];
     for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0))) {
+        if ([promptOwners containsObject:w[(id)kCGWindowOwnerName] ?: @""] &&
+            ![known containsObject:w[(id)kCGWindowNumber]]) finish(@"dialog", @"a question from macOS itself");
         CGRect r; CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r);
         int layer = [w[(id)kCGWindowLayer] intValue];
         if ([w[(id)kCGWindowAlpha] doubleValue] < .1 || r.size.width < 200 || r.size.height < 100) continue;
         if ([w[(id)kCGWindowOwnerPID] intValue] != app) { if (!layer) [above addObject:@(r)]; continue; }
         if (layer != 0 && layer != 3 && layer != 8) continue;     // normal, floating, modal panel
-        if (!n) target = [w[(id)kCGWindowNumber] unsignedIntValue];
+        if (!n) {
+            target = [w[(id)kCGWindowNumber] unsignedIntValue];
+            if (!out[@"window_ms"]) {
+                out[@"window_width_pt"] = @(r.size.width);
+                out[@"window_height_pt"] = @(r.size.height);
+            }
+        }
         if (!n++ && covered) for (NSValue *v in above) if (CGRectIntersectsRect(v.rectValue, r)) *covered = YES;
     }
     return n;
@@ -405,6 +471,14 @@ static void saveWindow(void) {
     dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC));
 }
 
+static void geometry(SCWindow *window, SCContentFilter *filter, size_t width, size_t height) {
+    out[@"window_width_pt"] = @(window.frame.size.width);
+    out[@"window_height_pt"] = @(window.frame.size.height);
+    out[@"window_scale"] = @(filter.pointPixelScale);
+    out[@"recording_width_px"] = @(width);
+    out[@"recording_height_px"] = @(height);
+}
+
 static SCStream *startStream(SCWindow *window, Pictures *pictures, dispatch_queue_t queue) {
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *config = [SCStreamConfiguration new];
@@ -424,6 +498,7 @@ static SCStream *startStream(SCWindow *window, Pictures *pictures, dispatch_queu
     config.showsCursor = NO;
     config.ignoreShadowsSingleWindow = YES;
     config.shouldBeOpaque = YES;
+    if (!pictures.warm) geometry(window, filter, config.width, config.height);
     SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:pictures];
     if (![stream addStreamOutput:pictures type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:nil])
         finish(@"capture failed", nil);
@@ -477,6 +552,7 @@ static SCStream *prime(Pictures *pictures, dispatch_queue_t queue) {
     // No app runs yet, so trying again favours nobody.
     for (int tries = 1; tries <= 3; tries++) {
         pictures.failure = nil;
+        pictures.placeholder = nil;
         pictures.warm = dispatch_semaphore_create(0);
         SCStream *stream = startStream(own, pictures, queue);
         if (!dispatch_semaphore_wait(pictures.warm, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) && !pictures.failure) {
@@ -503,10 +579,10 @@ static double recordWord(SCStream *stream, Pictures *pictures, dispatch_queue_t 
     }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
         finish(@"window switch timeout", nil);
+    geometry(window, filter, MaxWidth, MaxHeight);
     [placeholder orderOut:nil];
     while (now() < end && !pictures.failure) { @autoreleasepool {
         check();
-        systemPrompt();
         BOOL covered = NO;
         int n = windows(&covered);
         if (n > 1) finish(@"dialog", @"more than one window");
@@ -537,6 +613,7 @@ static BOOL snapshot(CGRect *middle) {
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
         finish(@"capture timeout", nil);
     if (!frame) return NO;
+    if (out[@"recording_width_px"] == NSNull.null) geometry(window, filter, CGImageGetWidth(frame), CGImageGetHeight(frame));
     BOOL found = locate(frame, middle);
     CGImageRelease(frame);
     return found;
@@ -569,7 +646,7 @@ static void measureMemory(double anchor) {
     double deadline = anchor + 30000;
     NSMutableArray *attempts = [NSMutableArray new];
     out[@"memory_checks"] = attempts;
-    out[@"memory_anchor_ms"] = @(round(anchor-t0));
+    out[@"memory_anchor_ms"] = @(anchor-t0);
     rest(anchor + 3000 - now());
     systemPrompt();
     BOOL covered = NO;
@@ -582,8 +659,8 @@ static void measureMemory(double anchor) {
     NSMutableDictionary *initial = [NSMutableDictionary new];
     double mb = footprint(all, initial), from = now();
     if (initial.count != all.count) finish(@"incomplete footprint", nil);
-    out[@"memory_3s_mb"] = @(round(mb * 10) / 10);
-    out[@"memory_3s_ms"] = @(round(from-t0));
+    out[@"memory_3s_mb"] = @(mb);
+    out[@"memory_3s_ms"] = @(from-t0);
     NSMutableArray<NSDictionary *> *samples = [NSMutableArray arrayWithObject:initial];
     NSMutableArray<NSNumber *> *times = [NSMutableArray arrayWithObject:@(from)];
     NSMutableDictionary *latest = [initial mutableCopy];
@@ -625,7 +702,7 @@ static void measureMemory(double anchor) {
                 if (windows(&covered) != 1 || target != original) finish(@"memory window changed", nil);
                 double checked = now();
                 BOOL readable = snapshot(NULL);
-                [attempts addObject:@{@"read_ms": @(round(stamp-t0)), @"check_ms": @(round(checked-t0)),
+                [attempts addObject:@{@"read_ms": @(stamp-t0), @"check_ms": @(checked-t0),
                                       @"readable": @(readable), @"settled": @(settled)}];
                 switch (memoryDecision(readable, now(), deadline)) {
                     case MemoryInvalid:
@@ -638,12 +715,12 @@ static void measureMemory(double anchor) {
                         break;
                     case MemoryKeep:
                         out[@"settled"] = @(settled);
-                        out[@"memory_ms"] = @(round(stamp-t0));
-                        out[@"memory_mb"] = @(round(size * 10) / 10);
+                        out[@"memory_ms"] = @(stamp-t0);
+                        out[@"memory_mb"] = @(size);
                         out[@"processes"] = @(sample.count);
                         out[@"programs"] = names(sample);
-                        out[@"quiet_interval_ms"] = @(round(span));
-                        out[@"memory_check_ms"] = @(round(checked-t0));
+                        out[@"quiet_interval_ms"] = @(span);
+                        out[@"memory_check_ms"] = @(checked-t0);
                         out[@"memory_readable"] = @YES;
                         break;
                 }
@@ -655,8 +732,8 @@ static void measureMemory(double anchor) {
             if (elapsed >= 10000) {
                 double used = 0;
                 for (NSNumber *p in latest) used += [latest[p] doubleValue] - [initial[p] doubleValue];
-                out[@"cpu_interval_ms"] = @(round(elapsed));
-                out[@"cpu_ms_in_10s"] = @(round(used * 10000 / elapsed * 10) / 10);
+                out[@"cpu_interval_ms"] = @(elapsed);
+                out[@"cpu_ms_in_10s"] = @(used * 10000 / elapsed);
             }
         }
         last = stamp;
@@ -709,6 +786,10 @@ int main(int argc, char **argv) { @autoreleasepool {
     env[envs] = NULL; argv += i + 1;
     if (i + 1 >= argc || (document && !argv[1])) return 2;
     out = [@{@"program": @(argv[0]), @"mode": scrolling ? @"scroll" : memory ? @"memory" : typing ? @"typing" : @"word"} mutableCopy];
+    for (NSString *key in @[@"window_width_pt", @"window_height_pt", @"window_scale",
+                             @"recording_width_px", @"recording_height_px", @"onscreen_to_first_picture_ms"])
+        out[key] = NSNull.null;
+    out[@"unreadable_other_users"] = @0;
     if (memory && screen) return 2;
     if (scrolling && (!screen || typing || memory || (!calibration && !CGPreflightPostEventAccess()))) finish(@"scrolling unavailable", nil);
     if (typing && (!screen || memory)) finish(@"typing needs pictures", nil);
@@ -787,7 +868,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         // after the first window, only the launch request is a safe bound.
         if (!n && !seen) absent = look;
         if (n > 1) finish(@"dialog", @"more than one window");
-        if (n && !blocked && !seen) out[@"window_ms"] = @(round((seen = now()) - t0));
+        if (n && !blocked && !seen) out[@"window_ms"] = @((seen = now()) - t0);
         if (n && !blocked && screen && !memory && !typing && !scrolling) {
             SCWindow *window = appWindow();
             if (window) {
@@ -799,13 +880,14 @@ int main(int argc, char **argv) { @autoreleasepool {
             AXUIElementSetAttributeValue(ax, CFSTR("AXManualAccessibility"), kCFBooleanTrue);   // Electron; others refuse it
             double start = now();
             if (readable(ax)) {
-                read = now(); out[@"word_ms"] = @(round(read - t0));
-                out[@"word_step_ms"] = @(round(read - (before ?: start)));      // the word came at most this much earlier
+                read = now(); out[@"word_ms"] = @(read - t0);
+                out[@"word_step_ms"] = @(read - (before ?: start));      // the word came at most this much earlier
             }
             before = start;
         }
-        systemPrompt();
-        usleep(stream ? 1500 : seen ? 10000 : 4000);
+        // windows() also checks prompts. Avoid a second window-server query
+        // between negative looks and poll more often until the stream switches.
+        usleep(stream ? 500 : seen ? 10000 : 4000);
     } }
     if (!seen) finish(@"no window", nil);
     if (scrolling) scrollNote(calibration, split, after);
@@ -817,8 +899,10 @@ int main(int argc, char **argv) { @autoreleasepool {
         }
         int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
         NSString *ours = [[[out[@"program"] componentsSeparatedByString:@"/Contents/"][0] stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
-        if (checkFiles) out[@"outside"] = outside(ours);
-        out[@"programs"] = names(family());
+        NSSet *pids = family();
+        if (!pids) finish(@"incomplete process list", nil);
+        if (checkFiles) out[@"outside"] = outside(ours, pids);
+        out[@"programs"] = names(pids);
         if (!n) finish(@"no window", nil);
         if (n > 1) finish(@"dialog", @"more than one window");
         finish(read ? @"ok" : @"no word", nil);
