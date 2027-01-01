@@ -193,7 +193,8 @@ pub fn Include.snippet(mut item: Include,raw: [u8]) {
     out.add(raw,0,0,Look { to:0,bits:0 })
     let parts=item.file.split(".")
     let language=parts[parts.len()-1].clone()
-    out.pieces.push(Piece { imported:true,part:.Code { filename:item.file.clone(),language,first:true,last:true },from,to:out.here() })
+    let filename=if item.display!="" { item.display.clone() } else { item.file.clone() }
+    out.pieces.push(Piece { imported:true,part:.Code { filename,language,first:true,last:true },from,to:out.here() })
     out.map.clear()
     item.preview=.Some(move out)
 }
