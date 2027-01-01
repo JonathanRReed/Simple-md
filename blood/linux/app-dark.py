@@ -21,11 +21,13 @@ server = display.Display()
 
 class Portal(dbus.service.Object):
     look = 1
+    asked = False
 
     @dbus.service.method(SETTINGS, in_signature="ss", out_signature="v")
     def Read(self, group, key):
         assert (group, key) == LOOK
         if self.look is None:
+            self.asked = True
             # A new choice reaches the app before the old read completes.
             self.SettingChanged(*LOOK, dbus.UInt32(1, variant_level=1))
             return dbus.UInt32(2, variant_level=1)
@@ -111,8 +113,13 @@ with tempfile.TemporaryDirectory() as tmp:
     portal.look = None
     app = start()
     try:
-        follows(True, "new choice before the initial answer")
+        # An undrawn window is black and counts as a dark page. Keep answering
+        # until the app has asked, or the page stays light for want of an answer.
+        end = time.monotonic()+20
+        while not portal.asked and time.monotonic() < end: GLib.MainContext.default().iteration(False) or time.sleep(.01)
+        assert portal.asked, "the app never asked for the appearance"
         time.sleep(.3)
+        follows(True, "new choice before the initial answer")
         # A replaced choice stays light. One light reading can be a window between two frames.
         seen = [dark_page()]
         while not seen[-1] and len(seen) < 10:
