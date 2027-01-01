@@ -43,10 +43,11 @@ with tempfile.TemporaryDirectory() as tmp:
         page = render(site/"notes/note.mdx", home)
         assert "Words from above." in page and "data:image/png" in page, home
 
-    # 8 MiB is the most for an SVG on every system. One byte less still opens.
+    # The largest SVG that opens, and one byte more. Windows has its own small reader.
+    most = 262144 if sys.platform == "win32" else 8*1024*1024 - 1
     picture = '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="26"><rect width="30" height="26" fill="#a12233"/></svg>'
     (site/"notes/large.mdx").write_text("Own words.\n\n![large](large.svg)\n")
-    for size, shown in ((len(picture), True), (8*1024*1024 - 1, True), (8*1024*1024, False)):
+    for size, shown in ((len(picture), True), (most, True), (most + 1, False)):
         (site/"notes/large.svg").write_text(picture + " "*(size - len(picture)))
         assert ("data:image/" in render(site/"notes/large.mdx", real)) == shown, size
 print("Home folders, links to them and large pictures passed")

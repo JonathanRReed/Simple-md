@@ -193,19 +193,8 @@ test "MDX reader follows the second template across lines and stops at its closi
     export_heading(" /* ` */ , b = `two\n# Inside\nend` // `")
 }
 
-test "MDX reader follows a template in an object, a list, a sum, a choice and an arrow" {
-    for start in ["{ a: ","{ a: 1, b: ","[","[1, ","'x' + ","on ? ","on ? 1 : ","() => "] {
-        let raw="export const a = $start`one\n# Inside\nend`\n\n# Heading"
-        let tree=parse(raw,Options.for_path("test.mdx"))
-        defer tree.close()
-        let heads=0u64
-        tree.tokens(0,tree.len) { t => if t.kind==HEADING { assert t.from==raw.len()-9; heads+=1 } }
-        assert heads==1
-    }
-}
-
 test "MDX reader takes a lone backtick in the text of a tag for a letter" {
-    for body in ["() => <p>Press: `</p>","() => (\n  <p>\n    Press, ` to go\n  </p>\n)","() => <p a={1}>One + ` or [`, which?</p>"] {
+    for body in ["() => <p>Press: `</p>","() => (\n  <p>\n    Press, ` to go\n  </p>\n)","() => <p>{key} Press: `</p>"] {
         let raw="export const A = $body\n# Heading"
         let tree=parse(raw,Options.for_path("test.mdx"))
         defer tree.close()

@@ -155,9 +155,11 @@ static void dismiss(NSPopUpButton *button,BOOL outside) {
     [NSApp postEvent:mouse(button,NSEventTypeLeftMouseUp) atStart:NO];
 }
 
+// The room beside the Dock when the window opened. On a fresh Mac the Dock can still change its height afterwards.
+static CGFloat room;
 static void inspectSettings(void) {
     NSRect screen=settings.screen.visibleFrame;
-    CGFloat wanted=MIN(720,NSHeight(screen));
+    CGFloat wanted=MIN(720,room);
     logState(@"Settings frame=%@ expected=540 x %.2f min=%@ content=%@ screen=%@ scale=%.1f "
              "style=%lu zoomEnabled=%d collectionBehavior=%lu",
              NSStringFromRect(settings.frame),wanted,NSStringFromSize(settings.minSize),
@@ -354,8 +356,10 @@ static BOOL advance(void) {
             if (NSApp.modalWindow) return NO;
             finish();
         }
-    } else if (step==1) press(reading.menu,97);
-    else if (step==2) {
+    } else if (step==1) {
+        room=NSHeight(doc.screen.visibleFrame);
+        press(reading.menu,97);
+    } else if (step==2) {
         if (!panel.keyWindow) return NO;
         CHECK(panels==1);
         settings=panel;

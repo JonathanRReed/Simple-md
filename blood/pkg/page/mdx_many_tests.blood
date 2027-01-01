@@ -50,11 +50,12 @@ test "MDX named fences distinguish example labels from highlighter options" {
     assert fence_filename("tsx {{ mark: [1, 2], filename: \"app/page.tsx\" }}")=="app/page.tsx"
     assert fence_filename("tsx {{ mark: [1, 2], theme: 'night.dark', fold: [3] }}")==""
     for meta in ["ts {{ mark: [1], filename:'a b.ts' }}","ts {{ version: 1.2, title: \"a b.ts\" }}","ts {{ 'file': 'a b.ts' }}",
-        "ts {{ old: 'title: no', fileName: 'a b.ts', lines: { title: 'no' } }}","ts {{ version: 1.2 }} title='a b.ts'"] {
+        "ts {{ old: 'title: no', fileName: 'a b.ts', lines: { title: 'no' } }}","ts {{ version: 1.2 }} title='a b.ts'","ts copy {{ mark: [1], file: 'a b.ts' }}"] {
         assert fence_filename(meta)=="a b.ts"
     }
     for meta in ["ts {{ version: 1.2, fold: [3] }}","ts {{ old: 'filename: x.ts' }}","ts {{ lines: { title: 'x.ts' } }}","ts {{ title: pick('x.ts') }}",
-        "ts {{ version: 1.2","ts {{ version: 1.2 }","ts {{ /* file: 'old.ts', */ file: 'x.ts' }}","ts {{ match: /a'/, old: 'file: x.ts' }}"] {
+        "ts {{ version: 1.2","ts {{ version: 1.2 }","ts {{ /* file: 'old.ts', */ file: 'x.ts' }}","ts {{ match: /a'/, old: 'file: x.ts' }}",
+        "ts copy {{ /* off, filename=x.ts */ }}","ts copy {{ version: 1.2 }}"] {
         assert fence_filename(meta)==""
     }
     assert fence_filename("ts caption='Quick start'")=="Quick start"

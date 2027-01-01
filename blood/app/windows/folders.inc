@@ -37,10 +37,12 @@ static bool is_under_ci(const wstring &path, const wstring &root) {
 
 // The folder itself, however its name is written: through a junction, a SUBST drive or a short name.
 using FolderId = std::pair<DWORD, u64>;
-static FolderId folder_id(const wstring &dir) {
+static FolderId folder_id(const wstring &dir, wstring *real = nullptr) {
     HANDLE h = CreateFileW(win_open_path(dir).c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (h == INVALID_HANDLE_VALUE) return {};
+    // Without the opened name it stays the path on the disk, not one on a SUBST drive.
+    if (real) *real = final_path(h, {});
     BY_HANDLE_FILE_INFORMATION info{};
     FolderId id{};
     if (GetFileInformationByHandle(h, &info)) id = {info.dwVolumeSerialNumber, (u64)info.nFileIndexHigh << 32 | info.nFileIndexLow};
@@ -50,7 +52,8 @@ static FolderId folder_id(const wstring &dir) {
 // Every real folder above `home` and itself. If its last folders are missing, the nearest one that exists decides.
 static void add_homes(wstring home, std::set<FolderId> &homes) {
     wstring real;
-    while (local(home) && home.size() > 3 && (real = directory(home)).empty()) home = parent_of(home);
+    while (local(home) && home.size() > 3 && folder_id(home, &real) == FolderId{}) home = parent_of(home);
+    if (real.empty() && local(home)) real = home;
     for (; real.size() > 3; real = parent_of(real)) homes.insert(folder_id(real));
 }
 
