@@ -29,13 +29,32 @@ class Local(unittest.TestCase):
         with self.assertRaises(local.Pause):
             local.collect(data, stop, lambda: None)
         self.assertEqual(data['complete_through'], -1)
-        local.collect(data, measure, lambda: None)
+        # A stopped round is measured again from its start, for every app, and its rows are kept apart.
+        data['runs'][-1]['outcome'] = 'no window'
+        data['missing']['small']['zed'] = 'no window'
+        again = []
+        local.collect(data, lambda *a: again.append(a) or measure(*a), lambda: None)
         self.assertEqual(data['complete_through'], 10)
+        self.assertEqual(([len(p) for p in data['stopped_rounds']], len(again)), ([5], 11*6*len(apps)))
+        self.assertEqual(data['missing']['small'], {})
         keys = [(r['round'], r['kind'], r['app'], r['mode']) for r in data['runs']]
         self.assertEqual(keys, list(local.plan(apps, True)))
         self.assertEqual(len(set(keys)), 11*6*len(apps))
         self.assertEqual([row[2] for row in keys[::18]][:3], apps)
         self.assertFalse(any(k[-1] == 'scroll' for k in local.plan(apps, False)))
+
+    def test_stop_between_rounds(self):
+        data = dict(apps=['ours'], runs=[], left_out={}, missing={'small': {}, 'five': {}},
+                    skipped={'typing': {}, 'scroll': {}}, scroll=False, part='open')
+        def stop(*args):
+            if len(data['runs']) == 8:
+                raise local.Pause()
+            return dict(outcome='ok', word_ms=100)
+        with self.assertRaises(local.Pause):
+            local.collect(data, stop, lambda: None)
+        self.assertEqual(data['complete_through'], 1)
+        local.drop_partial(data)
+        self.assertEqual((len(data['runs']), 'stopped_rounds' in data), (8, False))
 
     def test_parts(self):
         apps = ['ours', 'markedit']

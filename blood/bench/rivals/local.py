@@ -145,14 +145,28 @@ def plan(apps, scroll, part='all'):
                     yield number, kind, app, mode
 
 
+def drop_partial(data):
+    """A round that was stopped doesn't count, for any app. It stays in the file, and is measured again from its start."""
+    through = data.get('complete_through', -1)
+    partial = [r for r in data['runs'] if r['round'] > through]
+    if not partial:
+        return
+    data.setdefault('stopped_rounds', []).append(partial)
+    data['runs'][:] = [r for r in data['runs'] if r['round'] <= through]
+    for r in partial:
+        if r['outcome'] != 'ok':
+            data['skipped'].get(r['mode'], data['missing'][r['kind']]).pop(r['app'], None)
+
+
 def collect(data, measure, checkpoint):
-    # Keep partial rounds as raw observations. Only a full round advances the cursor.
+    drop_partial(data)
     runs = data['runs']
     seen = {(r['round'], r['kind'], r['app'], r['mode']) for r in runs}
     times = {(r['kind'], r['app']): r['word_ms'] for r in runs if r['mode'] == 'word' and r['outcome'] == 'ok'}
     is_diary = data.get('part') == 'diary'
-    order = (diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False)) if is_diary
-             else plan(list(data['apps']), data['scroll'], data.get('part', 'all')))
+    order = list(diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False)) if is_diary
+                 else plan(list(data['apps']), data['scroll'], data.get('part', 'all')))
+    last = {key[0]: key for key in order}
     for key in order:
         number, kind, app, mode = key
         if key in seen or app in data['left_out'] or app in data['missing'][kind]:
@@ -175,7 +189,7 @@ def collect(data, measure, checkpoint):
             skip[app] = row.get('why', row['outcome'])
         elif mode == 'word':
             times[kind, app] = row['word_ms']
-        data['complete_through'] = number-1
+        data['complete_through'] = number if key == last[number] else number-1
         checkpoint()
         if is_diary and (data['left_out'] or data['missing'][kind]):
             return

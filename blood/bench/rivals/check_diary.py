@@ -57,6 +57,7 @@ class Diary(unittest.TestCase):
         local.collect(resumed, sample, lambda: None)
         whole = measurements()
         local.collect(whole, sample, lambda: None)
+        self.assertEqual([len(p) for p in resumed.pop('stopped_rounds')], [1])
         self.assertEqual(resumed, whole)
         self.assertEqual(len(resumed['runs']), 44)
         self.assertEqual({r['app'] for r in resumed['runs'][::4]}, {'compare', 'ours'})
@@ -216,7 +217,8 @@ class Diary(unittest.TestCase):
             self.assertTrue(diary.complete(resumed))
             self.assertEqual(resumed['seed'], partial['seed'])
             self.assertEqual(resumed['runs'][:17], partial['runs'])
-            self.assertEqual(start.call_count, 44)
+            # 16 launches of whole rounds, one that was stopped, 28 after it.
+            self.assertEqual(start.call_count, 45)
             self.assertIn('stand-ins only', report.diary_table(resumed))
             for call in start.call_args_list:
                 args = call.args[0]
