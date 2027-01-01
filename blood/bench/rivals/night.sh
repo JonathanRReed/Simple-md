@@ -68,6 +68,18 @@ P
     rm "$D/local.json" "$D/after.json"
     [ "${rc:-1}" = 0 ] || { say "$name: stopped with an error"; return 1; }
     [ "${through:-}" = "${ROUNDS:-10}" ] || return 2
+    # A failed control invalidates the whole scrolling set, including our own views.
+    if [ "$name" = scroll ] && python3 -B - "$D/$name.json" <<'P'
+import json, sys
+d = json.load(open(sys.argv[1]))
+if d['scroll']: sys.exit(1)
+print('recorder check failed, nobody was scrolled')
+for app, reason in d['skipped']['scroll'].items(): print('left out', app, 'scroll', reason)
+P
+    then
+        touch "$D/steps/$name"
+        return 0
+    fi
     # Every set must hold our own app in every round.
     (cd "$here" && python3 -B - "$D/$name.json" "${ROUNDS:-10}" <<'P'
 import json, sys
@@ -124,4 +136,28 @@ measure scroll --part scroll --only vscode zettlr obsidian markedit macdown; rc=
 [ $rc = 0 ] || say "no complete scrolling set"
 ROUNDS=10 run measure diary --part diary
 run windows
+python3 -B - "$D" <<'P' || exit 1
+import json, sys
+from pathlib import Path
+for file in ('open-1','open-2','scroll','diary'):
+    path = Path(sys.argv[1])/(file+'.json')
+    if not path.exists():
+        continue
+    try:
+        d = json.loads(path.read_text())
+    except ValueError:
+        print('unreadable set', file)
+        continue
+    measures = 'scroll' if file == 'scroll' else 'opening and memory'
+    for app, reason in d.get('left_out', {}).items():
+        if reason != 'measured in another group':
+            print('left out', file, app, measures, reason)
+    for kind, apps in d.get('missing', {}).items():
+        for app, reason in apps.items(): print('left out', file, app, kind, measures, reason)
+    if file == 'scroll':
+        for app, reason in d['skipped']['scroll'].items(): print('left out', file, app, 'scroll', reason)
+    for row in d.get('runs', []):
+        if row.get('round') and row.get('settled') is False:
+            print('left out', file, row['app'], row['kind'], 'memory did not settle in round', row['round'])
+P
 say "NIGHT DONE"

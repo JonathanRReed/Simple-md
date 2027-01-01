@@ -25,58 +25,105 @@ def select_apps(data):
             PROGRAM[app] = info['executable']
 
 
+def order(apps, number, offset):
+    """Balance positions and directed neighbors in the ten counted rounds."""
+    n = len(apps)
+    if not n:
+        return apps
+    if not number:
+        return apps[offset%n:] + apps[:offset%n]
+    # Williams design. For odd groups, reverse the second block of n rows.
+    # At seven, ten rounds leave only three extra rows. The first seven
+    # omit distance 5 and repeat distance 1. The last three cover every
+    # missing pair, avoid distance 1 and never repeat a position or pair.
+    if n == 7:
+        if number <= n:
+            row = [number+x for x in (0, 1, 2, 5, 4, 6, 3)]
+        else:
+            row = [(0,5,3,1,6,4,2), (1,0,2,4,3,6,5), (3,2,0,6,1,5,4)][number-8]
+    elif n in (9, 11):
+        # Larger than the scheduled sets. Keep one repeated distance per
+        # row when there aren't ten more rounds for the reverse block.
+        base = (0,2,1,6,3,7,5,8,4) if n == 9 else (0,1,2,5,9,7,6,3,8,4,10)
+        row = [number+x for x in base] if number <= n else range(n)
+    else:
+        row = [number + ((i+1)//2 if i%2 else -i//2) for i in range(n)]
+        if n%2 and ((number-1)//n)%2:
+            row.reverse()
+    return [apps[(x+offset)%n] for x in row]
+
+
 def collect(data, apps, measure, offset, trial=False, deadline=None, checkpoint=None):
     rows = data['runs']
     excluded = data['left_out']
     missing = data.setdefault('missing', {k: {} for k in KINDS})
     no_typing = data.setdefault('no_typing', {})
-    for i in range(1 if trial else ROUNDS+1):
-        for j, kind in enumerate(KINDS):
-            start = (offset + i + j) % len(apps)
-            for app in apps[start:] + apps[:start]:
-                modes = ['word'] if trial else ['word', 'memory']
-                if not trial and kind == 'five' and app not in no_typing:
-                    modes.append('typing')
-                for mode in modes:
-                    if app in excluded or app in missing[kind]:
-                        break
-                    prior = [r for r in rows if r['app'] == app and r['kind'] == kind]
-                    if any(r['round'] == i and r['mode'] == mode for r in prior):
-                        continue
-                    times = [r['word_ms'] for r in prior if r['mode'] == 'word']
-                    # Allow headroom for startup variation. Don't carry a slow first launch
-                    # into every memory run or all ten counted capture intervals.
-                    after = max(times[1:] or times, default=0) if mode == 'word' else times[-1]
-                    if deadline is not None and time.time() >= deadline:
-                        if mode == 'typing':
-                            no_typing[app] = 'time limit'
-                        else:
-                            missing[kind][app] = 'time limit'
-                        break
-                    # A notification can take the focus for a moment. Try the letters twice more, and keep what failed.
-                    for tries in range(3 if mode == 'typing' else 1):
-                        if tries:
-                            data.setdefault('failed_tries', []).append(dict(row, round=i, app=app))
-                        try:
-                            row = measure(app, kind, mode, after)
-                        except subprocess.TimeoutExpired:
-                            row = dict(outcome='measurement timed out')
-                        except (OSError, subprocess.CalledProcessError, ValueError) as e:
-                            row = dict(outcome='measurement failed', why=type(e).__name__)
-                        if row['outcome'] in ('ok', 'dialog'):
-                            break
-                    row.update(app=app, kind=kind, mode=mode, round=i)
-                    rows.append(row)
-                    if mode == 'typing' and row['outcome'] not in ('ok', 'dialog'):
-                        no_typing[app] = row.get('why', row['outcome'])
-                    elif row['outcome'] in ('no word', 'no window'):
-                        missing[kind][app] = row['outcome']
-                    elif row['outcome'] != 'ok':
-                        excluded[app] = row.get('why', row['outcome'])
-                    elif row.get('covered'):
-                        excluded[app] = 'covered window'
-                    if checkpoint:
-                        checkpoint()
+    if 'order' not in data:
+        active = [a for a in apps if a not in excluded]
+        data['order'] = [[i, kind, a] for i in range(1 if trial else ROUNDS+1)
+                         for j, kind in enumerate(KINDS) for a in order(active, i, offset+j)]
+        if checkpoint:
+            checkpoint()
+    for i, kind, app in data['order']:
+        modes = ['word'] if trial else ['word', 'memory']
+        if not trial and kind == 'five' and app not in no_typing:
+            modes.append('typing')
+        for mode in modes:
+            if app in excluded or app in missing[kind]:
+                break
+            prior = [r for r in rows if r['app'] == app and r['kind'] == kind]
+            if any(r['round'] == i and r['mode'] == mode for r in prior):
+                continue
+            times = [r['word_ms'] for r in prior if r['mode'] == 'word']
+            # Allow headroom for startup variation. Don't carry a slow first launch
+            # into every memory run or all ten counted capture intervals.
+            after = max(times[1:] or times, default=0) if mode == 'word' else times[-1]
+            if deadline is not None and time.time() >= deadline:
+                if mode == 'typing':
+                    no_typing[app] = 'time limit'
+                else:
+                    missing[kind][app] = 'time limit'
+                break
+            # A notification can take the focus for a moment. Try the letters twice more, and keep what failed.
+            for tries in range(3 if mode == 'typing' else 1):
+                if tries:
+                    data.setdefault('failed_tries', []).append(dict(row, round=i, app=app))
+                try:
+                    row = measure(app, kind, mode, after)
+                except subprocess.TimeoutExpired:
+                    row = dict(outcome='measurement timed out')
+                except (OSError, subprocess.CalledProcessError, ValueError) as e:
+                    row = dict(outcome='measurement failed', why=type(e).__name__)
+                if row['outcome'] in ('ok', 'dialog'):
+                    break
+            row.update(app=app, kind=kind, mode=mode, round=i)
+            rows.append(row)
+            if mode == 'typing' and row['outcome'] not in ('ok', 'dialog'):
+                no_typing[app] = row.get('why', row['outcome'])
+            elif row['outcome'] in ('no word', 'no window'):
+                missing[kind][app] = row['outcome']
+            elif row['outcome'] != 'ok':
+                excluded[app] = row.get('why', row['outcome'])
+            elif row.get('covered'):
+                excluded[app] = 'covered window'
+            if checkpoint:
+                checkpoint()
+
+
+def check_control(row, draws):
+    # Compare frame numbers, not callback counts. Draws right at either edge
+    # may be recorded just outside the scoring window. Use the drained stream.
+    if 'start_ms' not in row:
+        return
+    start = row['start_ms']
+    painted = {serial for serial, t in draws if start <= t < start+5000}
+    captured = set(row['frame_ids'])
+    painted_ticks = {int((t-start)*120/1000) for _, t in draws if start <= t < start+5000}
+    row.update(draws=draws, empty_draw_ticks=sorted(set(range(600))-painted_ticks),
+               draw_misses=max(0, 600-len(painted)),
+               capture_misses=len(painted-captured), missing_ids=sorted(painted-captured))
+    if row['outcome'] == 'ok' and row['draw_misses'] + row['capture_misses'] >= 12:
+        row['outcome'] = 'control lost at least 2% of pictures'
 
 
 def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
@@ -88,10 +135,11 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
         if app == 'macdown':
             args.append('--split')
     if mode == 'calibrate':
-        args.append('--calibrate')
+        trace = Path(RUN, app, 'profile', 'draws.log')
+        args += ['--calibrate', '--log', str(trace)]
     if reader == 'unavailable':
         return dict(outcome='window text unavailable')
-    if reader == 'picture':
+    if reader == 'picture' and mode != 'memory':
         args.append('--picture')
     if app in ('markedit', 'macdown'):
         args.append('--document')
@@ -152,9 +200,15 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
             raise
         row = json.loads(output)
         row.pop('program', None)
+        if mode == 'calibrate' and 'start_ms' in row:
+            draws = []
+            for line in trace.read_text(errors='replace').splitlines():
+                fields = line.split()
+                if len(fields) == 3 and fields[0] == 'draw':
+                    draws.append((int(fields[1]), float(fields[2])))
+            check_control(row, draws)
         if not audit:
             row.pop('outside', None)
-        row['load'] = round(os.getloadavg()[0], 2)
         return row
 
 

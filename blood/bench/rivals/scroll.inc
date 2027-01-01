@@ -1,6 +1,6 @@
 // ScreenCaptureKit sends a new picture when the window changes. Count refreshes
 // on the display clock, including the ones for which no new picture arrived.
-static int Hz = 120;
+enum { Hz = 120 };
 #define Ticks (5 * Hz)
 static double hostMS(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) * 1000; }
 
@@ -8,7 +8,7 @@ static double hostMS(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHo
 @property double center, start;
 @property NSData *previous;
 @property BOOL blank;
-@property NSMutableArray *samples;
+@property NSMutableArray *samples, *frameIDs;
 - (void)accept:(NSData *)area at:(double)stamp;
 - (NSDictionary *)result;
 @end
@@ -56,6 +56,12 @@ static double hostMS(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHo
         uint8_t *p = area.mutableBytes;
         for (size_t y = 0; y < height; y++)
             for (size_t x = 0; x < width; x++) *p++ = base[(h/4+2*y)*row + left+2*x];
+        if (_frameIDs) {
+            unsigned serial = 0;
+            for (int bit = 0; bit < 16; bit++)
+                if (base[h/2*row + (49+2*bit)*w/128] > 127) serial |= 1u << bit;
+            [_frameIDs addObject:@(serial)];
+        }
         [self accept:area at:stamp];
     }
     CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
@@ -89,10 +95,13 @@ static void scrollNote(BOOL calibration, BOOL split, double after) {
     if (!window) finish(@"no window", nil);
     CGRect frame = window.frame;
     NSScreen *main = NSScreen.screens.firstObject;
-    Hz = (int)main.maximumFramesPerSecond;
-    if ((Hz != 60 && Hz != 120) || !CGRectContainsRect(CGDisplayBounds(CGMainDisplayID()), frame))
-        finish(@"needs a 60 or 120 Hz main screen", nil);
+    out[@"screen_hz"] = @(main.maximumFramesPerSecond);
+    // A hosted 60 Hz screen can exercise the control and record why it
+    // failed. Never send a wheel event there or accept the calibration.
+    if (!calibration && main.maximumFramesPerSecond != Hz) finish(@"needs a 120 Hz main screen", nil);
+    if (!CGRectContainsRect(CGDisplayBounds(CGMainDisplayID()), frame)) finish(@"window off main screen", nil);
     ScrollPictures *pictures = [ScrollPictures new];
+    if (calibration) pictures.frameIDs = [NSMutableArray new];
     pictures.center = split ? .25 : .5;
     dispatch_queue_t queue = dispatch_queue_create("scroll", DISPATCH_QUEUE_SERIAL);
     SCStream *stream = startStream(window, pictures, queue);
@@ -115,7 +124,7 @@ static void scrollNote(BOOL calibration, BOOL split, double after) {
             double wait = due - hostMS();
             if (wait > 0) usleep((useconds_t)(wait*1000));
             double late = hostMS() - due;
-            if (late >= 1000.0/Hz) { missed = [NSString stringWithFormat:@"wheel %d came %.0f ms late", i, late]; return; }
+            if (!calibration && late >= 1000.0/Hz) { missed = [NSString stringWithFormat:@"wheel %d came %.0f ms late", i, late]; return; }
             if (calibration) continue;
             CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -40);
             if (!e) { missed = @"wheel unavailable"; return; }
@@ -135,6 +144,11 @@ static void scrollNote(BOOL calibration, BOOL split, double after) {
     if (pictures.failure) finish(pictures.failure, nil);
     [out addEntriesFromDictionary:pictures.result];
     out[@"wheel_ms"] = events;
+    if (calibration) {
+        out[@"frame_ids"] = pictures.frameIDs;
+        out[@"start_ms"] = @(start);
+        if (main.maximumFramesPerSecond != Hz) finish(@"needs a 120 Hz main screen", nil);
+    }
     if (calibration && [out[@"still_share"] doubleValue] >= .02) finish(@"recorder missed at least 2%", nil);
     finish(@"ok", nil);
 }

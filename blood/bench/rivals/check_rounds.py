@@ -41,6 +41,44 @@ def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None,
 
 
 class Plan(unittest.TestCase):
+    def test_positions_and_neighbors(self):
+        from collections import Counter
+        for size in range(2, len(APPS)+1):
+            apps = APPS[:size]
+            rows = [rounds.order(apps, i, 1) for i in range(1, 11)]
+            for row in rows:
+                self.assertCountEqual(row, apps)
+            for col in zip(*rows):
+                counts = Counter(col)
+                values = [counts[a] for a in apps]
+                self.assertLessEqual(max(values)-min(values), 1)
+            pairs = Counter(pair for row in rows for pair in zip(row, row[1:]))
+            values = [pairs[a,b] for a in apps for b in apps if a != b]
+            if size == 3:
+                # Exhaust the possible multisets. Equal positions force a spread of at least two.
+                import itertools
+                candidates = itertools.combinations_with_replacement(itertools.permutations(apps), 10)
+                spreads = []
+                for candidate in candidates:
+                    if all(all(3 <= col.count(a) <= 4 for a in apps) for col in zip(*candidate)):
+                        freq = Counter(pair for row in candidate for pair in zip(row, row[1:]))
+                        counts = [freq[a,b] for a in apps for b in apps if a != b]
+                        spreads.append(max(counts)-min(counts))
+                self.assertEqual(max(values)-min(values), min(spreads))
+            else:
+                self.assertLessEqual(max(values)-min(values), 2 if size in (9, 11) else 1)
+
+    def test_only_eligible_views_take_turns(self):
+        apps = ['ours', 'macdown', 'ours-source']
+        data = dict(runs=[], left_out={a:'away' for a in APPS if a not in apps})
+        saved = []
+        def measure(*args):
+            self.assertTrue(saved)
+            return dict(outcome='ok', word_ms=1)
+        rounds.collect(data, APPS, measure, 0, checkpoint=lambda: saved.append(data['order']))
+        self.assertEqual(saved[0], [[r['round'], r['kind'], r['app']] for r in data['runs'] if r['mode']=='word'])
+        self.assertEqual({r[2] for r in saved[0]}, set(apps))
+
     def test_order(self):
         data = simulate(1)
         self.assertEqual(len(data['runs']), len(APPS) * 7 * 11)
@@ -138,6 +176,25 @@ class Plan(unittest.TestCase):
         self.assertEqual(report.table(result).count('time limit'), 1)
         self.assertIn('vscode', result['deltas']['small'])
         self.assertEqual(result['deltas']['mdx'], {})
+
+    def test_heading_count_is_from_the_first_frame(self):
+        pair = [simulate(1), simulate(2)]
+        for row in pair[0]['runs']:
+            if row['mode'] == 'word' and row['app'] == 'macdown':
+                row['heading_count'] = 1 if row['round'] else 2
+        lines = report.table(report.combine(pair)).splitlines()
+        column = lines[0].split('\t').index('Heading copies')
+        line = next(line for line in lines if line.startswith('1\tfive\tmacdown\t'))
+        self.assertEqual(line.split('\t')[column], '1')
+
+    def test_unsettled(self):
+        a, b = simulate(1), simulate(2)
+        row = next(r for r in a['runs'] if r['mode']=='memory' and r['round']==1)
+        row.update(settled=False, memory_ms=30500)
+        result = report.combine([a,b])
+        self.assertNotIn('memory_mb', a['summary'][row['kind']][row['app']])
+        self.assertIn('word_ms', a['summary'][row['kind']][row['app']])
+        self.assertIn('did not settle', report.table(result))
 
     def test_word_step(self):
         pair = [simulate(1), simulate(2)]

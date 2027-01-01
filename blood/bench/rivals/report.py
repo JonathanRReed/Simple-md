@@ -24,9 +24,9 @@ STARTUP = {
     'vscode': 'VS Code starts its workbench with Markdown preview selected. Updates, telemetry, AI and welcome pages are off.',
 }
 READING = {
-    'picture': 'First word uses the arrival time of the first picture where Vision reads "Sunflower". '
+    'picture': 'First word uses the display time of the first picture where Vision reads the heading in the note. '
                'Word step starts at the previous picture or at window appearance for the first picture. '
-               'The table shows the observed gaps, which can exceed the 50 ms target.',
+               'Heading copies count the panes showing it in that picture.',
     'accessibility': 'First word measures when the app exposes "Sunflower" through accessibility. '
                      'The text can appear earlier or later. Word step starts when the previous check began, '
                      'or when the first check began if it found the word.',
@@ -74,6 +74,8 @@ def summary(data, kind, app):
         samples = [r for r in rows if r['mode'] == mode and r['outcome'] == 'ok' and not r.get('covered')]
         if sorted(r['round'] for r in samples) != list(range(ROUNDS+1)):
             raise ValueError(f'Incomplete rounds for {app} {kind} {mode}')
+        if key == 'memory_mb' and any(r['round'] and r.get('settled') is False for r in samples):
+            continue
         values = [r[key] for r in samples if r['round']]
         stats[key] = dict(median=median(values), min=min(values), max=max(values))
     if kind == 'five':
@@ -135,14 +137,17 @@ def combine(pair):
 
 
 def table(result):
-    lines = ['Mac\tNote\tApp\tVersion\tDownload B\tInstalled B\tWindow ms\tFirst word ms\tWord step ms\tMemory MiB\tCPU ms per 10 s\tExcluded']
+    lines = ['Mac\tNote\tApp\tVersion\tDownload B\tInstalled B\tWindow ms\tFirst word ms\tWord step ms\tMemory MiB\tCPU ms per 10 s\tHeading copies\tExcluded']
     for n, data in enumerate(result['machines'], 1):
         for kind in KINDS:
             for app, stats in data['summary'][kind].items():
                 info = data['apps'][app]
                 row = [n, kind, info['name'], info.get('version', '-'), *(info.get(k, '-') for k in SIZES)]
                 for k in METRICS:
-                    row.append('{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if stats else '-')
+                    row.append('{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else 'did not settle' if stats else '-')
+                counts = {r['heading_count'] for r in data['runs'] if r['app'] == app and r['kind'] == kind
+                          and r['round'] and r['outcome'] == 'ok' and 'heading_count' in r}
+                row.append(', '.join(map(str, sorted(counts))) or '-')
                 row.append(excluded(data, kind, app))
                 lines.append('\t'.join(map(str, row)))
     lines.extend(['', f'{ROUNDS} rounds per Mac, median [minimum, maximum].',
@@ -186,7 +191,7 @@ def diary_table(data):
         lines.insert(-1, 'SimpleMD 0.5.0 runs as Electron with updates, login items and system recents off.')
     for app, info in data['apps'].items():
         stats = summary(data, 'diary', app)
-        values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) for k in ('word_ms', 'memory_mb')]
+        values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else 'did not settle' for k in ('word_ms', 'memory_mb')]
         lines.append('\t'.join([info['name'], info['version'], *values]))
     return '\n'.join(lines) + '\n'
 

@@ -20,12 +20,21 @@ static CMSampleBufferRef sample(NSString *text, SCFrameStatus status) {
     CGContextSetGrayFillColor(c, 1, 1);
     CGContextFillRect(c, CGRectMake(0, 0, 960, 540));
     CGContextSetGrayFillColor(c, 0, 1);
-    CGContextSetTextPosition(c, 36, 455);
+
     id font = CFBridgingRelease(CTFontCreateWithName(CFSTR("Helvetica"), 32, NULL));
-    NSAttributedString *line = [[NSAttributedString alloc] initWithString:text attributes:@{(id)kCTFontAttributeName:font}];
-    CTLineRef title = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)line);
-    CTLineDraw(title, c);
-    CFRelease(title);
+    int y = 455;
+    for (NSString *row in [text componentsSeparatedByString:@"\n"]) {
+        int x = 36;
+        for (NSString *part in [row componentsSeparatedByString:@"|"]) {
+            CGContextSetTextPosition(c, x, y);
+            NSAttributedString *line = [[NSAttributedString alloc] initWithString:part attributes:@{(id)kCTFontAttributeName:font}];
+            CTLineRef title = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)line);
+            CTLineDraw(title, c);
+            CFRelease(title);
+            x += 500;
+        }
+        y -= 60;
+    }
     CGContextRelease(c);
     CVPixelBufferUnlockBaseAddress(pixel, 0);
     CMVideoFormatDescriptionRef format;
@@ -44,13 +53,13 @@ static CMSampleBufferRef sample(NSString *text, SCFrameStatus status) {
 @property int reads;
 @end
 @implementation CountedPictures
-- (BOOL)read:(NSUInteger)i { self.reads++; return [super read:i]; }
+- (NSUInteger)read:(NSUInteger)i { self.reads++; return [super read:i]; }
 @end
 
 static void checkPictures(NSString *body) {
     NSString *heading = [[standinText(@"text", body) componentsSeparatedByString:@"\n"] firstObject];
     CMSampleBufferRef empty = sample(standinText(@"never", body), SCFrameStatusComplete);
-    CMSampleBufferRef shown = sample(heading, SCFrameStatusComplete);
+    CMSampleBufferRef shown = sample([heading stringByAppendingString:@"\nA flower grows near the bank."], SCFrameStatusComplete);
     CMSampleBufferRef idle = sample(heading, SCFrameStatusIdle);
     CountedPictures *p = [CountedPictures new];
     out = [NSMutableDictionary new];
@@ -70,6 +79,8 @@ static void checkPictures(NSString *body) {
     assert(saved.pixelsWide == 800 && saved.pixelsHigh == 450);
     assert([NSFileManager.defaultManager removeItemAtPath:lastPath error:nil]);
     lastPath = nil;
+    assert([out[@"heading_count"] intValue] == 1);
+    assert([out[@"previous_picture_ms"] doubleValue] == round(p.frames[12].stamp-t0));
     assert(found == p.frames[13].stamp && p.reads <= 6);
     assert([out[@"word_ms"] doubleValue] == round(found - t0));
     assert([out[@"word_step_ms"] doubleValue] == round(found - p.frames[12].stamp));
@@ -78,6 +89,7 @@ static void checkPictures(NSString *body) {
     WordPicture *first = p.frames[13], *prior = p.frames[12];
     p.frames = [NSMutableArray arrayWithObject:first];
     assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == round(found - t0));
+    assert(out[@"previous_picture_ms"] == NSNull.null);
     // Two widely spaced pictures must not be reported at the requested rate.
     prior.stamp = found - 170;
     [p.frames insertObject:prior atIndex:0];
@@ -95,6 +107,30 @@ static void checkPictures(NSString *body) {
     CFRelease(empty);
     CFRelease(shown);
     CFRelease(idle);
+}
+
+static void checkSwitch(void) {
+    Pictures *p = [Pictures new];
+    p.warm = dispatch_semaphore_create(0);
+    CMSampleBufferRef tool = sample(@"recorder", SCFrameStatusComplete);
+    CMSampleBufferRef note = sample(@"note", SCFrameStatusComplete);
+    NSArray *a = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(tool, true);
+    NSArray *b = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(note, true);
+    a.firstObject[SCStreamFrameInfoDisplayTime] = @(mach_absolute_time());
+    [p save:tool];
+    assert(!dispatch_semaphore_wait(p.warm, DISPATCH_TIME_NOW) && !p.frames.count);
+    p.switched = now();
+    [p save:tool]; // queued before the switch
+    a.firstObject[SCStreamFrameInfoDisplayTime] = @(mach_absolute_time());
+    [p save:tool]; // unchanged placeholder while switching
+    assert(!p.frames.count);
+    b.firstObject[SCStreamFrameInfoDisplayTime] = @(mach_absolute_time());
+    usleep(10000);
+    [p save:note];
+    assert(p.frames.count == 1 && !p.failure);
+    assert(p.frames.firstObject.stamp >= p.switched && p.frames.firstObject.delivered-p.frames.firstObject.stamp >= 9);
+    CFRelease(tool);
+    CFRelease(note);
 }
 
 static void checkTyping(NSString *body) {
@@ -175,6 +211,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(question(@"Trust the authors of this folder"));
     assert(hasWord(@"# Sunflower by the water"));
     assert(!hasWord(@"Sunflowering"));
+    out = [NSMutableDictionary new];
+    beginLaunch();
+    assert(out[@"load_before"] && [out[@"load_before"] isEqual:out[@"load"]] && !out[@"load_after"]);
     assert(argc == 4);
     for (int i = 1; i < argc; i++) {
         NSString *body = contents(argv[i]);
@@ -190,8 +229,28 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(config.createsNewApplicationInstance && !config.addsToRecentItems && !config.promptsUserIfNeeded);
     assert(config.arguments.count == 2 && [config.arguments[0] isEqual:@"-ApplePersistenceIgnoreState"]);
     assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
+    checkSwitch();
     checkPictures(contents(argv[1]));
+    for (NSString *text in @[@"Sunflower", @"note.md > Sunflower by the water\nSome other text",
+                             @"note.md > Sunflower by the water\nA flower grows near the bank.",
+                             @"Sunflower by the water|Sunflower by the water\nA flower grows near the bank.|A flower grows near the bank."]) {
+        Pictures *pictures = [Pictures new];
+        CMSampleBufferRef frame = sample(text, SCFrameStatusComplete);
+        [pictures save:frame];
+        CFRelease(frame);
+        out = [NSMutableDictionary new];
+        BOOL split = [text containsString:@"|"];
+        assert((firstWord(pictures, t0) != 0) == split);
+        assert([out[@"heading_count"] intValue] == (split ? 2 : 0));
+    }
     checkTyping(contents(argv[2]));
+    NSDictionary *base = @{@1: @10, @2: @5};
+    assert(quietCPU(base, @{@1: @20, @2: @19}, 500));
+    assert(!quietCPU(base, @{@1: @20, @2: @20}, 500)); // Exactly 5% of a core.
+    assert(!quietCPU(base, @{@1: @10, @2: @40}, 500));
+    assert(!quietCPU(base, @{@1: @10}, 500));
+    assert(!quietCPU(base, @{@1: @10, @2: @5, @3: @0}, 500));
+    assert(!quietCPU(base, @{@1: @9, @2: @5}, 500));
     word = @"Today";
     checkPictures(@"# Today\n\nStay in **one piece**.");
     assert(!hasWord(@"# Sunflower by the water"));

@@ -1,7 +1,7 @@
 // measure: starts one app with one note, measures it, closes it by its process id. One line of JSON on stdout.
 //   measure [--memory | --typing [--edit]] [--document] [--picture] [--last PNG] [--capture MS] [--after MS] [--limit S] [--front] [--no-recents] [--word W] [--pids FILE] [--log FILE] [--env K=V]... -- PROGRAM ARGS...
 // By default: time until the app's window is on the screen, and until WORD can be read in it by OCR or accessibility.
-// With --memory: never uses accessibility. Footprint and CPU of the app and its helpers, 3 s after the window (or after --after).
+// With --memory: no pictures or accessibility. Sample the whole family at +3 s and again after two quiet seconds.
 // --document: open the URL through Launch Services. --typing: time keys in a separate source editor run.
 // --front: this program takes the front first and hands it to the app, as a start from the Dock would.
 // --no-recents: the app cannot reach macOS's list of recent documents. AppKit adds a note there even with a limit of 0.
@@ -119,16 +119,26 @@ static void closeApp(void) {
     }
     app = 0;
 }
+static NSNumber *loadAverage(void) {
+    double load;
+    return getloadavg(&load, 1) == 1 ? @(round(load * 100) / 100) : nil;
+}
+static void beginLaunch(void) {
+    out[@"load"] = out[@"load_before"] = loadAverage();
+    t0 = now();
+}
 static volatile sig_atomic_t told;
 static BOOL diagnostic;
 static void saveWindow(void);
 static __attribute__((noreturn)) void finish(NSString *outcome, NSString *why) {
+    if (t0) out[@"launch_uptime_ms"] = @(t0);
     out[@"outcome"] = outcome; if (why) out[@"why"] = why;
     if (diagnostic && app > 0 && lastPath && !told) {
         diagnostic = NO;
         saveWindow();
     }
     closeApp();
+    out[@"load_after"] = loadAverage();
 #ifdef LOCAL_MAC
     if (ownCopy && ownCopy == NSPasteboard.generalPasteboard.changeCount)
         [NSPasteboard.generalPasteboard clearContents];
@@ -209,7 +219,7 @@ static void openDocument(char **argv, char **env) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
     __block NSRunningApplication *received;
-    t0 = now();
+    beginLaunch();
     [workspace openURLs:@[file] withApplicationAtURL:bundle configuration:config
         completionHandler:^(NSRunningApplication *running, NSError *error) {
         received = running;
@@ -250,7 +260,9 @@ static void look(AXUIElementRef e, int depth, Look *l) {
     }
     if (!value) value = attr(e, kAXValueAttribute);
     for (id s in @[v[2], v[3], value ?: @""]) if ([s isKindOfClass:NSString.class] && [s length]) {
-        if (depth && hasWord(s)) l->found = YES;     // depth 0 is the window: its title does not count
+        if (depth && s == value && [role isEqual:@"AXTextArea"] && hasWord(s) &&
+            (![word isEqual:@"Sunflower"] || [s localizedCaseInsensitiveContainsString:@"A flower grows near the bank"]))
+            l->found = YES;
         if ([s length] < 400) [l->texts addObject:s];
     }
     if ([role isEqual:@"AXSheet"] || [@[@"AXDialog", @"AXSystemDialog", @"AXApplicationDialog", @"AXApplicationAlertDialog"] containsObject:sub])
@@ -275,46 +287,93 @@ static BOOL readable(AXUIElementRef ax) {
     return found;
 }
 
-static BOOL locate(CGImageRef frame, CGRect *middle) {
+// Locate the heading in the finished note, then use its position on earlier
+// pictures. The first frame need not have painted the paragraph yet.
+static NSArray<NSValue *> *headings(CGImageRef frame, CGRect *middle, NSArray<NSValue *> *anchors) {
     VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
     request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-    request.minimumTextHeight = .008;  // Small source text can be shorter than a heading.
+    request.minimumTextHeight = .008;
     request.recognitionLanguages = @[@"en-US"];
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:frame options:@{}];
     if (![handler performRequests:@[request] error:nil]) finish(@"recognition failed", nil);
-    BOOL found = NO;
+    NSMutableArray<NSValue *> *candidates = [NSMutableArray new], *body = [NSMutableArray new];
+    BOOL scorecard = [word isEqual:@"Sunflower"];
+    NSRegularExpression *phrases = [NSRegularExpression regularExpressionWithPattern:
+        @"(\\bSunflower\\s+by\\s+the\\s+water\\b)|(?:\\bA\\s+)?flower\\s+grows\\b"
+        options:NSRegularExpressionCaseInsensitive error:nil];
     for (VNRecognizedTextObservation *line in request.results) {
-        NSString *text = [line topCandidates:1].firstObject.string;
+        VNRecognizedText *reading = [line topCandidates:1].firstObject;
+        NSString *text = reading.string;
         if (question(text)) finish(@"dialog", @"sign-in, licence or question");
+        CGRect box = line.boundingBox;
         if (middle) {
             if ([text localizedCaseInsensitiveContainsString:@"Meadow"]) {
-                *middle = line.boundingBox;
-                found = YES;
+                *middle = box;
+                [candidates addObject:@(box)];
             }
-        } else if (hasWord(text)) found = YES;
+        } else if (scorecard) {
+            // Vision can join two panes into one line. Use the boxes for
+            // each matching range, not the box around both paragraphs.
+            for (NSTextCheckingResult *match in [phrases matchesInString:text options:0 range:NSMakeRange(0,text.length)]) {
+                VNRectangleObservation *part = [reading boundingBoxForRange:match.range error:nil];
+                BOOL heading = [match rangeAtIndex:1].location != NSNotFound;
+                if (heading) {
+                    NSString *prefix = [text substringToIndex:match.range.location];
+                    if ([prefix rangeOfString:@"[›»>/]|\\.mdx?\\b"
+                                     options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].length) continue;
+                }
+                [(heading ? candidates : body) addObject:@(part ? part.boundingBox : box)];
+            }
+        } else if (hasWord(text)) [candidates addObject:@(box)];
+        else [body addObject:@(box)];
     }
-    return found;
+    if (middle) return candidates;
+    NSMutableSet<NSValue *> *found = [NSMutableSet new];
+    for (NSValue *line in body) {
+        CGRect b = line.rectValue;
+        NSValue *nearest = nil;
+        double gap = INFINITY;
+        for (NSValue *item in candidates) {
+            CGRect h = item.rectValue;
+            double dy = CGRectGetMidY(h) - CGRectGetMidY(b);
+            double unit = MAX(h.size.height, b.size.height);
+            if (dy > .5*unit && dy < 6*unit && dy < gap && fabs(h.origin.x-b.origin.x) < 3*unit) {
+                gap = dy;
+                nearest = item;
+            }
+        }
+        if (nearest) [found addObject:nearest];
+    }
+    for (NSValue *anchor in anchors) {
+        CGRect h = anchor.rectValue;
+        for (NSValue *item in candidates) {
+            CGRect c = item.rectValue;
+            if (fabs(CGRectGetMidY(h)-CGRectGetMidY(c)) < .5*h.size.height &&
+                fabs(h.origin.x-c.origin.x) < h.size.height) [found addObject:item];
+        }
+    }
+    return found.allObjects;
 }
-
-static BOOL recognize(CGImageRef frame) { return locate(frame, NULL); }
+static BOOL locate(CGImageRef frame, CGRect *middle) { return headings(frame, middle, nil).count > 0; }
 
 #include "pictures.inc"
 
 // Restrict both the stream and the final check to this process's window.
-static SCWindow *appWindow(void) {
+static SCWindow *ownedWindow(CGWindowID wanted, pid_t owner) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block SCWindow *window;
-    CGWindowID wanted = target;
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
         for (SCWindow *w in content.windows)
-            if (w.windowID == wanted && w.owningApplication.processID == app) { window = w; break; }
+            if (w.windowID == wanted && w.owningApplication.processID == owner) { window = w; break; }
         dispatch_semaphore_signal(done);
     }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
         finish(@"capture timeout", nil);
     return window;
 }
+
+static SCWindow *appWindow(void) { return ownedWindow(target, app); }
 
 // A dialog can stop the hosted home check before the normal stream has a
 // last frame. Keep a diagnostic picture of that process's window only.
@@ -347,7 +406,14 @@ static SCStream *startStream(SCWindow *window, Pictures *pictures, dispatch_queu
     config.width = MIN(MaxWidth, 2 * ceil(size.width * scale / 2));
     config.height = MIN(MaxHeight, 2 * ceil(size.height * scale / 2));
     config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-    config.minimumFrameInterval = CMTimeMake(1, scrolling ? 120 : 60);
+    config.minimumFrameInterval = CMTimeMake(1, scrolling || pictures.warm ? 120 : 60);
+    if (pictures.warm) {
+        // Keep the surface unchanged across the switch. No second setup interval.
+        config.width = MaxWidth;
+        config.height = MaxHeight;
+        config.scalesToFit = YES;
+        config.preservesAspectRatio = YES;
+    }
     config.showsCursor = NO;
     config.ignoreShadowsSingleWindow = YES;
     config.shouldBeOpaque = YES;
@@ -368,10 +434,53 @@ static void stopStream(SCStream *stream, Pictures *pictures, dispatch_queue_t qu
     dispatch_sync(queue, ^{});  // Drain callbacks before reading the pictures.
 }
 
-static double recordWord(SCWindow *window, double seen, double end) {
-    Pictures *pictures = [Pictures new];
-    dispatch_queue_t queue = dispatch_queue_create("pictures", DISPATCH_QUEUE_SERIAL);
-    SCStream *stream = startStream(window, pictures, queue);
+// Prime a single-window stream. Never use a display or application filter,
+// even briefly. The small two-tone window belongs to this process alone.
+static NSWindow *placeholder;
+static SCStream *prime(Pictures *pictures, dispatch_queue_t queue) {
+    if (!NSApp) {
+        [NSApplication sharedApplication];
+        NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
+        [NSApp finishLaunching];
+    }
+    NSScreen *main = NSScreen.screens.firstObject;
+    out[@"screen_hz"] = @(main.maximumFramesPerSecond);
+    NSRect rect = main.visibleFrame;
+    rect.size = NSMakeSize(48, 32);
+    placeholder = [[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless
+                                               backing:NSBackingStoreBuffered defer:NO];
+    placeholder.hasShadow = NO;
+    placeholder.ignoresMouseEvents = YES;
+    placeholder.backgroundColor = NSColor.blackColor;
+    NSView *stripe = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 24, 32)];
+    stripe.wantsLayer = YES;
+    stripe.layer.backgroundColor = NSColor.whiteColor.CGColor;
+    [placeholder.contentView addSubview:stripe];
+    [placeholder orderBack:nil];
+    [placeholder display];
+    SCWindow *own = ownedWindow((CGWindowID)placeholder.windowNumber, getpid());
+    if (!own) finish(@"recorder window unavailable", nil);
+    pictures.warm = dispatch_semaphore_create(0);
+    SCStream *stream = startStream(own, pictures, queue);
+    if (dispatch_semaphore_wait(pictures.warm, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) || pictures.failure)
+        finish(pictures.failure ?: @"recorder did not start", nil);
+    out[@"stream_ready"] = @YES;
+    return stream;
+}
+
+static double recordWord(SCStream *stream, Pictures *pictures, dispatch_queue_t queue,
+                         SCWindow *window, double seen, double end) {
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+    dispatch_sync(queue, ^{ pictures.switched = now(); });
+    out[@"filter_request_ms"] = @(pictures.switched-t0);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [stream updateContentFilter:filter completionHandler:^(NSError *error) {
+        if (error) pictures.failure = @"window switch failed";
+        dispatch_semaphore_signal(done);
+    }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
+        finish(@"window switch timeout", nil);
+    [placeholder orderOut:nil];
     while (now() < end && !pictures.failure) { @autoreleasepool {
         check();
         systemPrompt();
@@ -412,6 +521,80 @@ static BOOL snapshot(CGRect *middle) {
 
 #include "typing.inc"
 #include "scroll.inc"
+
+// Losing a helper can hide CPU time. Start the quiet interval over whenever
+// membership changes, counters go backwards, or a sample was delayed.
+static BOOL quietCPU(NSDictionary *before, NSDictionary *after, double elapsed) {
+    if (before.count != after.count || elapsed <= 0 || elapsed > 750) return NO;
+    double used = 0;
+    for (NSNumber *pid in after) {
+        double delta = [after[pid] doubleValue] - [before[pid] doubleValue];
+        if (!before[pid] || delta < 0) return NO;
+        used += delta;
+    }
+    return used < .05 * elapsed;
+}
+
+static void measureMemory(double seen, double after) {
+    // A picture-free start cannot know its own first readable frame. The
+    // paired opening is a floor, as is this start's own window time.
+    double anchor = MAX(seen, t0 + after);
+    out[@"memory_anchor_ms"] = @(round(anchor-t0));
+    rest(anchor + 3000 - now());
+    systemPrompt();
+    BOOL covered = NO;
+    int n = windows(&covered);
+    out[@"windows"] = @(n);
+    if (n != 1) finish(n ? @"dialog" : @"no window", n ? @"more than one window" : @"it closed again");
+    NSSet *all = family();
+    if (!all) finish(@"incomplete process list", nil);
+    NSMutableDictionary *initial = [NSMutableDictionary new];
+    double mb = footprint(all, initial), from = now();
+    if (initial.count != all.count) finish(@"incomplete footprint", nil);
+    out[@"memory_3s_mb"] = @(round(mb * 10) / 10);
+    out[@"memory_3s_ms"] = @(round(from-t0));
+    NSDictionary *previous = initial;
+    NSMutableDictionary *latest = [initial mutableCopy];
+    double last = from, quietSince = from;
+    // Retain the original ten-second CPU observation even if memory settles early.
+    while (!out[@"memory_mb"] || !out[@"cpu_ms_in_10s"]) { @autoreleasepool {
+        double next = last + 500;
+        if (!out[@"memory_mb"]) next = MIN(next, anchor + 30000);
+        rest(next - now());
+        systemPrompt();
+        NSSet *sample = family();
+        if (!sample) finish(@"incomplete process list", nil);
+        NSMutableDictionary *cpu = [NSMutableDictionary new];
+        double size = footprint(sample, cpu), stamp = now();
+        if (!cpu[@(app)]) finish(@"incomplete CPU sample", nil);
+        if (!out[@"memory_mb"]) {
+            if (sample.count != cpu.count || !quietCPU(previous, cpu, stamp-last)) quietSince = stamp;
+            BOOL settled = stamp-quietSince >= 2000;
+            if (settled || stamp >= anchor + 30000) {
+                if (sample.count != cpu.count) finish(@"incomplete footprint", nil);
+                out[@"settled"] = @(settled);
+                out[@"memory_ms"] = @(round(stamp-t0));
+                out[@"memory_mb"] = @(round(size * 10) / 10);
+                out[@"processes"] = @(sample.count);
+                out[@"programs"] = names(sample);
+            }
+        }
+        if (!out[@"cpu_ms_in_10s"]) {
+            [latest addEntriesFromDictionary:cpu]; // Include the last observation of helpers that exited.
+            double elapsed = stamp-from;
+            if (elapsed >= 10000) {
+                double used = 0;
+                for (NSNumber *p in latest) used += [latest[p] doubleValue] - [initial[p] doubleValue];
+                out[@"cpu_interval_ms"] = @(round(elapsed));
+                out[@"cpu_ms_in_10s"] = @(round(used * 10000 / elapsed * 10) / 10);
+            }
+        }
+        previous = cpu;
+        last = stamp;
+    } }
+    if (windows(&covered) != 1) finish(@"dialog", @"window count changed");
+    out[@"covered"] = @(covered);
+}
 
 int main(int argc, char **argv) { @autoreleasepool {
 #ifdef LOCAL_MAC
@@ -457,6 +640,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     env[envs] = NULL; argv += i + 1;
     if (i + 1 >= argc || (document && !argv[1])) return 2;
     out = [@{@"program": @(argv[0]), @"mode": scrolling ? @"scroll" : memory ? @"memory" : typing ? @"typing" : @"word"} mutableCopy];
+    if (memory && screen) return 2;
     if (scrolling && (!screen || typing || memory || (!calibration && !CGPreflightPostEventAccess()))) finish(@"scrolling unavailable", nil);
     if (typing && (!screen || memory)) finish(@"typing needs pictures", nil);
     if (typing && !CGPreflightPostEventAccess()) finish(@"posting keys unavailable", nil);
@@ -502,9 +686,18 @@ int main(int argc, char **argv) { @autoreleasepool {
             finish(@"app already running or unidentified", nil);
     }
 #endif
+    Pictures *pictures = nil;
+    dispatch_queue_t queue = nil;
+    SCStream *stream = nil;
+    if (screen && !typing && !scrolling) {
+        pictures = [Pictures new];
+        queue = dispatch_queue_create("pictures", DISPATCH_QUEUE_SERIAL);
+        stream = prime(pictures, queue);
+        if (told || getppid() == 1) finish(@"input", nil);
+    }
     if (document) openDocument(argv, env);
     else {
-        t0 = now();
+        beginLaunch();
         if (posix_spawn(&app, argv[0], &f, &a, argv, env)) { app = 0; finish(@"died", @"could not start"); }
     }
     if (pids) { FILE *p = fopen(pids, "a"); if (p) { fprintf(p, "%d\n", app); fclose(p); } }
@@ -525,7 +718,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         if (n && !blocked && screen && !memory && !typing && !scrolling) {
             SCWindow *window = appWindow();
             if (window) {
-                read = recordWord(window, seen, MIN(end, seen + capture));
+                read = recordWord(stream, pictures, queue, window, seen, MIN(end, seen + capture));
                 break;
             }
         }
@@ -539,7 +732,7 @@ int main(int argc, char **argv) { @autoreleasepool {
             before = start;
         }
         systemPrompt();
-        usleep(seen ? 10000 : 4000);
+        usleep(stream ? 1500 : seen ? 10000 : 4000);
     } }
     if (!seen) finish(@"no window", nil);
     if (scrolling) scrollNote(calibration, split, after);
@@ -557,33 +750,6 @@ int main(int argc, char **argv) { @autoreleasepool {
         if (n > 1) finish(@"dialog", @"more than one window");
         finish(read ? @"ok" : @"no word", nil);
     }
-    // Keep recognition out of the memory and CPU measurements too.
-    rest(MAX(seen, t0 + after) + 3000 - now());
-    systemPrompt();
-    int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
-    if (n != 1) finish(n ? @"dialog" : @"no window", n ? @"more than one window" : @"it closed again");
-    NSMutableDictionary *c0 = [NSMutableDictionary new], *c1 = [NSMutableDictionary new];
-    NSSet *all = family();
-    if (!all) finish(@"incomplete process list", nil);
-    out[@"memory_mb"] = @(round(footprint(all, c0) * 10) / 10); out[@"processes"] = @(all.count); out[@"programs"] = names(all);
-    if (c0.count != all.count) finish(@"incomplete footprint", nil);
-    double from = now();
-    // Keep the last CPU sample for helpers that exit during the interval.
-    do { @autoreleasepool {
-        rest(MIN(500, from + 10000 - now()));
-        systemPrompt();
-        NSSet *sample = family();
-        if (!sample) finish(@"incomplete process list", nil);
-        footprint(sample, c1);
-    } } while (now() - from < 10000);
-    if (!c1[@(app)]) finish(@"incomplete CPU sample", nil);
-    double took = now() - from, cpu = 0;
-    out[@"cpu_interval_ms"] = @(round(took));
-    systemPrompt();
-    if (windows(&covered) != 1) finish(@"dialog", @"window count changed");
-    out[@"covered"] = @(covered);
-    if (screen && !snapshot(NULL)) finish(@"no word", nil);
-    for (id p in c1) cpu += [c1[p] doubleValue] - [c0[p] doubleValue];
-    out[@"cpu_ms_in_10s"] = @(round(cpu * 10000 / took * 10) / 10);
+    measureMemory(seen, after);
     finish(@"ok", nil);
 } }

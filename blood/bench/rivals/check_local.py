@@ -14,6 +14,44 @@ import rounds
 
 
 class Local(unittest.TestCase):
+    def test_planned_order(self):
+        apps = ['ours', 'macdown', 'ours-source']
+        data = dict(apps=lib.APPS, runs=[], left_out={a:'away' for a in lib.APPS if a not in apps},
+                    missing={'small': {}, 'five': {}}, skipped={'typing': {}, 'scroll': {}}, scroll=False, part='open')
+        saved = []
+        def measure(*args):
+            self.assertTrue(saved)
+            return dict(outcome='ok', word_ms=1)
+        local.collect(data, measure, lambda: saved.append(data['order']))
+        self.assertEqual(saved[0], [list(key) for key in local.plan(apps, False, 'open')])
+        self.assertEqual(saved[0], [[r[k] for k in ('round','kind','app','mode')] for r in data['runs']])
+
+    def test_draws_and_capture(self):
+        draws = [(i, 1000+(i+.25)*1000/120) for i in range(600) if i != 45]
+        row = dict(start_ms=1000, refreshes=600, hz=120, still_share=0, outcome='ok',
+                   frame_ids=[i for i,_ in draws if i not in (54, 67)])
+        rounds.check_control(row, draws)
+        self.assertEqual((row['draw_misses'], row['capture_misses']), (1, 2))
+        self.assertEqual(row['outcome'], 'ok')
+        row['frame_ids'] = row['frame_ids'][9:]
+        rounds.check_control(row, draws)
+        self.assertNotEqual(row['outcome'], 'ok')
+
+    def test_recorder_retry(self):
+        good = dict(outcome='ok', hz=120, screen_hz=120, refreshes=600, still_share=11/600, draw_misses=0, capture_misses=11)
+        bad = dict(good, still_share=.02)
+        for attempts, ok in (([bad, good], True), ([bad]*3, False), ([dict(good, screen_hz=60)]*3, False)):
+            data = dict(calibrations=[], apps=['ours'], skipped={'scroll':{}}, scroll=True)
+            measure = Mock(side_effect=attempts)
+            saved = []
+            with patch.object(local.time, 'sleep') as sleep:
+                local.calibrate(data, measure, lambda: saved.append(len(data['calibrations'])))
+            self.assertEqual(data['scroll'], ok)
+            self.assertEqual(len(data['calibrations']), len(attempts))
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [20]*(len(attempts)-1))
+            self.assertTrue(set(range(1,len(attempts)+1)).issubset(saved))
+            self.assertEqual('ours' in data['skipped']['scroll'], not ok)
+
     def test_resume(self):
         apps = ['ours', 'markedit', 'zed']
         data = dict(apps=apps, runs=[], left_out={}, missing={'small': {}, 'five': {}},

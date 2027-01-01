@@ -132,8 +132,7 @@ def plan(apps, scroll, part='all'):
     """Every launch in its order. `open` leaves typing and scrolling out. `scroll` opens the big note once, then scrolls it."""
     for number in range(rounds.ROUNDS+1):
         for index, kind in enumerate(KINDS):
-            offset = (number+index) % len(apps)
-            for app in apps[offset:] + apps[:offset]:
+            for app in rounds.order(apps, number, index):
                 modes = ['word', 'memory']
                 if part == 'scroll':
                     modes = [] if kind != 'five' else ['scroll'] if number else ['word', 'scroll']
@@ -158,14 +157,45 @@ def drop_partial(data):
             data['skipped'].get(r['mode'], data['missing'][r['kind']]).pop(r['app'], None)
 
 
+def calibrate(data, measure, checkpoint):
+    attempts = data['calibrations']
+    while len(attempts) < 3:
+        if attempts:
+            time.sleep(20)
+        control = measure('control', 'small', 'calibrate', 0)
+        attempts.append(control)
+        if (control['outcome'] == 'ok' and control.get('hz') == control.get('screen_hz') == 120
+                and control.get('refreshes') == 600
+                and control.get('still_share', 1) < .02
+                and control.get('draw_misses', 600) + control.get('capture_misses', 600) < 12):
+            data['calibrated'] = True
+            checkpoint()
+            return
+        checkpoint()
+    data['scroll'] = False
+    data['skipped']['scroll'] = dict.fromkeys(data['apps'], 'recorder check failed')
+    checkpoint()
+
+
 def collect(data, measure, checkpoint):
     drop_partial(data)
     runs = data['runs']
     seen = {(r['round'], r['kind'], r['app'], r['mode']) for r in runs}
     times = {(r['kind'], r['app']): r['word_ms'] for r in runs if r['mode'] == 'word' and r['outcome'] == 'ok'}
     is_diary = data.get('part') == 'diary'
-    order = list(diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False)) if is_diary
-                 else plan(list(data['apps']), data['scroll'], data.get('part', 'all')))
+    if 'order' not in data:
+        apps = [a for a in data['apps'] if a not in data['left_out']]
+        schedule = (diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False)) if is_diary
+                    else plan(apps, data['scroll'], data.get('part', 'all')))
+        data['order'] = [list(key) for key in schedule]
+        checkpoint()
+    if data['scroll'] and 'calibrations' in data and not data.get('calibrated'):
+        calibrate(data, measure, checkpoint)
+    if not data['scroll'] and data.get('part') == 'scroll':
+        data['complete_through'] = rounds.ROUNDS
+        checkpoint()
+        return
+    order = list(map(tuple, data['order']))
     last = {key[0]: key for key in order}
     for key in order:
         number, kind, app, mode = key
@@ -362,13 +392,6 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
             if is_diary and not diary.complete(data):
                 raise SystemExit('Diary set not complete')
             return
-        if data['scroll']:
-            control = measure('control', 'small', 'calibrate', 0)
-            data['calibrations'].append(control)
-            if control['outcome'] != 'ok' or control.get('still_share', 1) >= .02:
-                data['scroll'] = False
-                data['skipped']['scroll'] = dict.fromkeys(apps, 'recorder check failed')
-            save(result, data)
         collect(data, measure, lambda: save(result, data))
         data['summary'] = summarize(data)
         if is_diary and not data['summary']:
