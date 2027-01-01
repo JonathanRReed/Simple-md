@@ -527,7 +527,7 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
         let _ = p.stage.say("Find", 26.0, y + 19.0, 13.0, 400, page.solid(p.theme.muted, 255), inner, true)
         0.0
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
-    if p.find.focus && !p.find.field.selection.empty() {
+    if p.find.focus && !p.find.field.selection.is_empty() {
         p.stage.quad(plain(box(26.0,y+6.0,n,16.0),inner,page.solid(p.theme.link,60),0,0.0),true)
     } else if p.find.focus {
         let cx = if query == "" { 26.0 } else { 26.0 + std.num.min(n + 1.0, w - 22.0) }

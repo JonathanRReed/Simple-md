@@ -420,7 +420,7 @@ fn adjacent(c: text.Content, at: u64, right: bool, word: bool) -> u64 {
     let a = c.line_start(line)
     let b = if line + 1 < c.line_count() { c.line_start(line + 1) } else { c.len() }
     let raw = c.bytes(a, b)
-    a + ui.edit_step(raw, 0, raw.len(), at - a, right, if word { .Word } else { .Grapheme })
+    a + ui.edit_step(raw, 0, raw.len(), at - a, right, if word { .DocumentWord } else { .Grapheme })
 }
 
 fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now: u64)

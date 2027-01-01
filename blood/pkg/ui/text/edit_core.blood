@@ -8,7 +8,7 @@ namespace ui
 /// How far one caret step or deletion reaches: one grapheme cluster, past the next word, or to
 /// the edge of the line.
 @derive(Eq, Show, Copy)
-pub enum CaretUnit { Grapheme, Word, Line }
+pub enum CaretUnit { Grapheme, Word, Line, DocumentWord }
 
 /// What a key chord asks of a focused text field, decoded once for every editor.
 @derive(Eq, Show, Copy)
@@ -146,6 +146,29 @@ pub fn edit_is_word(bytes: [u8], base: u64, limit: u64, at: u64) -> bool {
     edit_class(bytes, base, limit, at) is .Word
 }
 
+// SimpleMD has always treated e.g. 1920×1080 as one word for movement and
+// deletion. Keep the 0.0.23 classification only for the document and its filters.
+@budget(max_heap_allocs: 0)
+priv fn document_letter(bytes: [u8], at: u64, limit: u64) -> bool {
+    let (c, _) = ui.utf8_scalar(bytes, at, limit)
+    if std.text.is_whitespace(std.text.Char(c)) { return false }
+    if c < 128u32 { return std.text.is_ascii_alnum(c.to_u8()) || c == '_' }
+    return !((c >= 0x2000u32 && c <= 0x206fu32) || (c >= 0x2190u32 && c <= 0x2bffu32)
+        || (c >= 0x3000u32 && c <= 0x303fu32) || (c >= 0x1f000u32 && c <= 0x1faffu32))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn step_word(unit: CaretUnit, bytes: [u8], base: u64, limit: u64, at: u64) -> bool {
+    if !(unit is .DocumentWord) { return edit_is_word(bytes, base, limit, at) }
+    let (c, _) = ui.utf8_scalar(bytes, at, limit)
+    if at > base && (c == 39u32 || c == 0x2019u32) {
+        let next = ui.next_utf8_cluster(bytes, at, limit)
+        return next < limit && document_letter(bytes, ui.prev_utf8_cluster(bytes, base, at), limit)
+            && document_letter(bytes, next, limit)
+    }
+    document_letter(bytes, at, limit)
+}
+
 /// The span's length clamped to `bytes`.
 @budget(max_heap_allocs: 0)
 pub fn edit_len(bytes: [u8], base: u64, len: u64) -> u64 {
@@ -172,15 +195,15 @@ pub fn edit_step(bytes: [u8], base: u64, len: u64, from: u64, right: bool, unit:
     let p = base + edit_snap(bytes, base, n, from)
     if right {
         if unit is .Grapheme { return ui.next_utf8_cluster(bytes, p, limit) - base }
-        while p < limit && !edit_is_word(bytes, base, limit, p) { p = ui.next_utf8_cluster(bytes, p, limit) }
-        while p < limit && edit_is_word(bytes, base, limit, p) { p = ui.next_utf8_cluster(bytes, p, limit) }
+        while p < limit && !step_word(unit, bytes, base, limit, p) { p = ui.next_utf8_cluster(bytes, p, limit) }
+        while p < limit && step_word(unit, bytes, base, limit, p) { p = ui.next_utf8_cluster(bytes, p, limit) }
     } else {
         if unit is .Grapheme {
             let inside = (if from < n { from } else { n }) > p - base
             return if inside { p - base } else { ui.prev_utf8_cluster(bytes, base, p) - base }
         }
-        while p > base && !edit_is_word(bytes, base, limit, ui.prev_utf8_cluster(bytes, base, p)) { p = ui.prev_utf8_cluster(bytes, base, p) }
-        while p > base && edit_is_word(bytes, base, limit, ui.prev_utf8_cluster(bytes, base, p)) { p = ui.prev_utf8_cluster(bytes, base, p) }
+        while p > base && !step_word(unit, bytes, base, limit, ui.prev_utf8_cluster(bytes, base, p)) { p = ui.prev_utf8_cluster(bytes, base, p) }
+        while p > base && step_word(unit, bytes, base, limit, ui.prev_utf8_cluster(bytes, base, p)) { p = ui.prev_utf8_cluster(bytes, base, p) }
     }
     p - base
 }

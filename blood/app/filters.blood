@@ -22,7 +22,7 @@ fn document_edit(tag: i32) -> bool {
 // The filter owns its selection and undo history. A new seed replaces both.
 fn filter_key(mut field: ui.TextField, mut query: str, ev: ui.engine.HostEvent) {
     if field.value!=query { field.set(query) }
-    let _=field.key(ev)
+    let _=field.key(ev, true)
     query=field.value.clone()
 }
 
@@ -35,9 +35,9 @@ fn filter_command(mut field: ui.TextField, mut query: str, tag: i32, paste: str,
     }
     if tag==PASTE {
         let value=""
-        let kept=if field.selection.empty() { query.len() } else { 0u64 }
+        let kept=if field.selection.is_empty() { query.len() } else { 0u64 }
         let units=0u64
-        if field.selection.empty() {
+        if field.selection.is_empty() {
             for c in query.chars() { units+=if c.to_u64()>65535 { 2 } else { 1 } }
         }
         for c in paste.chars() {

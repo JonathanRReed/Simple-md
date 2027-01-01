@@ -50,6 +50,18 @@ test "edit_snap, edit_run and edit_utf16 agree with the cluster and UTF-16 bound
     assert ui.edit_step(b, 99, 4, 0, true, .Grapheme) == 0u64
 }
 
+test "document movement and filter deletion keep the original word boundaries" {
+    for word in ["1920×1080", "foo·bar", "你好，世界", "l’été"] {
+        assert ui.edit_step(word, 0, word.len(), 0, true, .DocumentWord) == word.len()
+        assert ui.edit_step(word, 0, word.len(), word.len(), false, .DocumentWord) == 0
+        let f = ui.TextField {}
+        f.set(word)
+        let mods: u32 = if std.os.macos() { 4 } else { 1 }
+        let _ = f.key(ui.engine.HostEvent { kind: 7, a: 127, b: 0, mods, t_ns: 1 }, true)
+        assert f.value == ""
+    }
+}
+
 test "edit_run and edit_step separate Unicode punctuation and symbols from words" {
     let runs: Vec<(str, u64, u64, u64)> = [
         ("«bonjour»", 4u64, 2u64, 9u64),
