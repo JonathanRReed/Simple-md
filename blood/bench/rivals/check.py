@@ -27,10 +27,25 @@ class Inputs(unittest.TestCase):
 
     def test_recorder_warmup(self):
         starts = []
-        check_recorder.delays(lambda *a,**kw: starts.append((a,kw)))
+        check_recorder.delays(lambda *a,**kw: starts.append((a,kw)) or True)
         self.assertEqual(len(starts),12)
         self.assertEqual(starts[:3],[(('delay',d),{'warmup':True}) for d in (50,200,1000)])
-        self.assertEqual(starts[3:],[(('delay',d),{}) for d in (50,200,1000)]*3)
+        self.assertEqual(starts[3:],[(('delay',d),{'again':True}) for d in (50,200,1000)]*3)
+        late = []
+        check_recorder.delays(lambda *a,**kw: late.append(kw))
+        self.assertEqual(late[3:],[{'again':True},{'again':True},{'again':False}]*9)
+
+    def test_late_test_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp,'paint')
+            row = dict(delay_ms=200,screen_hz=60)
+            for paint, result in ((1330,False),(1334,True)):
+                log.write_text(f'onscreen 1100\npaint {paint}\n')
+                self.assertEqual(check_recorder.unscheduled(log,row),result)
+                # The recorder's own times play no part.
+                self.assertEqual(check_recorder.unscheduled(log,dict(row,word_ms=9999,latest_ms=9999)),result)
+            log.write_text('onscreen 1100\n')
+            self.assertFalse(check_recorder.unscheduled(log,row))
 
     def test_known_answers(self):
         def sample(prior=314, latest=330, delay=200, first=143):

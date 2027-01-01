@@ -75,12 +75,25 @@ def known_answer(row):
                 onscreen_to_first_picture_ms=first-onscreen, truth_ms=[paint,paint+2*frame], test_onscreen_ms=onscreen, test_paint_ms=paint)
 
 
+def unscheduled(log, row):
+    try:
+        events = dict(line.split() for line in log.read_text().splitlines())
+        late = float(events['paint'])-float(events['onscreen'])-row['delay_ms']
+        return late > 2000/row['screen_hz']
+    except (OSError,KeyError,ValueError):
+        return False  # Judge a broken start as it is.
+
+
 def delays(run):
     for delay in (50, 200, 1000):
         run('delay',delay,warmup=True)
     for _ in range(3):
         for delay in (50, 200, 1000):
-            run('delay', delay)
+            for attempt in range(3):
+                # Without a paint on time there is no known answer to compare with.
+                # Only the test window's own clock decides that, never the recorder's error.
+                if run('delay', delay, again=attempt<2):
+                    break
 
 
 def rehearse(root):
@@ -101,7 +114,7 @@ def rehearse(root):
             errors.append(message)
             print('FAIL', message, flush=True)
 
-    def run(kind, delay=0, mb=0, mode='word', after=0, warmup=False):
+    def run(kind, delay=0, mb=0, mode='word', after=0, warmup=False, again=False):
         lib.STAND['text'] = (kind, delay, mb)
         log = root/app/'kept-probe/h/paint'
         log.unlink(missing_ok=True)
@@ -113,6 +126,12 @@ def rehearse(root):
             row['test'] = 'warm-up, not judged'
             proof.setdefault('warmup',[]).append(row)
             print(row,flush=True)
+            save()
+            return
+        if again and unscheduled(log,row):
+            row['test'] = 'test window painted late, not judged'
+            proof.setdefault('unscheduled',[]).append(row)
+            print('Repeated, the test window painted late', delay, 'ms', flush=True)
             save()
             return
         proof['starts'].append(row)
