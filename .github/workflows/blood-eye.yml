@@ -1,0 +1,105 @@
+name: Record note openings
+
+on:
+  push:
+    branches: [blood]
+    paths: [blood/bench/rivals/EYE]
+
+permissions:
+  contents: read
+
+jobs:
+  request:
+    name: Check changed files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      requested: ${{ steps.files.outputs.requested }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the run file
+        id: files
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          file=blood/bench/rivals/EYE
+          [[ -f "$file" && ! -L "$file" && -s "$file" ]] || exit 0
+          [[ $(wc -c < "$file") -le 128 ]] || exit 0
+          changed=$(git diff --no-renames --name-only "$BEFORE" "$GITHUB_SHA")
+          if [[ "$changed" == "$file" ]]; then
+            echo 'requested=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  record:
+    name: Record the screen
+    needs: request
+    if: needs.request.outputs.requested == 'true'
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      MAC_SLOT_HELD: ci
+      BLOOD_NO_VERDICT_CACHE: '1'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare tools
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/simplemd-blood-root"
+          echo "SIMPLEMD_BLOOD_ROOT=$root" >> "$GITHUB_ENV"
+          notes=$(mktemp -d /tmp/notes.XXXXXXXX)
+          echo "COMPARE_DIR=$notes" >> "$GITHUB_ENV"
+          dest="$root/toolchain/blood-0.0.30-c28f09053/bin"
+          mkdir -p "$dest" "$root/cache"
+          archive="$RUNNER_TEMP/blood.tar.gz"
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz -o "$archive"
+          echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$dest"
+      - name: Check the unpacker
+        run: |
+          for tool in hdiutil ditto codesign; do
+            command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+          done
+      - name: Build SimpleMD Blood
+        working-directory: blood
+        run: |
+          ./bloodw pkg fetch
+          ./app/alone pkg fetch
+          ./app/build-app
+      - name: Build the clock
+        working-directory: blood/bench/rivals
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then brew install ffmpeg; fi
+          xcrun clang -O2 -fobjc-arc -mmacosx-version-min=15.0 -framework Cocoa -framework QuartzCore clock.m -o "$RUNNER_TEMP/clock"
+          python3 -B check_eye.py
+      - name: Fetch the apps
+        working-directory: blood/bench/rivals
+        run: |
+          python3 -B apart.py --fresh "$RUNNER_TEMP/apps"
+          rm -rf "$COMPARE_DIR"
+      - name: Record starts
+        working-directory: blood/bench/rivals
+        run: |
+          unset COMPARE_DIR
+          python3 -B eye.py
+      - name: Save movies
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: movies
+          path: ${{ runner.temp }}/movies/
+          retention-days: 2
+          if-no-files-found: warn
+      - name: Save tool
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tool
+          path: ${{ runner.temp }}/tool/
+          retention-days: 2
+          if-no-files-found: warn
