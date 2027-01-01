@@ -36,6 +36,26 @@ class Inputs(unittest.TestCase):
             self.assertEqual(report.verdict(key,report.spread([ours]),report.spread([theirs])),'tie')
             self.assertEqual(report.verdict(key,report.spread([theirs]),report.spread([ours])),'tie')
 
+    def test_scroll_distance(self):
+        def compare(distance):
+            apps = ['ours','markedit']
+            stats = {a:dict(still_share=report.spread([.01 if a=='ours' else .20]),
+                            standstill_ms=report.spread([10 if a=='ours' else 100])) for a in apps}
+            rows = [dict(app=a,kind='five',mode='scroll',round=i,outcome='ok',scroll_from_line=5,
+                         scroll_to_line=5+n,scroll_distance_lines=n)
+                    for a,n in zip(apps,(100,distance)) for i in range(11)]
+            rows[0]['scroll_to_line'] = 6
+            data = dict(part='scroll',summary={'five':stats},apps=apps,left_out={},runs=rows,
+                        rounds=10,scroll=True,calibrated=True)
+            result = report.score([data])
+            return [r for r in result['verdicts'] if r['view']=='ours']
+        for n in (80,120):
+            self.assertEqual([r['verdict'] for r in compare(n)],['win','win'])
+        for n in (0,79,121):
+            rows = compare(n)
+            self.assertEqual([r['verdict'] for r in rows],['no result','no result'])
+            self.assertIn('distance',rows[0]['reason'])
+
     def test_host(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(SystemExit):

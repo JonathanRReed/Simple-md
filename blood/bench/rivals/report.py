@@ -1,5 +1,6 @@
 """Combine the two runners' observations without pooling their samples."""
 import json
+from decimal import Decimal
 from pathlib import Path
 from statistics import median
 import sys
@@ -82,7 +83,10 @@ def verdict(metric, ours, theirs, hz=None):
     }[metric]
 
     def better(a,b):
-        return a < b and b-a+1e-10 >= max(absolute,ratio*b)
+        # Compare the stored decimal values directly. No tolerance that
+        # could promote a near miss to a win.
+        a, b = Decimal(str(a)), Decimal(str(b))
+        return a < b and b-a >= max(Decimal(str(absolute)),Decimal(str(ratio))*b)
 
     a = ours.get('median',ours.get('value'))
     b = theirs.get('median',theirs.get('value'))
@@ -134,6 +138,34 @@ def judge(data, view, app, kind, key):
     return outcome,against
 
 
+SCROLL = ('still_share','standstill_ms')
+DISTANCE = 'scroll_distance_lines'
+
+
+def scroll_distances(data):
+    # Rebuild from the counted launches. Older rows without endpoint
+    # evidence cannot support a verdict, even if they have movement scores.
+    for app,stats in data['summary'].get('five',{}).items():
+        rows = [r for r in data['runs'] if r['app']==app and r['kind']=='five'
+                and r['mode']=='scroll' and r['round']]
+        stats.pop(DISTANCE,None)
+        if sorted(r['round'] for r in rows) != list(range(1,data.get('rounds',10)+1)):
+            continue
+        if all(r['outcome']=='ok' and r.get('scroll_from_line',0)>0 and r.get(DISTANCE,0)>0
+               and r.get('scroll_to_line') == r['scroll_from_line']+r[DISTANCE] for r in rows):
+            stats[DISTANCE] = spread([r[DISTANCE] for r in rows])
+
+
+def distance_reason(data, view, app):
+    stats = data['summary']['five']
+    ours, theirs = (stats.get(a,{}).get(DISTANCE,{}).get('median') for a in (view,app))
+    if not ours or not theirs:
+        return 'scroll distance unproven'
+    if 5*abs(ours-theirs) > ours:
+        return f'median scroll distance differs by over 20% ({ours:g} vs {theirs:g} source lines)'
+    return ''
+
+
 def score(machines):
     rows = []
     kinds = machines[0]['summary']
@@ -143,7 +175,9 @@ def score(machines):
         tests.extend((kind,k) for kind in kinds if kind in ('small','five') for k in ('word_ms','memory_mb'))
         tests.extend(('all',k) for k in SIZES)
     if part in ('all','scroll'):
-        tests.extend(('five',k) for k in ('still_share','standstill_ms'))
+        for data in machines:
+            scroll_distances(data)
+        tests.extend(('five',k) for k in SCROLL)
     if any(r['mode']=='typing' for d in machines for r in d['runs']):
         tests.extend(('five',k) for k in TYPING[:2])
     for view in ('ours','ours-source'):
@@ -154,15 +188,19 @@ def score(machines):
             for kind,key in tests:
                 if (key=='word_ms' and app=='vscode-source') or (key in SIZES and (view!='ours' or app=='vscode-source')):
                     continue
-                results,against = zip(*(judge(d,view,app,kind,key) for d in machines))
-                if 'loss' in results:
+                reasons = [distance_reason(d,view,app) if key in SCROLL else '' for d in machines]
+                results,against = zip(*(('no result',app) if reason else judge(d,view,app,kind,key)
+                                        for d,reason in zip(machines,reasons)))
+                if any(reasons):
+                    outcome = 'no result'
+                elif 'loss' in results:
                     outcome = 'loss'
                 elif 'no result' in results:
                     outcome = 'no result'
                 else:
                     outcome = 'win' if all(v=='win' for v in results) else 'tie'
                 rows.append(dict(view=view,app=app,kind=kind,metric=key,against=list(against),
-                                 machines=list(results),verdict=outcome))
+                                 machines=list(results),verdict=outcome,reason=', '.join(dict.fromkeys(filter(None,reasons)))))
     rows.sort(key=lambda row: ('loss','tie','no result','win').index(row['verdict']))
     claims = {}
     for key in ('word_ms','memory_mb'):
@@ -188,10 +226,10 @@ def gaps(machines):
 
 
 def decisions(result):
-    lines = ['Verdict\tOur view\tApp\tNote\tMeasure\tCompared with on each Mac\tPer Mac']
+    lines = ['Verdict\tOur view\tApp\tNote\tMeasure\tCompared with on each Mac\tPer Mac\tReason']
     for r in result['verdicts']:
         lines.append('\t'.join([r['verdict'],r['view'],r['app'],r['kind'],r['metric'],
-                                ', '.join(r['against']),', '.join(r['machines'])]))
+                                ', '.join(r['against']),', '.join(r['machines']),r.get('reason','')]))
     for key,apps in result['claims'].items():
         lines.append('Both notes, reading view, used profile\t'+key+'\t'+(', '.join(apps) or 'none'))
     return lines
@@ -228,7 +266,7 @@ def summary(data, kind, app):
     for key in DETAIL:
         samples = [r for r in counted if r['mode'] in (('word','memory') if key=='load_before' else
                    ('memory',) if key.startswith('memory_') else ('word',))]
-        if samples and all(key in r for r in samples):
+        if samples and all(r.get(key) is not None for r in samples):
             stats[key] = spread([r[key] for r in samples])
     memory = [r for r in counted if r['mode']=='memory']
     stats['verified_memory'] = bool(memory) and all(r.get('memory_readable') and
@@ -256,7 +294,7 @@ def comparison(data, kind, app, key):
         return None, 0, None
     ratio = other[field] / base[field]
     sign = 1 if other['min'] > base['max'] else -1 if other['max'] < base['min'] else 0
-    return ratio, sign, round(other[field] - base[field], 3)
+    return ratio, sign, other[field] - base[field]
 
 
 def combine(pair):
@@ -365,7 +403,7 @@ def local_table(data):
     data['summary'] = local.summarize(data)
     lines = decisions(score([data])) + ['', *gaps([data])]
     lines += ['', 'Median [minimum, maximum], excluding warm-up', '\t'.join(
-        ['App','Version','Note','Download B','Installed B','Opening ms','Memory MiB','Still share','Longest stop ms',
+        ['App','Version','Note','Download B','Installed B','Opening ms','Memory MiB','Distance in source lines','Still share','Longest stop ms',
          'Heading copies',*DETAIL.values(),'Memory status','Excluded'])]
     for kind,apps in data['summary'].items():
         if data['part']=='scroll' and kind!='five':
@@ -382,7 +420,7 @@ def local_table(data):
             if samples and all('load_before' in r for r in samples):
                 stats['load_before'] = spread([r['load_before'] for r in samples])
             values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[key]) if key in stats else '-'
-                      for key in ('word_ms','memory_mb','still_share','standstill_ms')]
+                      for key in ('word_ms','memory_mb',DISTANCE,'still_share','standstill_ms')]
             info = data['apps'][app]
             lines.append('\t'.join([info['name'],info.get('version','-'),kind,*(str(info.get(k,'-')) for k in SIZES),*values,
                                     ', '.join(map(str,counts)) or '-',*details(stats),reason]))
