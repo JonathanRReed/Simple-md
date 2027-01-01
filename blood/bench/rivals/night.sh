@@ -7,7 +7,9 @@
 # MINUTES (115) limits one call. ROUNDS (10) and CHECKS (all) are only for a rehearsal.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); H=${PROJECT:-$HOME/.t3/projects/simple-md-blood}
-D=$1; APP=$2; W=$3; mkdir -p "$D/steps"
+D=$1; APP=$2; W=$3
+steps() { python3 -B "$here/steps.py" "$D" "$@"; }
+mkdir -p "$D/steps" && steps verify || { echo "STOPPED: wrong step markers"; exit 1; }
 export PERSON=1   # only real keys, clicks and movement count: the measuring tool resets the general idle time
 end=$(( $(date +%s) + ${MINUTES:-115}*60 ))
 say() { echo "$(date '+%b %d %H:%M:%S') $*"; }
@@ -44,6 +46,7 @@ measure() { # NAME, options for local.py
         [ $rc = 0 ] && [ "$through" != "${ROUNDS:-10}" ] && { sleep 10; continue; }
         break
     done
+    [ "$rc" = 0 ] || { say "$name: stopped with an error"; return 1; }
     if [ ! -f "$D/local.json" ]; then
         # No time left, or the Mac was in use all along: nothing is wrong, the next call starts this set.
         [ "$(left)" -gt 3 ] || return 2
@@ -58,45 +61,9 @@ if json.load(open(sys.argv[1]))['part'] != sys.argv[2].split('-')[0]:
 P
     (cd "$here" && python3 -B local.py clean "$D") || return 1
     cp "$D/local.json" "$D/$name.json" || return 1
-    (cd "$here" && python3 -B - "$D" <<'P'
-import sys, local
-from pathlib import Path
-d = Path(sys.argv[1]); wrong = local.unexpected(local.load(d/'before.json'), local.load(d/'after.json'))
-print('DIFFERENT' if wrong else 'nothing of this Mac differs', *wrong); sys.exit(bool(wrong))
-P
-    ) || return 1
-    rm "$D/local.json" "$D/after.json"
-    [ "${rc:-1}" = 0 ] || { say "$name: stopped with an error"; return 1; }
-    [ "${through:-}" = "${ROUNDS:-10}" ] || return 2
-    # A failed control invalidates the whole scrolling set, including our own views.
-    if [ "$name" = scroll ] && python3 -B - "$D/$name.json" <<'P'
-import json, sys
-d = json.load(open(sys.argv[1]))
-if d['scroll']: sys.exit(1)
-print('recorder check failed, nobody was scrolled')
-for app, reason in d['skipped']['scroll'].items(): print('left out', app, 'scroll', reason)
-P
-    then
-        touch "$D/steps/$name"
-        return 0
-    fi
-    # Every set must hold our own app in every round.
-    (cd "$here" && python3 -B - "$D/$name.json" "${ROUNDS:-10}" <<'P'
-import json, sys
-d = json.load(open(sys.argv[1])); n = int(sys.argv[2])
-if d['part'] == 'diary':
-    import diary
-    if d['rounds'] != n or not diary.complete(d):
-        sys.exit('Diary set not complete')
-    sys.exit(0)
-for app in ('ours', 'ours-source'):
-    have = {r['round'] for r in d['runs'] if r['app'] == app and r['outcome'] == 'ok'}
-    if have != set(range(n+1)): sys.exit(f'{app} is not in every round: {sorted(have)} {d["left_out"].get(app)}')
-for app, why in d['left_out'].items(): print('left out:', app, why)
-print('skipped:', d['skipped'] if d['part'] != 'open' else '-', 'missing:', d['missing'], 'failed:', [r for r in d['runs'] if r['outcome'] != 'ok'])
-P
-    ) || { say "$name: our own app is missing"; return 1; }
-    touch "$D/steps/$name"
+    rm "$D/local.json" || return 1
+    [ "$through" = "${ROUNDS:-10}" ] || return 2
+    steps finish "$name" "${ROUNDS:-10}" || return 1
 }
 
 windows() {
@@ -104,6 +71,7 @@ windows() {
     cd "$W" || return 1
     N="$PWD/build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"; list=$D/steps/windows.list; done=$D/steps/windows.done
     if [ ! -f "$list" ]; then
+        steps mark window-work || return 1
         names=${CHECKS:-$(sed -n 's/^\[ \$# -gt 0 \] || set -- //p' tools/proofs | tr -d '\\') $(sed -n '/^\[ \$# -gt 0 \]/{n;p;}' tools/proofs) $(cat "$H/extra-proofs" 2>/dev/null)}
         for d in metal cpu; do for p in $names; do echo "$d $p"; done; done | awk '!seen[$0]++' > "$list"; : > "$done"
         git rev-parse HEAD > "$D/steps/windows.version"
@@ -125,15 +93,13 @@ windows() {
         echo "$d $p" >> "$done"
     done 3< "$list"
     say "window checks: $(wc -l < "$done" | tr -d ' ') of $(wc -l < "$list" | tr -d ' ')"
-    touch "$D/steps/windows"
+    steps mark windows
 }
 
 run() { "$@"; rc=$?; [ $rc = 0 ] && return 0; [ $rc = 2 ] && { say "call me again"; exit 2; }; say "STOPPED at $*"; exit 1; }
 run measure open-1 --part open --only vscode zettlr obsidian markedit
 run measure open-2 --part open --only macdown
-measure scroll --part scroll --only vscode zettlr obsidian markedit macdown; rc=$?
-[ $rc = 2 ] && { say "call me again"; exit 2; }
-[ $rc = 0 ] || say "no complete scrolling set"
+run measure scroll --part scroll --only vscode zettlr obsidian markedit macdown
 ROUNDS=10 run measure diary --part diary
 run windows
 python3 -B - "$D" <<'P' || exit 1
@@ -158,6 +124,6 @@ for file in ('open-1','open-2','scroll','diary'):
         for app, reason in d['skipped']['scroll'].items(): print('left out', file, app, 'scroll', reason)
     for row in d.get('runs', []):
         if row.get('round') and row.get('settled') is False:
-            print('left out', file, row['app'], row['kind'], 'memory did not settle in round', row['round'])
+            print(file, row['app'], row['kind'], 'memory not settled in round', row['round'])
 P
 say "NIGHT DONE"

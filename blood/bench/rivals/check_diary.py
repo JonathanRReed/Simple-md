@@ -15,6 +15,7 @@ import lib
 import local
 import report
 import rounds
+import steps
 
 
 def sample(app, kind, mode, after):
@@ -235,6 +236,8 @@ class Diary(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             shutil.copy(Path(lib.HERE)/'night.sh', root)
+            shutil.copy(Path(lib.HERE)/'steps.py', root)
+            local.save(root/'ready.json', dict(recipe='abc',commit='test'))
             (root/'compare-3').mkdir()
             for name, output in [('caffeinate', ''), ('compare-3/quiet', ''), ('pkill', 'exit 1'),
                                  ('sysctl', 'echo "{ 0 0 0 }"'), ('df', 'echo header; echo "x x x $SPACE"')]:
@@ -257,7 +260,7 @@ if __name__ == '__main__':
 """)
             (root/'steps').mkdir()
             for step in ('open-1', 'open-2', 'windows', 'scroll'):
-                (root/'steps'/step).touch()
+                steps.mark(root, step)
             (root/'before.json').write_text('{}')
             (root/'open-2.json').write_text('unchanged')
             def night(space):
@@ -284,12 +287,20 @@ if __name__ == '__main__':
             self.assertEqual(local.load(root/'diary.json'), data)
             self.assertEqual((root/'open-2.json').read_text(), 'unchanged')
             (root/'steps/scroll').unlink()
-            local.save(root/'fixture', dict(part='scroll', complete_through=1, scroll=False, runs=[],
-                                            left_out={}, missing={}, skipped={'scroll':{'ours':'recorder check failed'}}))
+            local.save(root/'fixture', dict(part='scroll', rounds=1, complete_through=1, scroll=False, runs=[], calibrations=[{'outcome':'failed'}],
+                                            left_out={}, missing={}, skipped={'scroll':dict.fromkeys(lib.APPS,'recorder check failed')}))
             failure = night(16)
             self.assertIn('recorder check failed, nobody was scrolled', failure.stdout)
             self.assertNotIn('our own app is missing', failure.stdout)
             self.assertIn('ours', failure.stdout)
+            (root/'steps/scroll').unlink()
+            local.save(root/'fixture', dict(part='scroll', rounds=1, complete_through=1, scroll=True,
+                                            calibrated=True, runs=[dict(outcome='error')]))
+            broken = night(16)
+            self.assertIn('STOPPED', broken.stdout)
+            self.assertNotIn('NIGHT DONE', broken.stdout)
+            (root/'steps/windows').write_text('{}')
+            self.assertIn('STOPPED', night(16).stdout)
 
     def test_metadata(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(homes, 'verify', side_effect=AssertionError):

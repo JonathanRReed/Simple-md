@@ -33,7 +33,7 @@ local.save(d/'ready.json', dict(recipe=local.recipe(), commit=os.environ['GITHUB
 PYTHON
     )
     mkdir "$D/steps"
-    touch "$D/steps/"{open-1,open-2,windows,scroll}
+    for step in open-1 open-2 windows scroll; do python3 -B "$here/steps.py" "$D" mark "$step"; done
 else
     (cd "$here" && python3 -B local.py prepare "$D" --apart "$RUNNER_TEMP/apps" --diary-standins)
 fi

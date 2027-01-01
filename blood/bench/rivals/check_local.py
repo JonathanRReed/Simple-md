@@ -12,6 +12,7 @@ import lib
 import local
 import prepare
 import rounds
+import steps
 
 
 class Local(unittest.TestCase):
@@ -37,6 +38,24 @@ class Local(unittest.TestCase):
         row['frame_ids'] = row['frame_ids'][9:]
         rounds.check_control(row, draws)
         self.assertNotEqual(row['outcome'], 'ok')
+
+    def test_catchup_and_resume(self):
+        draws = [(i,1000+(i+1.1 if i%20 == 0 else i+.5)*1000/120) for i in range(600)]
+        row = dict(start_ms=1000, outcome='ok', frame_ids=list(range(600)))
+        rounds.check_control(row, draws)
+        self.assertEqual((row['draw_misses'],row['capture_misses']), (30,0))
+        self.assertNotEqual(row['outcome'],'ok')
+        d = dict(part='scroll', apps=['ours'], missing={'small':{},'five':{}}, left_out={},
+                 skipped={'scroll':{}}, scroll=True, runs=[], calibrations=[])
+        good = dict(outcome='ok', screen_hz=120,hz=120,refreshes=600,still_share=0,draw_misses=0,capture_misses=0)
+        def measure(app, kind, mode, after):
+            if mode == 'calibrate': return good
+            if mode == 'scroll' and len(d['calibrations']) == 1: raise local.Pause()
+            return dict(outcome='ok',word_ms=1)
+        with self.assertRaises(local.Pause):
+            local.collect(d,measure,lambda:None)
+        local.collect(d,measure,lambda:None)
+        self.assertEqual(len(d['calibrations']),2)
 
     def test_recorder_retry(self):
         good = dict(outcome='ok', hz=120, screen_hz=120, refreshes=600, still_share=11/600, draw_misses=0, capture_misses=11)
@@ -94,6 +113,36 @@ class Local(unittest.TestCase):
         self.assertEqual(data['complete_through'], 1)
         local.drop_partial(data)
         self.assertEqual((len(data['runs']), 'stopped_rounds' in data), (8, False))
+
+    def test_step_receipts_and_complete_sets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('a','b'):
+                d = root/name
+                (d/'steps').mkdir(parents=True)
+                local.save(d/'ready.json',dict(recipe='same',commit='same'))
+                (d/'steps/version').touch()
+                (d/'steps/before').touch()
+            steps.mark(root/'a','windows')
+            marker = root/'a/steps/windows'
+            (root/'b/steps/windows').write_bytes(marker.read_bytes())
+            with self.assertRaises(ValueError):
+                steps.verify(root/'b')
+            local.save(root/'a/ready.json',dict(recipe='new',commit='same'))
+            with self.assertRaises(ValueError):
+                steps.verify(root/'a')
+        apps = ['ours','ours-source','macdown']
+        rows = [dict(round=i,kind=k,app=a,mode=m,outcome='ok') for i,k,a,m in local.plan(apps,False,'open')]
+        d = dict(part='open',runs=rows,rounds=10,complete_through=10,left_out={},missing={'small':{},'five':{}})
+        steps.validate(d,'open-2',10)
+        rows.remove(next(r for r in rows if r['app']=='macdown' and r['mode']=='memory' and r['kind']=='five'))
+        with self.assertRaises(ValueError):
+            steps.validate(d,'open-2',10)
+        d['missing']['five']['macdown'] = 'no word'
+        steps.validate(d,'open-2',10)
+        rows.append(rows[0])
+        with self.assertRaises(ValueError):
+            steps.validate(d,'open-2',10)
 
     def test_parts(self):
         apps = ['ours', 'markedit']

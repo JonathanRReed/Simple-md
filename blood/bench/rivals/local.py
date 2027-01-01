@@ -160,8 +160,9 @@ def drop_partial(data):
 
 def calibrate(data, measure, checkpoint):
     attempts = data['calibrations']
-    while len(attempts) < 3:
-        if attempts:
+    data['calibrated'] = False
+    for attempt in range(3):
+        if attempt:
             time.sleep(20)
         control = measure('control', 'small', 'calibrate', 0)
         attempts.append(control)
@@ -190,7 +191,7 @@ def collect(data, measure, checkpoint):
                     else plan(apps, data['scroll'], data.get('part', 'all')))
         data['order'] = [list(key) for key in schedule]
         checkpoint()
-    if data['scroll'] and 'calibrations' in data and not data.get('calibrated'):
+    if data['scroll'] and 'calibrations' in data:
         calibrate(data, measure, checkpoint)
     if not data['scroll'] and data.get('part') == 'scroll':
         data['complete_through'] = rounds.ROUNDS
@@ -331,7 +332,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
                                               for mode in ('typing', 'scroll')}, scroll=part not in ('open', 'diary'), part=part, rounds=rounds.ROUNDS,
         calibrations=[], complete_through=-1, started=datetime.now(timezone.utc).isoformat(),
         notes={k: hashlib.sha256(texts[k].encode()).hexdigest() for k in kinds})
-    if data.get('part', 'all') != part or data.get('rounds', 10) != rounds.ROUNDS:
+    if data['commit'] != ready['commit'] or data.get('part', 'all') != part or data.get('rounds', 10) != rounds.ROUNDS:
         raise SystemExit('Another set was started here')
     if data['apps'] != apps or data['machine']['boot'] != machine['boot']:
         raise SystemExit('Different apps or Mac session')
@@ -342,6 +343,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
             raise SystemExit('Diary changed since this set started')
         if not set(data.get('attempted', [])).issubset(apps):
             raise SystemExit('Unexpected app in the diary set')
+    drop_partial(data)
     rounds.select_apps(data)
     if len(data['left_out']) == len(apps):
         save(result, data)
