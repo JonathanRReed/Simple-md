@@ -177,6 +177,15 @@ class Plan(unittest.TestCase):
         self.assertIn('vscode', result['deltas']['small'])
         self.assertEqual(result['deltas']['mdx'], {})
 
+    def test_unsettled(self):
+        a, b = simulate(1), simulate(2)
+        row = next(r for r in a['runs'] if r['mode']=='memory' and r['round']==1)
+        row.update(settled=False, memory_ms=30500)
+        result = report.combine([a,b])
+        self.assertNotIn('memory_mb', a['summary'][row['kind']][row['app']])
+        self.assertIn('word_ms', a['summary'][row['kind']][row['app']])
+        self.assertIn('did not settle', report.table(result))
+
     def test_word_step(self):
         pair = [simulate(1), simulate(2)]
         for r in pair[0]['runs']:

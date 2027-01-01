@@ -151,6 +151,7 @@ class Inputs(unittest.TestCase):
                     self.assertEqual('--typing' in args, mode == 'typing')
                     self.assertEqual('--edit' in args, mode == 'typing' and app in ('release', 'ours'))
                     self.assertEqual('--memory' in args, mode == 'memory')
+                    self.assertEqual('--picture' in args, mode != 'memory')
                     self.assertEqual('--last' in args, mode == 'word')
                     if mode == 'word':
                         self.assertEqual(args[args.index('--last')+1], f'{d}/pictures/{app}-five.png')

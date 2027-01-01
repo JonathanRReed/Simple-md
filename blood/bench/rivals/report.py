@@ -74,6 +74,8 @@ def summary(data, kind, app):
         samples = [r for r in rows if r['mode'] == mode and r['outcome'] == 'ok' and not r.get('covered')]
         if sorted(r['round'] for r in samples) != list(range(ROUNDS+1)):
             raise ValueError(f'Incomplete rounds for {app} {kind} {mode}')
+        if key == 'memory_mb' and any(r['round'] and r.get('settled') is False for r in samples):
+            continue
         values = [r[key] for r in samples if r['round']]
         stats[key] = dict(median=median(values), min=min(values), max=max(values))
     if kind == 'five':
@@ -142,7 +144,7 @@ def table(result):
                 info = data['apps'][app]
                 row = [n, kind, info['name'], info.get('version', '-'), *(info.get(k, '-') for k in SIZES)]
                 for k in METRICS:
-                    row.append('{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if stats else '-')
+                    row.append('{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else 'did not settle' if stats else '-')
                 row.append(excluded(data, kind, app))
                 lines.append('\t'.join(map(str, row)))
     lines.extend(['', f'{ROUNDS} rounds per Mac, median [minimum, maximum].',
@@ -186,7 +188,7 @@ def diary_table(data):
         lines.insert(-1, 'SimpleMD 0.5.0 runs as Electron with updates, login items and system recents off.')
     for app, info in data['apps'].items():
         stats = summary(data, 'diary', app)
-        values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) for k in ('word_ms', 'memory_mb')]
+        values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else 'did not settle' for k in ('word_ms', 'memory_mb')]
         lines.append('\t'.join([info['name'], info['version'], *values]))
     return '\n'.join(lines) + '\n'
 

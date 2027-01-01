@@ -1,7 +1,7 @@
 // measure: starts one app with one note, measures it, closes it by its process id. One line of JSON on stdout.
 //   measure [--memory | --typing [--edit]] [--document] [--picture] [--last PNG] [--capture MS] [--after MS] [--limit S] [--front] [--no-recents] [--word W] [--pids FILE] [--log FILE] [--env K=V]... -- PROGRAM ARGS...
 // By default: time until the app's window is on the screen, and until WORD can be read in it by OCR or accessibility.
-// With --memory: never uses accessibility. Footprint and CPU of the app and its helpers, 3 s after the window (or after --after).
+// With --memory: no pictures or accessibility. Sample the whole family at +3 s and again after two quiet seconds.
 // --document: open the URL through Launch Services. --typing: time keys in a separate source editor run.
 // --front: this program takes the front first and hands it to the app, as a start from the Dock would.
 // --no-recents: the app cannot reach macOS's list of recent documents. AppKit adds a note there even with a limit of 0.
@@ -422,6 +422,80 @@ static BOOL snapshot(CGRect *middle) {
 #include "typing.inc"
 #include "scroll.inc"
 
+// Losing a helper can hide CPU time. Start the quiet interval over whenever
+// membership changes, counters go backwards, or a sample was delayed.
+static BOOL quietCPU(NSDictionary *before, NSDictionary *after, double elapsed) {
+    if (before.count != after.count || elapsed <= 0 || elapsed > 750) return NO;
+    double used = 0;
+    for (NSNumber *pid in after) {
+        double delta = [after[pid] doubleValue] - [before[pid] doubleValue];
+        if (!before[pid] || delta < 0) return NO;
+        used += delta;
+    }
+    return used < .05 * elapsed;
+}
+
+static void measureMemory(double seen, double after) {
+    // A picture-free start cannot know its own first readable frame. The
+    // paired opening is a floor, as is this start's own window time.
+    double anchor = MAX(seen, t0 + after);
+    out[@"memory_anchor_ms"] = @(round(anchor-t0));
+    rest(anchor + 3000 - now());
+    systemPrompt();
+    BOOL covered = NO;
+    int n = windows(&covered);
+    out[@"windows"] = @(n);
+    if (n != 1) finish(n ? @"dialog" : @"no window", n ? @"more than one window" : @"it closed again");
+    NSSet *all = family();
+    if (!all) finish(@"incomplete process list", nil);
+    NSMutableDictionary *initial = [NSMutableDictionary new];
+    double mb = footprint(all, initial), from = now();
+    if (initial.count != all.count) finish(@"incomplete footprint", nil);
+    out[@"memory_3s_mb"] = @(round(mb * 10) / 10);
+    out[@"memory_3s_ms"] = @(round(from-t0));
+    NSDictionary *previous = initial;
+    NSMutableDictionary *latest = [initial mutableCopy];
+    double last = from, quietSince = from;
+    // Retain the original ten-second CPU observation even if memory settles early.
+    while (!out[@"memory_mb"] || !out[@"cpu_ms_in_10s"]) { @autoreleasepool {
+        double next = last + 500;
+        if (!out[@"memory_mb"]) next = MIN(next, anchor + 30000);
+        rest(next - now());
+        systemPrompt();
+        NSSet *sample = family();
+        if (!sample) finish(@"incomplete process list", nil);
+        NSMutableDictionary *cpu = [NSMutableDictionary new];
+        double size = footprint(sample, cpu), stamp = now();
+        if (!cpu[@(app)]) finish(@"incomplete CPU sample", nil);
+        if (!out[@"memory_mb"]) {
+            if (sample.count != cpu.count || !quietCPU(previous, cpu, stamp-last)) quietSince = stamp;
+            BOOL settled = stamp-quietSince >= 2000;
+            if (settled || stamp >= anchor + 30000) {
+                if (sample.count != cpu.count) finish(@"incomplete footprint", nil);
+                out[@"settled"] = @(settled);
+                out[@"memory_ms"] = @(round(stamp-t0));
+                out[@"memory_mb"] = @(round(size * 10) / 10);
+                out[@"processes"] = @(sample.count);
+                out[@"programs"] = names(sample);
+            }
+        }
+        if (!out[@"cpu_ms_in_10s"]) {
+            [latest addEntriesFromDictionary:cpu]; // Include the last observation of helpers that exited.
+            double elapsed = stamp-from;
+            if (elapsed >= 10000) {
+                double used = 0;
+                for (NSNumber *p in latest) used += [latest[p] doubleValue] - [initial[p] doubleValue];
+                out[@"cpu_interval_ms"] = @(round(elapsed));
+                out[@"cpu_ms_in_10s"] = @(round(used * 10000 / elapsed * 10) / 10);
+            }
+        }
+        previous = cpu;
+        last = stamp;
+    } }
+    if (windows(&covered) != 1) finish(@"dialog", @"window count changed");
+    out[@"covered"] = @(covered);
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
 #ifdef LOCAL_MAC
     if (strcmp(getenv("LOCAL_MEASURE") ?: "", "quiet")) return 2;
@@ -466,6 +540,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     env[envs] = NULL; argv += i + 1;
     if (i + 1 >= argc || (document && !argv[1])) return 2;
     out = [@{@"program": @(argv[0]), @"mode": scrolling ? @"scroll" : memory ? @"memory" : typing ? @"typing" : @"word"} mutableCopy];
+    if (memory && screen) return 2;
     if (scrolling && (!screen || typing || memory || (!calibration && !CGPreflightPostEventAccess()))) finish(@"scrolling unavailable", nil);
     if (typing && (!screen || memory)) finish(@"typing needs pictures", nil);
     if (typing && !CGPreflightPostEventAccess()) finish(@"posting keys unavailable", nil);
@@ -566,33 +641,6 @@ int main(int argc, char **argv) { @autoreleasepool {
         if (n > 1) finish(@"dialog", @"more than one window");
         finish(read ? @"ok" : @"no word", nil);
     }
-    // Keep recognition out of the memory and CPU measurements too.
-    rest(MAX(seen, t0 + after) + 3000 - now());
-    systemPrompt();
-    int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
-    if (n != 1) finish(n ? @"dialog" : @"no window", n ? @"more than one window" : @"it closed again");
-    NSMutableDictionary *c0 = [NSMutableDictionary new], *c1 = [NSMutableDictionary new];
-    NSSet *all = family();
-    if (!all) finish(@"incomplete process list", nil);
-    out[@"memory_mb"] = @(round(footprint(all, c0) * 10) / 10); out[@"processes"] = @(all.count); out[@"programs"] = names(all);
-    if (c0.count != all.count) finish(@"incomplete footprint", nil);
-    double from = now();
-    // Keep the last CPU sample for helpers that exit during the interval.
-    do { @autoreleasepool {
-        rest(MIN(500, from + 10000 - now()));
-        systemPrompt();
-        NSSet *sample = family();
-        if (!sample) finish(@"incomplete process list", nil);
-        footprint(sample, c1);
-    } } while (now() - from < 10000);
-    if (!c1[@(app)]) finish(@"incomplete CPU sample", nil);
-    double took = now() - from, cpu = 0;
-    out[@"cpu_interval_ms"] = @(round(took));
-    systemPrompt();
-    if (windows(&covered) != 1) finish(@"dialog", @"window count changed");
-    out[@"covered"] = @(covered);
-    if (screen && !snapshot(NULL)) finish(@"no word", nil);
-    for (id p in c1) cpu += [c1[p] doubleValue] - [c0[p] doubleValue];
-    out[@"cpu_ms_in_10s"] = @(round(cpu * 10000 / took * 10) / 10);
+    measureMemory(seen, after);
     finish(@"ok", nil);
 } }

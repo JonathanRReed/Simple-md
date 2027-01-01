@@ -122,7 +122,7 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
         args.append('--calibrate')
     if reader == 'unavailable':
         return dict(outcome='window text unavailable')
-    if reader == 'picture':
+    if reader == 'picture' and mode != 'memory':
         args.append('--picture')
     if app in ('markedit', 'macdown'):
         args.append('--document')

@@ -195,6 +195,13 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
     checkPictures(contents(argv[1]));
     checkTyping(contents(argv[2]));
+    NSDictionary *base = @{@1: @10, @2: @5};
+    assert(quietCPU(base, @{@1: @20, @2: @19}, 500));
+    assert(!quietCPU(base, @{@1: @20, @2: @20}, 500)); // Exactly 5% of a core.
+    assert(!quietCPU(base, @{@1: @10, @2: @40}, 500));
+    assert(!quietCPU(base, @{@1: @10}, 500));
+    assert(!quietCPU(base, @{@1: @10, @2: @5, @3: @0}, 500));
+    assert(!quietCPU(base, @{@1: @9, @2: @5}, 500));
     word = @"Today";
     checkPictures(@"# Today\n\nStay in **one piece**.");
     assert(!hasWord(@"# Sunflower by the water"));
