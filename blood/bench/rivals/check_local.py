@@ -137,7 +137,9 @@ class Local(unittest.TestCase):
         with self.assertRaises(local.Pause):
             local.collect(d,measure,lambda:None)
         with patch.object(local.time,'sleep'):
-            local.collect(d,measure,lambda:None)
+            for i in range(3):
+                local.collect(d,measure,lambda:None)
+                self.assertEqual(d['scroll'],i<2)
         self.assertFalse(d['scroll'])
         self.assertEqual(d['complete_through'],10)
         self.assertTrue(all(r['round']==0 for r in d['runs']))

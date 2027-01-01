@@ -69,3 +69,24 @@ def moved(row):
     start, end, distance = (row.get(k) for k in ('scroll_from_line','scroll_to_line','scroll_distance_lines'))
     return (all(type(n) is int and n > 0 for n in (start,end,distance))
             and start+distance == end)
+
+
+def calibrated(row):
+    return (row['outcome']=='ok' and row.get('hz')==row.get('screen_hz')==120
+            and row.get('refreshes')==600 and row.get('still_share',1)<.02
+            and row.get('draw_misses',600)+row.get('capture_misses',600)<12)
+
+
+def recorder_failed(attempts):
+    misses = {'recorder missed at least 2%', 'control lost at least 2% of pictures',
+              'needs a 120 Hz main screen'}
+    if len(attempts)<9:
+        return False
+    last = attempts[-9:]
+    first = last[0].get('call')
+    if type(first) is not int or first<1 or (len(attempts)>9 and attempts[-10].get('call')==first):
+        return False
+    return all(row.get('call')==first+i//3 and row.get('attempt')==1+i%3 and
+               (row['outcome'] in misses or (fault(row) and row['outcome']!='measurement failed')
+                or (row['outcome']=='ok' and 'refreshes' in row and not calibrated(row)))
+               for i,row in enumerate(last))

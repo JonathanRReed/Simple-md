@@ -227,21 +227,19 @@ def drop_partial(data):
 def calibrate(data, measure, checkpoint):
     attempts = data['calibrations']
     data['calibrated'] = False
+    call = attempts[-1].get('call',0)+1 if attempts else 1
     for attempt in range(3):
         if attempt:
             time.sleep(20)
         control = measure('control', 'small', 'calibrate', 0)
-        attempts.append(control)
-        if (control['outcome'] == 'ok' and control.get('hz') == control.get('screen_hz') == 120
-                and control.get('refreshes') == 600
-                and control.get('still_share', 1) < .02
-                and control.get('draw_misses', 600) + control.get('capture_misses', 600) < 12):
+        attempts.append(dict(control,call=call,attempt=attempt+1))
+        if outcomes.calibrated(control):
             data['calibrated'] = True
             checkpoint()
             return
         checkpoint()
-    if data.get('complete_through', -1) > 0:
-        return  # Keep counted rounds. The next piece starts with a fresh control.
+    if data.get('part')=='scroll' and not outcomes.recorder_failed(attempts):
+        return  # Keep counted rounds until three separate pieces fail their controls.
     data['scroll'] = False
     data['skipped']['scroll'] = dict.fromkeys(data['apps'], 'recorder check failed')
     checkpoint()

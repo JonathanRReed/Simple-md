@@ -184,11 +184,7 @@ def validate(data, name, count, *, announce=True):
     scroll = name == 'scroll'
     rows = data['runs']
     if scroll and not data['scroll']:
-        attempts = data.get('calibrations', [])[-3:]
-        misses = {'recorder missed at least 2%', 'control lost at least 2% of pictures',
-                  'needs a 120 Hz main screen'}
-        if (len(attempts) != 3 or any(a['outcome'] not in misses for a in attempts) or
-                any(r.get('round') != 0 for r in rows) or
+        if (data.get('calibrated') or not outcomes.recorder_failed(data.get('calibrations', [])) or
                 any(data['skipped']['scroll'].get(a) != 'recorder check failed' for a in apps)):
             raise ValueError('Incomplete scrolling after recorder failure')
         if announce:
