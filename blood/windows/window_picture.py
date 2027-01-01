@@ -12,21 +12,23 @@ import window_input as ui
 assert os.environ.get("GITHUB_ACTIONS") == "true"
 exe, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 out.mkdir(parents=True, exist_ok=True)
-NOTE = """# Night ride
+# The note of the launch film, and its picture size.
+NOTE = """# Today
 
-Meet at the **west gate** at dusk.
+Stay in **one piece**.
 
-## Before we leave
+## Before dinner
 
-- [x] Patch the rear tire
-- [x] Charge the lights
-- [ ] Pack the blue pump
+- [x] Water the plant
+- [x] Apologize to the plant
+- [ ] Do not touch the red button
 
-## Route
+## Leftovers
 
-Take the canal path to the mill.
-Ride back through the park.
+Half a pizza.
+Nobody knows where the other half went.
 """
+WIDE, HIGH = 1920, 1200
 
 
 def found(pid):
@@ -50,15 +52,23 @@ for look in ("light", "dark"):
     home = root/"home"
     home.mkdir()
     (home/"config").write_text(f"appearance={look}\nui-motion=off\n")
-    note = root/"Night ride.md"
+    note = root/"Today.md"
     note.write_bytes(NOTE.encode())
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_SCALE="1.5")
     proc = subprocess.Popen([exe, note], env=env)
     try:
         window = found(proc.pid)
         ui.focus(window)
-        ui.gui.SetWindowPos(window, 0, 40, 40, 0, 0, ui.con.SWP_NOSIZE | ui.con.SWP_NOZORDER)
-        ui.resize(window, 1800, 798)
+        ui.gui.SetWindowPos(window, ui.con.HWND_TOPMOST, 0, 0, 0, 0, ui.con.SWP_NOSIZE)
+        # The border and title bar come on top of the page.
+        for _ in range(2):
+            left, top, right, bottom = frame(window)
+            wide, high = ui.size(window)
+            ui.resize(window, wide+WIDE-(right-left), high+HIGH-(bottom-top))
+            time.sleep(1)
+        left, top, _, _ = frame(window)
+        x, y, _, _ = ui.gui.GetWindowRect(window)
+        ui.gui.SetWindowPos(window, ui.con.HWND_TOPMOST, x-left, y-top, 0, 0, ui.con.SWP_NOSIZE)
         time.sleep(3)
         print(look, ui.title(window), ui.size(window), frame(window), flush=True)
         ImageGrab.grab(frame(window)).save(out/f"{look}.png")
