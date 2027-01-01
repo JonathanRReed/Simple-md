@@ -1,0 +1,116 @@
+namespace page
+
+// Keep a heading and formatted paragraphs on both sides of the 64 KiB
+// recovery limit. There is no closing backtick anywhere in this tail.
+priv fn template_tail() -> str {
+    let line="A paragraph of ordinary words. ".repeat(32)
+    let body="$line\n\n".repeat(72)
+    "## North\n\nSee **this** first.\n\n${body}## South\n\nLast.\n"
+}
+
+priv fn after_template(mut p: Page,tree: markdown.Tree,now: text.Content) -> str needs { Shaper } {
+    let suffix=""
+    let started=false
+    for j in 0..p.index.count {
+        let f=p.index.at(j)
+        if f.entry.kind.to_u32()==markdown.HEADING { started=true }
+        if !started { continue }
+        let block=p.lay(tree,now,f)
+        let shown:view Shown=block.laid.shown
+        suffix.push("${f.entry.kind}:${f.entry.len}:${block.laid.height}:${shown.plain(0,shown.here())}")
+        for look in shown.looks { suffix.push(" ${look.to}:${look.bits}:${look.role}") }
+        block.laid.drop()
+    }
+    suffix
+}
+
+test "MDX unfinished template leaves later blocks intact through closing and undo" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host,Even(state) } {
+        for eol in ["\n","\r\n"] {
+            let raw="<X a={\n\n${template_tail()}".replace("\n",eol)
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let before=anew(mut p,tree,doc.text())
+            let suffix=after_template(mut p,tree,doc.text())
+            for step in 0u64..4 {
+                let delta=match step {
+                    0 => doc.replace(6,6,"`")?
+                    1 => doc.replace(7,7,"`} />")?
+                    _ => (doc.undo() ?? { assert false; return }).delta
+                }
+                let (next,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,move next).close()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+                defer full.close()
+                let fresh=new_page(full,doc.text())
+                defer fresh.forget_all()
+                fresh.expand_components()
+                fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+                assert entries(p.index)==entries(fresh.index)
+                let words=anew(mut p,tree,doc.text())
+                assert words==anew(mut fresh,full,doc.text())
+                let heads=0u64
+                for j in 0..p.index.count { if p.index.at(j).entry.kind.to_u32()==markdown.HEADING { heads+=1 } }
+                assert heads==2 && words.contains("See this first.") && words.contains("Last.")
+                assert after_template(mut p,tree,doc.text())==suffix
+                if step==3 { assert before==words }
+            }
+        }
+    }
+}
+
+test "MDX template delimiter edits match a fresh parse and Live layout" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host,Even(state) } {
+        let seed=20261231u64
+        for eol in ["\n","\r\n"] {
+            for form in ["<X a={`hi\n\n* next\n`} />","export const text = `hi\n~~~js\ncode\n~~~`"] {
+                let raw="$form\n\n# South\n\nA **word**.\n\n<Note>End</Note>".replace("\n",eol)
+                let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+                defer doc.close()
+                let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+                defer tree.close()
+                let p=new_page(tree,doc.text())
+                defer p.forget_all()
+                p.expand_components()
+                p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+                let base=raw.find("`")?
+                for _ in 0u64..60 {
+                    let options=["`","a","\\","{","}","/"," ",eol.clone(),""]
+                    let value=options[next_pick(mut seed,options.len())].clone()
+                    let at=std.num.min(base-2+next_pick(mut seed,7),doc.text().len()-1)
+                    let raw=doc.text().bytes(0,doc.text().len())
+                    if at>0 && raw[at-1]==13 && raw[at]==10 { at-=1 }
+                    let size=if at+1<raw.len() && raw[at]==13 && raw[at+1]==10 { 2u64 } else { 1u64 }
+                    let delta=doc.replace(at,if value=="" { at+size } else { at },value)?
+                    let (next,changes)=tree.edited(doc.text(),delta)
+                    std.mem.replace(mut tree,move next).close()
+                    p.edited(tree,doc.text(),delta,changes)
+                    while !p.settle(tree,doc.text()) {}
+                    let d=doc.text().bytes(0,doc.text().len())
+                    let full=markdown.parse(d,tree.options)
+                    defer full.close()
+                    assert tree.fault(d) is .None && tree.component_ranges(d,true)==full.component_ranges(d,true)
+                    let fresh=new_page(full,doc.text())
+                    defer fresh.forget_all()
+                    fresh.expand_components()
+                    fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+                    assert entries(p.index)==entries(fresh.index)
+                    assert anew(mut p,tree,doc.text())==anew(mut fresh,full,doc.text())
+                }
+            }
+        }
+    }
+}
