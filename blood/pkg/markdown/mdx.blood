@@ -31,33 +31,101 @@ priv fn esm_at(d: [u8],i: u64) -> bool {
     peek(d,next)==',' || (next>end && d[next..d.len()].starts_with("from") && is_blank_byte(peek(d,next+4)))
 }
 
-fn js_end(d: [u8],start: u64,esm: bool) -> u64 {
+// An operator alone isn't enough to take the next line of prose. Look
+// for a literal value or another binding, without crossing a blank line.
+priv fn continued_value(source: [u8],start: u64,eol: u64) -> bool {
+    let d=source[0..std.num.min(source.len(),eol+65536)]
+    let end=trim_end(d,start,eol,true)
+    if end==start { return false }
+    let op=d[end-1]
+    if op!='=' && op!=',' && op!='+' { return false }
+    if op=='+' && end>start+1 && d[end-2]=='+' { return false }
+    let at=skip_blanks(d,skip_eol(d,eol))
+    let b=peek(d,at)
+    let i=at
+    if b==34 || b==39 || b==96 {
+        i+=1
+        while i<d.len() && d[i]!=b {
+            if b!=96 && is_eol(d[i]) { return false }
+            if d[i]==92 { i+=1 }
+            i+=1
+        }
+        if i>=d.len() { return false }
+        i+=1
+    } else if b=='{' || b=='[' || b=='(' {
+        // Don't take the first line of a Markdown link or parenthetical.
+        i=skip_blanks(d,at+1)
+        if i==d.len() || !is_eol(d[i]) { return false }
+    } else {
+        i=name_end(d,at)
+        if i==at { return false }
+        if op==',' && peek(d,skip_blanks(d,i))=='=' { return true }
+        if !is_digit(b) && !d[at..i].eq("true") && !d[at..i].eq("false") && !d[at..i].eq("null") { return false }
+    }
+    i=skip_blanks(d,i)
+    if peek(d,i)==';' { i=skip_blanks(d,i+1) }
+    if i==d.len() { return i==source.len() }
+    if d[i]=='+' || d[i]==',' { i=skip_blanks(d,i+1) }
+    i==d.len() || is_eol(d[i]) || d[i..d.len()].starts_with("//")
+}
+
+fn js_end(d: [u8],start: u64,esm: bool,attribute: bool) -> u64 {
     let i = start
     let depth: u64 = 0
     let quote: u8 = 0
+    let elements=0u64
+    let tag=false
+    let layers: Vec<(u64,u64,bool)>=[]
     while i<d.len() {
         let b = d[i]
         i+=1
         if quote!=0 {
-            if b==92 && i<d.len() { i+=1 }
+            if b==92 && i<d.len() { i=if is_eol(d[i]) { skip_eol(d,i) } else { i+1 } }
             else if b==quote { quote = 0 }
-        } else if esm && b==39 && i>1 && is_alpha(d[i-2]) && is_alpha(peek(d,i)) {
-            // An apostrophe between letters in exported JSX text.
+            else if attribute && quote!=96 && is_eol(b) { return 0 }
+        } else if attribute && b=='<' && (peek(d,i)=='>' || is_alpha(peek(d,i)) || peek(d,i)=='/') {
+            tag=true
+            if peek(d,i)=='/' { elements=elements.saturating_sub(1) } else { elements+=1 }
+        } else if b=='>' && tag {
+            if d[i-2]=='/' { elements=elements.saturating_sub(1) }
+            tag=false
+        } else if elements>0 && !tag && b!='{' && b!='}' {
+            // Quoted prose can wrap. A nested {expression} is script again.
+            continue
+        } else if (esm || attribute) && b==39 && i>1 && is_alpha(d[i-2]) && is_alpha(peek(d,i)) {
             continue
         } else if b==34 || b==39 || b==96 { quote = b }
         else if b=='/' && peek(d,i)=='/' {
             while i<d.len() && d[i]!=10 && d[i]!=13 { i+=1 }
+            if esm && depth==0 { return i }
         } else if b=='/' && peek(d,i)=='*' {
             i+=1
             while i+1<d.len() && !(d[i]=='*' && d[i+1]=='/') { i+=1 }
             if i+1>=d.len() { return 0 }
             i+=2
-        } else if b=='{' || b=='[' || b=='(' { depth+=1 }
+        } else if b=='{' || b=='[' || b=='(' {
+            if b=='{' && (elements>0 || tag) {
+                // JSX inside the expression has its own tags and text.
+                if layers.len()>=128 { return 0 }
+                layers.push((depth,elements,tag))
+                elements=0
+                tag=false
+            }
+            depth+=1
+        }
         else if b=='}' || b==']' || b==')' {
             if depth==0 { return 0 }
             depth-=1
+            if !layers.is_empty() && layers[layers.len()-1].0==depth {
+                let (_,outer,inside)=layers.pop() ?? { return 0 }
+                elements=outer
+                tag=inside
+            }
             if !esm && depth==0 { return if b=='}' { i } else { 0 } }
-        } else if esm && (b==10 || b==13) && depth==0 { return i-1 }
+        } else if esm && is_eol(b) && depth==0 {
+            if !continued_value(d,start,i-1) { return i-1 }
+            i=skip_eol(d,i-1)
+        }
     }
     if esm && depth==0 && quote==0 { i } else { 0 }
 }
@@ -70,7 +138,7 @@ pub fn tag_end(d: [u8],at: u64) -> u64 {
         if quote!=0 { if b==quote { quote = 0 } }
         else if b==34 || b==39 { quote = b }
         else if b=='{' {
-            i = js_end(d,i,false)
+            i = js_end(d,i,false,true)
             if i==0 { return 0 }
             continue
         } else if b=='>' { return i+1 }
@@ -82,12 +150,12 @@ pub fn tag_end(d: [u8],at: u64) -> u64 {
 
 fn mdx_token(d: [u8],i: u64) -> (u32,u64) {
     if d[i]=='{' {
-        let end = js_end(d,i,false)
+        let end = js_end(d,i,false,false)
         let a = skip_blanks(d,i+1)
         let comment = peek(d,a)=='/' && (peek(d,a+1)=='*' || peek(d,a+1)=='/')
         return (if comment { MDX_COMMENT } else { MDX_EXPRESSION },end)
     }
-    if d[i]!='<' { return (MDX_ESM,js_end(d,i,true)) }
+    if d[i]!='<' { return (MDX_ESM,js_end(d,i,true,false)) }
     if i+4<=d.len() && d[i..i+4]==std.bytes.of_str("<!--") {
         let j = std.bytes.find(d,i+4,d.len(),std.bytes.of_str("-->"))
         return (MDX_COMMENT,if j<d.len() { j+3 } else { 0 })

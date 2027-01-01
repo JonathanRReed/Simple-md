@@ -214,3 +214,25 @@ test "MDX incremental edits around unfinished exports equal a fresh parse" {
         assert wrong=="" && made>80
     }
 }
+
+test "MDX split declarations continue at operators only for values" {
+    for s in ["export const x =\n  'text';","export const x = 'a' +  \r\n  \"b\"","export const x = 1,\n  y = 2","export const x =\n  `two\nlines`"] {
+        assert js_end(s,0,true,false)==s.len()
+    }
+    for tail in ["\n'not a value'","Keep this text.","# Heading","  \n  42","[link](url)","(Read on.)","`code` is visible","'quote' and prose"] {
+        assert js_end("export const x =\n$tail",0,true,false)==16
+    }
+    assert js_end("export const x = 1 // +\n  'prose'",0,true,false)==23
+}
+
+test "MDX JSX attribute text keeps apostrophes and stray quotes local" {
+    for s in ["<X a={<p>it's fine</p>} />","<X a={[<b>word.\",\n</b>]} />","<X a={\"it's } > \\\"\"} />","<X a={'it\\'s } >'} />","<X a={`it's\n} > \"`} />"] {
+        assert tag_end(s,0)==s.len()
+    }
+    assert tag_end("<X a={'open\n\nLater } />",0)==0
+    assert tag_end("<X a={<p>{'open\n\nLater }</p>} />",0)==0
+    let wrapped="<X a={[<>Example (\"two\nwords\", \"three\").</>, <p>{\"}>\"}</p>]} />"
+    assert tag_end(wrapped,0)==wrapped.len()
+    let nested="<X a={<div>{ok ? <span/> : \"} >\"}</div>} />"
+    assert tag_end(nested,0)==nested.len()
+}

@@ -405,3 +405,16 @@ test "MDX module comments stay in the disclosure only with declarations" {
         assert mdx_section(t,body,Facts.new(),0,t.len) is .None
     }
 }
+
+test "MDX split exports leave prose visible" {
+    let s=page_words("export const title = 'a'\nexport const blurb =\n  \"hidden\";\n\nKept.",false)?
+    assert s.contains("Imports and exports") && !s.contains("hidden") && !s.contains("export const") && s.contains("Kept.")
+    for sep in ["\n","\n\n","\r\n \r\n"] {
+        assert page_words("export const x =${sep}Keep these words.",false)?.contains("Keep these words.")
+    }
+}
+
+test "MDX quoted prose outside attributes stays visible across paragraphs" {
+    let raw="<Box>{\n  <p>We won't leave\nuntil it's over.</p>\n\n}</Box>"
+    assert page_words(raw,false)?.contains("We won't leave")
+}

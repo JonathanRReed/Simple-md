@@ -50,7 +50,7 @@ priv fn tag_syntax(mut r: MdxRange,d: [u8],at: u64) {
         if b==34 || b==39 {
             i = std.bytes.find_byte(d,i+1,d.len(),b)+1
         } else if b=='{' {
-            let end = js_end(d,i,false)
+            let end = js_end(d,i,false,true)
             if end==0 { break }
             r.syntax.push(MdxMark { kind:"expression",start:i,end })
             i = end

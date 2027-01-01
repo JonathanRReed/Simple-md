@@ -510,8 +510,7 @@ priv fn tab_items(d: [u8]) -> Vec<str> {
     labels
 }
 
-/// A quoted JavaScript string ends on its own line. One that doesn't is an
-/// apostrophe in markup or prose, and the scanner's range runs past its end.
+/// A backtick in JSX text can pair with one in a later paragraph.
 priv fn torn_string(d: [u8],from: u64,to: u64,tag: bool) -> bool {
     let i=from
     let quote=0u8
@@ -524,13 +523,18 @@ priv fn torn_string(d: [u8],from: u64,to: u64,tag: bool) -> bool {
         let script=!tag || depth>0
         i+=1
         if quote!=0 {
-            if b==92 && script { i+=1 }
+            if b==92 && script {
+                if i+1<to && d[i]==13 && d[i+1]==10 { i+=1 }
+                i+=1
+            }
             else if b==quote { quote=0 }
-            // A stray backtick in JSX text can pair with one in a
-            // later paragraph. Keep real multiline templates intact.
             else if quote==96 && markup && b=='<' && i<to && d[i]=='/' { crossed_tag=true }
-            else if script && (quote!=96 || crossed_tag) && (b==10 || b==13) { return true }
-        } else if esm && markup && b==39 && i>1 && i<to && d[i-2]>='A' && d[i-2]<='z' && d[i]>='A' && d[i]<='z' { continue }
+            else if script && (quote!=96 || crossed_tag) && (b==10 || b==13) {
+                if !tag || quote==96 { return true }
+                // js_end already rejected unterminated script strings.
+                quote=0
+            }
+        } else if ((tag && script) || (esm && markup)) && b==39 && i>1 && i<to && letter(d[i-2]) && letter(d[i]) { continue }
         else if b==34 || b==39 || (b==96 && script) { quote=b; crossed_tag=false }
         else if script && b=='/' && i<to && d[i]=='/' { while i<to && d[i]!=10 && d[i]!=13 { i+=1 } }
         else if script && b=='/' && i<to && d[i]=='*' { i=std.num.min(std.bytes.find(d,i+1,to,"*/")+2,to) }
