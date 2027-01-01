@@ -921,6 +921,14 @@ fn Components.enclosing(c: Components,at: u64) -> Vec<Frame> {
     out
 }
 
+priv fn module_comment(d: [u8]) -> bool {
+    if std.bytes.find_byte2(d,0,d.len(),10,13)<d.len() { return false }
+    if d.starts_with("<!--") { return d.ends_with("-->") }
+    if !d.starts_with("{/*") { return false }
+    let end=std.bytes.find(d,3,d.len(),"*/")
+    end+2<d.len() && trimmed(d[end+2..d.len()]).eq("}")
+}
+
 fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> Option<Shown> {
     let info: view Components = facts.components
     let problem = info.problem!="" && info.at>=from && info.at<to
@@ -964,16 +972,31 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
         return .Some(move out)
     }
-    if (info.expand && info.compact) || !(src.starts_with("import ") || src.starts_with("export ")) { return .None }
+    if (info.expand && info.compact) || !(src.starts_with("import ") || src.starts_with("export ") ||
+        src.starts_with("<!--") || src.starts_with("{/*")) { return .None }
     for frame in tree.open_at(from) { if frame.kind==markdown.LIST || frame.kind==markdown.QUOTE { return .None } }
     let esm = false
     let only = true
     // The index can include the prefix of the next list in this slice.
     // Only inspect the paragraph containing the module statement.
     let stop=to
+    let comment=from
     tree.tokens(from,to) { t =>
         if t.from>=stop || t.kind==markdown.BLANK { return }
         if t.kind==markdown.PARA_END && t.from>from { stop=t.from; return }
+        if t.from<from || t.to>to { only=false; return }
+        let a=t.from-from
+        if t.kind==markdown.MDX_COMMENT && module_comment(src[a..t.to-from]) { return }
+        // A JS line comment is ordinary Markdown until a declaration
+        // establishes the context. Its contents can span several tokens.
+        if esm && t.kind==markdown.TEXT && t.from>=comment && src[a..src.len()].starts_with("//") {
+            let line=a
+            while line>0 && (src[line-1]==32 || src[line-1]==9) { line-=1 }
+            if line>0 && (src[line-1]==10 || src[line-1]==13) {
+                comment=from+std.bytes.find_byte2(src,a,src.len(),10,13)
+            }
+        }
+        if t.from<comment && t.to<=comment { return }
         if t.kind==markdown.MDX_ESM { esm = true }
         else if t.kind<128 && t.kind!=markdown.PREFIX && t.kind!=markdown.SPACE && t.kind!=markdown.HARD_BREAK &&
             t.kind!=markdown.SOFT_BREAK && t.kind!=markdown.LINE_END { only = false }

@@ -388,3 +388,20 @@ test "component math leaves the following expression and final component at thei
         assert card.source_of(card.place_of(pos),false)==pos
     }
 }
+
+test "MDX module comments stay in the disclosure only with declarations" {
+    let line="import A from 'a'\n"
+    for body in ["<!-- note -->\n$line","{/* note */}\n$line","${line}// note\n${line}// last\n"] {
+        let t=markdown.parse(body,markdown.Options.for_path("a.mdx"))
+        defer t.close()
+        let f=Facts.new()
+        f.flipped.push(0)
+        let s=mdx_section(t,body,f,0,t.len) ?? { assert false; return }
+        assert s.pieces.len()==2 && s.plain(s.pieces[1].from,s.pieces[1].to)==body
+    }
+    for body in ["// note","// note\n$line","${line}Words // note","${line}// note\nWords","<!-- note -->\n${line}Prose","${line}<Box />","${line}{value}","${line}{/* note */ value}"] {
+        let t=markdown.parse(body,markdown.Options.for_path("a.mdx"))
+        defer t.close()
+        assert mdx_section(t,body,Facts.new(),0,t.len) is .None
+    }
+}
