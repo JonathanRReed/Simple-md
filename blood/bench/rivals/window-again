@@ -20,14 +20,24 @@ once() {
     echo "$1 $2: $(head -1 "$TIMES/result") in $(($(date +%s)-began)) s, load $(sysctl -n vm.loadavg)"
     grep -h '^END' "$TIMES"/*.txt | sed 's/^/    /'
 }
-for n in $(seq 10); do
-    once plain "$n"
-    [ "$n" -gt 3 ] || once steps "$n"
-done
-pids=()
-for _ in $(seq $(($(sysctl -n hw.ncpu)*2))); do yes > /dev/null & pids+=($!); done
-for n in $(seq 3); do once busy "$n"; done
-kill "${pids[@]}"
+# HEAVY in the trigger file: only the check as it is, slower each time, until the limit cuts it off or something else breaks.
+loaded() {  # NAME TIMES PROGRAMS: the check while that many other programs want every core
+    local pids=()
+    for _ in $(seq $(($(sysctl -n hw.ncpu)*$3))); do yes > /dev/null & pids+=($!); done
+    for n in $(seq "$2"); do once "$1" "$n"; done
+    kill "${pids[@]}"; wait "${pids[@]}" 2>/dev/null
+}
+if grep -q HEAVY "$here/WINDOW"; then
+    once plain 1
+    loaded busy6 5 6; loaded busy12 5 12; loaded busy24 5 24
+    once plain 2
+else
+    for n in $(seq 10); do
+        once plain "$n"
+        [ "$n" -gt 3 ] || once steps "$n"
+    done
+    loaded busy 3 2
+fi
 sleep 20  # macOS writes a crash report a little later
 mkdir -p "$out/crashes"; cp "$reports"/*implemd* "$out/crashes/" 2>/dev/null
 echo "crash reports: $(ls "$out/crashes" | wc -l | tr -d ' ')"
