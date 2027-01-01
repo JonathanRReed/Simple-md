@@ -106,6 +106,9 @@ def prepare_local(directory, artifact, rehearsal=False):
     save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps, diary=film))
 
 
+# macOS writes an app's recent list and settings up to a few seconds after the app is gone.
+LATE = 8_000_000_000
+
 class Pause(Exception):
     pass
 
@@ -370,7 +373,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         def record(row):
             nonlocal interval
             if base in homes.IDS and 'app_start_ns' in row and 'app_end_ns' in row:
-                interval = [row['app_start_ns'], row['app_end_ns']]
+                interval = [row['app_start_ns'], row['app_end_ns']+LATE]
                 launches.setdefault(base, []).append(interval)
                 data['attempted'] = sorted(set(data.get('attempted', [])) | {base})
 

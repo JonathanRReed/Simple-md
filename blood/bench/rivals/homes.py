@@ -53,7 +53,8 @@ class Kept:
             for name in wrong:
                 if interval is not None:
                     path = self.home/name
-                    if (not interval or name not in roots(app) or path.resolve() != path
+                    # Every app writes to the list of recent documents.
+                    if (not interval or name not in [RECENT_ALL, *roots(app)] or path.resolve() != path
                             or not path.is_file() or path.stat().st_nlink != 1
                             or not during(path.stat().st_mtime_ns, [interval])):
                         continue
@@ -193,8 +194,8 @@ def state(home):
     result['shared'] = {}
     shared = home/RECENT_ALL
     if shared.exists() or shared.is_symlink():
-        item = shared.lstat()
-        result['shared'][RECENT_ALL] = ['name',item.st_size,item.st_mtime_ns,item.st_ino]
+        # By content: a list that was put back is a new file.
+        result['shared'][RECENT_ALL] = ['name', verify(shared) if shared.is_file() and not shared.is_symlink() else 'not a file']
     result['defaults'] = {}
     with tempfile.TemporaryDirectory() as folder:
         for ext in ('md', 'markdown', 'mdx'):

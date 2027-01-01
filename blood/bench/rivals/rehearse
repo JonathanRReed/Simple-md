@@ -56,7 +56,7 @@ for app in d['apps']:
     assert sum(key[2] == app for key in d['order'][4::4]) == 5
 assert d['pieces'] and all(set(p['launches']) <= set(d['apps']) for p in d['pieces'])
 for row in d['runs']:
-    assert any([row['app_start_ns'],row['app_end_ns']] in p['launches'].get(row['app'],[]) for p in d['pieces'])
+    assert any(a == row['app_start_ns'] and b > row['app_end_ns'] for p in d['pieces'] for a, b in p['launches'].get(row['app'],[]))
     assert row['load_before'] == row['load'] and 'load_after' in row
     if row['mode'] == 'word':
         assert row['earliest_ms'] == (row['previous_picture_ms'] if row['previous_picture_ms'] is not None else row['window_ms'])

@@ -1,4 +1,5 @@
 """Synthetic profiles and process doubles only. No screen, real home or downloads."""
+import os
 from pathlib import Path
 import plistlib
 import subprocess
@@ -259,6 +260,22 @@ class Local(unittest.TestCase):
             self.assertTrue(old.exists() and late.exists())
             self.assertFalse(new.exists())
             self.assertTrue(folder.exists())
+
+    def test_late_writes_are_put_back(self):
+        # macOS writes the recent lists shortly after the app is gone. Later writes are the owner's.
+        for late, back in ((3, True), (20, False)):
+            for name in (homes.RECENT_ALL, homes.RECENT+'com.zettlr.app.sfl4'):
+                with tempfile.TemporaryDirectory() as tmp:
+                    home = Path(tmp).resolve()/'home'
+                    path = home/name
+                    path.parent.mkdir(parents=True)
+                    path.write_text('before')
+                    kept = homes.Kept(home, home.parent/'copy')
+                    end = time.time_ns()-int(30e9)
+                    path.write_text('late')
+                    os.utime(path, ns=(end+late*10**9,)*2)
+                    _, left = kept.restore(0, app='zettlr', interval=[end-10**9, end+local.LATE])
+                    self.assertEqual((path.read_text() == 'before', left), (back, [] if back else [name]))
 
     def test_piece_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
