@@ -211,9 +211,9 @@ def summarize(data):
     return result
 
 
-def running():
+def running(apps=None):
     """Another copy of one of the apps, started by the person at this Mac."""
-    names = [f'/{lib.SOURCE[a]}/Contents/MacOS/' for a in homes.IDS if a not in ('ours', 'release')]
+    names = [f'/{lib.SOURCE[a]}/Contents/MacOS/' for a in apps or [a for a in homes.IDS if a not in ('ours', 'release')]]
     paths = subprocess.check_output(['ps', '-axo', 'comm='], text=True, errors='replace').splitlines()
     return [n for n in names if any(n in p and not p.startswith(lib.RUN+'/') for p in paths)]
 
@@ -237,8 +237,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
             raise SystemExit('The diary needs ten rounds')
         film = ready['diary']
         text, diary_digest = diary.read(directory/'diary.md', film['sha256'])
-        if any(before['private'][k] != v for k, v in homes.simplemd_trees(Path.home()).items()):
-            raise SystemExit('SimpleMD profile changed since preparation')
+        owner = homes.simplemd_trees(Path.home())
     if not (is_diary and film['rehearsal']) and any('error' not in apps[a] for a in ('ours', 'ours-source')):
         path = Path(lib.bundle('ours'))
         supplied = prepare.check_bundle('ours', shipping, apps['ours']['version'])
@@ -373,7 +372,9 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         time.sleep(3)
         _, left = kept.restore()
         current = compare(directory, before)
-        if is_diary and (left or unexpected(before, current)):
+        # While the installed SimpleMD is open, it writes there itself.
+        foreign = is_diary and not running(['release']) and homes.simplemd_trees(Path.home()) != owner
+        if is_diary and (left or foreign or unexpected(before, current)):
             data.update(outcome='not complete', summary={})
             save(result, data)
             raise SystemExit('Diary set not complete. Review the home folder changes.')

@@ -68,11 +68,9 @@ def changeable(home):
     return {n for n in names if (home/n).is_file() and not (home/n).is_symlink()}
 
 
-def tree(path):
+def tree(path, failed=None):
     """Names, sizes and times below a private folder, as one hash. Nothing in it is opened."""
     lines = []
-    def failed(error):
-        raise error
     for folder, dirs, files in os.walk(path, onerror=failed):
         for name in dirs+files:
             s = os.lstat(os.path.join(folder, name))
@@ -81,6 +79,9 @@ def tree(path):
 
 
 def simplemd_trees(home):
+    """The installed SimpleMD's two folders, for one piece of the diary set. Its owner may use the app between pieces."""
+    def failed(error):
+        raise error
     result = {}
     for name in ('.config/simplemd', 'Library/Application Support/SimpleMD'):
         path = home/name
@@ -93,7 +94,7 @@ def simplemd_trees(home):
             continue
         if not stat.S_ISDIR(s.st_mode):
             raise ValueError('Expected a SimpleMD profile directory')
-        result[name] = [s.st_size, s.st_mtime_ns, tree(path)]
+        result[name] = [s.st_size, s.st_mtime_ns, tree(path, failed)]
     return result
 
 
@@ -183,7 +184,6 @@ def state(home):
             if ident.lower() in line.lower() or SOURCE[app].lower() in line.lower():
                 result[app]['plugin '+line.strip()] = ['plugin']
     result['private'] = {n: tree(home/n) for n in ('.vscode', 'Library/Application Support/obsidian') if (home/n).is_dir()}
-    result['private'].update(simplemd_trees(home))
     result['defaults'] = {}
     with tempfile.TemporaryDirectory() as folder:
         for ext in ('md', 'markdown', 'mdx'):

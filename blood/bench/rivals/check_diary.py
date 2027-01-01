@@ -115,10 +115,10 @@ class Diary(unittest.TestCase):
         for obj in (lib, rounds, local.prepare):
             mock(obj, 'RUN')
         mock(rounds, 'machine', return_value=dict(boot='session'))
-        mock(local, 'running', return_value=[])
+        running = mock(local, 'running', return_value=[])
         quiet = mock(local, 'quiet')
         mock(homes, 'state', return_value=dict(private={}))
-        mock(homes, 'simplemd_trees', return_value={})
+        trees = mock(homes, 'simplemd_trees', return_value={})
         kept = mock(homes, 'Kept')
         mock(local.time, 'sleep')
         mock(local.signal, 'signal')
@@ -179,6 +179,17 @@ class Diary(unittest.TestCase):
             self.assertEqual({c.args[0] for c in withdraw.call_args_list}, {path, blood})
             self.assertIn('auto-update = false', (root/'compare/kept-diary/h/data/config').read_text())
             self.assertEqual(rounds.WORD, lib.WORD)
+            # A change in the installed app's folders is its own while it is open, and ours otherwise.
+            running.side_effect = lambda apps=None: apps == ['release']
+            trees.side_effect = [{}, {'changed': 1}]
+            local.run(root, blood, 60, root/'copies', part='diary')
+            self.assertTrue(diary.complete(local.load(root/'local.json')))
+            running.side_effect = None
+            trees.side_effect = [{}, {'changed': 1}]
+            with self.assertRaises(SystemExit):
+                local.run(root, blood, 60, root/'copies', part='diary')
+            self.assertFalse(diary.complete(local.load(root/'local.json')))
+            trees.side_effect = None
 
             # The hosted rehearsal has no real app metadata. Stop during
             # round four and let the runner recover its on-disk checkpoint.
@@ -274,9 +285,9 @@ if __name__ == '__main__':
                 path = home/name/'nested/file'
                 path.parent.mkdir(parents=True)
                 path.touch()
-                before = {'private': homes.simplemd_trees(home)}
+                before = homes.simplemd_trees(home)
                 path.rename(path.with_name('changed'))
-                self.assertTrue(local.unexpected(before, {'private': homes.simplemd_trees(home)}))
+                self.assertNotEqual(before, homes.simplemd_trees(home))
 
 
 if __name__ == '__main__':
