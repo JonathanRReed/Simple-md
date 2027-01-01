@@ -387,6 +387,13 @@ def table(result):
     return '\n'.join(lines) + '\n'
 
 
+def repeated(data):
+    """Starts thrown away because the recorder or the process list failed, named so nobody has to take our word."""
+    tries = [*data.get('failed_tries', []), *(r for batch in data.get('stopped_tries', []) for r in batch)]
+    return [f"Repeated start\t{data['apps'][r['app']]['name']}\tround {r['round']}\t{r['kind']}\t{r['mode']}\t{r.get('why') or r['outcome']}"
+            for r in tries]
+
+
 def diary_table(data):
     title = 'Plant diary for the film (5,000,000 bytes, separate from the scorecard)'
     if data.get('rehearsal'):
@@ -405,7 +412,7 @@ def diary_table(data):
         stats = summary(data, 'diary', app)
         values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) for k in ('word_ms', 'memory_mb')]
         lines.append('\t'.join([info['name'], info['version'], *values,*details(stats)]))
-    return '\n'.join(lines) + '\n'
+    return '\n'.join([*lines, *repeated(data)]) + '\n'
 
 
 def local_table(data):
@@ -437,7 +444,7 @@ def local_table(data):
             info = data['apps'][app]
             lines.append('\t'.join([info['name'],info.get('version','-'),kind,*(str(info.get(k,'-')) for k in SIZES),*values,
                                     ', '.join(map(str,counts)) or '-',*details(stats),reason]))
-    return '\n'.join(lines)+'\n'
+    return '\n'.join([*lines, *repeated(data)])+'\n'
 
 
 def save(pair, dest):

@@ -89,6 +89,7 @@ class Diary(unittest.TestCase):
         self.assertEqual(sum(r['app']=='compare' for r in data['runs']),22)
         steps.validate(data,'diary',10)
         self.assertIn('no result',report.diary_table(data))
+        self.assertEqual(report.diary_table(data).count('recorder did not start'),4)
         data['failed_tries'].clear()
         with self.assertRaises(ValueError):
             steps.validate(data,'diary',10)
