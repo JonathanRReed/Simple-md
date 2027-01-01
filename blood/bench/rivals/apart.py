@@ -5,6 +5,7 @@ import plistlib
 import re
 import secrets
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -151,6 +152,30 @@ class Trace:
         self.paths.difference_update(('.apart-start.plist', '.apart-end.plist'))
 
 
+# Background reads of seeded files by macOS do not establish app access.
+SERVICES = {
+    'mds':'Spotlight indexing', 'mds_stores':'Spotlight indexing',
+    'mdworker':'Spotlight indexing', 'mdworker_shared':'Spotlight indexing',
+    'lsd':'Launch Services registration', 'cfprefsd':'preferences service',
+    'sharedfilelistd':'recent documents service', 'pkd':'plug-in registration',
+}
+
+
+def executables(bundle):
+    """Short-lived helpers may have exited before either process census."""
+    names = set()
+    if bundle.is_symlink():
+        raise ValueError('Indirect app bundle')
+    def failed(error):
+        raise error
+    for parent, _, files in os.walk(bundle, onerror=failed):
+        for name in files:
+            mode = (Path(parent)/name).lstat().st_mode
+            if stat.S_ISREG(mode) and mode & 0o111:
+                names.add(name)
+    return names
+
+
 def inspect(app, home, roots, text):
     copies = Path(lib.RUN, 'copies')
     kept = homes.Kept(home, copies/f'{app}-{len(list(copies.glob(app+"-*")))}')  # a second look gets its own folder
@@ -173,15 +198,17 @@ def inspect(app, home, roots, text):
     time.sleep(10)
     late = kept.wrong()
     paths = trace.paths
-    programs = set(row.get('programs', [])) | set(second.get('programs', []))
+    programs = executables(Path(lib.bundle(app))) | set(row.get('programs', [])) | set(second.get('programs', []))
     # fs_usage may truncate the executable name, including in the middle of a helper's name.
-    by_app, unproven = set(), set()
+    by_app, unproven, services = set(), set(), {}
     for path in paths:
         for process in trace.processes[path]:
-            if not process or not programs:
-                unproven.add(path)
-            elif any(program.startswith(process) for program in programs):
+            if process and any(program.startswith(process) for program in programs):
                 by_app.add(path)
+            elif process in SERVICES:
+                services[process] = SERVICES[process]
+            else:
+                unproven.add(path)
     for path in row.pop('outside', []) + second.pop('outside', []):
         if path.startswith(str(home)+'/'):
             name = os.path.relpath(path, home)
@@ -204,7 +231,7 @@ def inspect(app, home, roots, text):
     if row.get('covered'):
         row['outcome'] = 'covered window'
     return dict(row, second_start=second['outcome'], put_back=put_back, not_put_back=left, changed_later=late, traced=trace.traced, picture=picture.is_file(), opened=sorted(paths),
-                processes={p:sorted(who or '' for who in trace.processes[p]) for p in sorted(trace.processes) if p in paths},
+                services=services, processes={p:sorted(who or '' for who in trace.processes[p]) for p in sorted(trace.processes) if p in paths},
                 opened_by_app=sorted(by_app), unproven=sorted(unproven),
                 opened_data=sorted(x for x in by_app if data(x)), home_changes=changes,
                 changed=sorted(x for x in changes if data(x)))

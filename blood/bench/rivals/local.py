@@ -67,7 +67,8 @@ def unpack(directory, artifact, app, info):
 def unsafe_proof(home, check, back):
     owners = homes.owner_roots(home, back)
     # A listing of the root itself does not establish that a file in it was read.
-    if any(n.casefold().startswith(root.casefold()+'/') for n in check.get('opened_by_app', [])
+    if any(n.rstrip('/').casefold().startswith(root.casefold()+'/')
+           for field in ('opened_by_app','unproven') for n in check.get(field, [])
            for root in owners):
         return True
     return any(homes.in_tree(n, owners) or ((home/n).exists() and n not in back and not homes.in_tree(n, homes.LEFT))
@@ -112,7 +113,7 @@ def prepare_local(directory, artifact, rehearsal=False):
             info.setdefault('error', 'base app did not pass preparation')
         if info.get('error'):
             print(app, info['error'])
-    checks = {app:{k:proof.get(k,[]) for k in ('opened_by_app','opened_data','unproven','changed')}
+    checks = {app:{k:proof.get(k,[]) for k in ('opened_by_app','opened_data','unproven','changed','services')}
               for app,proof in report['checks'].items()}
     save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps, diary=film, checks=checks,
                                      owners=sorted(homes.owner_roots(home, back))))

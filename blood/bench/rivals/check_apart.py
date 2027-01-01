@@ -64,12 +64,17 @@ class Apart(unittest.TestCase):
             reader = trace.return_value.__enter__.return_value
             other = 'Library/Application Support/obsidian/owner'
             unproven = other+'2'
-            reader.traced, reader.paths = True, {sample,other,unproven}
-            reader.processes = {sample:{'Code Helper (Re'},other:{'mdworker'},unproven:{None}}
+            helper = Path(lib.bundle('vscode'))/'Contents/Frameworks/Brief Helper'
+            helper.parent.mkdir(parents=True)
+            helper.touch(mode=0o755)
+            brief = '.vscode/brief'
+            reader.traced, reader.paths = True, {sample,other,unproven,brief}
+            reader.processes = {sample:{'Code Helper (Re'},other:{'mdworker','lsd','sharedfilelistd'},unproven:{None,'unknown'},brief:{'Brief Hel'}}
             result = apart.inspect('vscode', home, roots, 'small')
             self.assertEqual(result['changed'], [sample])
             self.assertEqual(result['home_changes']['other'], 'new')
-            self.assertEqual(result['opened_data'], [sample, 'Library/Preferences/md.obsidian.plist'])
+            self.assertIn('mdworker',result['services'])
+            self.assertEqual(result['opened_data'], [brief,sample, 'Library/Preferences/md.obsidian.plist'])
             self.assertEqual(result['opened_by_app'],result['opened_data'])
             self.assertEqual(result['unproven'],[unproven])
             self.assertIn(other,result['opened'])
@@ -105,7 +110,7 @@ class Apart(unittest.TestCase):
                 self.assertNotIn('error', ready['zettlr'])
                 self.assertNotIn('error', ready['ours'])
                 self.assertIn('error', ready['markedit'])
-                self.assertNotIn('error', ready['macdown'])
+                self.assertIn('error', ready['macdown'])
                 found = local.load(root/'new/ready.json')['checks']
                 self.assertEqual(found['macdown']['unproven'],[code+'/other'])
                 self.assertEqual(found['markedit']['opened_by_app'],[code+'/User/x'])
