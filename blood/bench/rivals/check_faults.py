@@ -1,6 +1,10 @@
 """Generated rows and temporary folders only."""
 from pathlib import Path
-import plistlib
+import itertools
+import shutil
+import statistics
+import subprocess
+import sys
 import random
 import tempfile
 import time
@@ -236,68 +240,223 @@ class Faults(unittest.TestCase):
             steps.summary(root)
             self.assertEqual(set(steps.verify(root,final=True)),set(steps.SETS))
 
+    def test_safety_stop(self):
+        for reason in ('dialog','system prompt','opened private file'):
+            d = data()
+            def measure(a,k,m,after):
+                if a=='ours' and k=='five' and m=='memory' and d['complete_through']==9:
+                    return dict(outcome=reason)
+                return value()
+            local.collect(d,measure,lambda:None)
+            steps.validate(d,'open-2',10,announce=False)
+            stats = local.summarize(d)
+            self.assertIn('word_ms',stats['five']['ours'])
+            self.assertNotIn('memory_mb',stats['five']['ours'])
+            self.assertIn('memory_mb',stats['small']['ours'])
+
+    def test_order_by_measurement(self):
+        for scroll in (True,False):
+            d = data(scroll)
+            failed = 'scroll' if scroll else 'word'
+            def measure(a,k,m,after):
+                if a=='ours' and k=='five' and m==failed:
+                    return dict(outcome='wheel schedule missed' if scroll else 'no word')
+                return value()
+            local.collect(d,measure,lambda:None)
+            order = [key for key in d['order'] if key[0] and key[1]=='five']
+            self.assertFalse(any(a=='ours' and m==failed for _,_,a,m in order))
+            for mode in set(key[-1] for key in order):
+                apps = [a for a in d['apps'] if a!='ours' or mode!=failed]
+                for n in range(1,11):
+                    self.assertEqual([a for i,_,a,m in order if i==n and m==mode],local.rounds.order(apps,n,1))
+            steps.validate(d,'scroll' if scroll else 'open-2',10,announce=False)
+
+    def test_one_vs_view(self):
+        for missing in ('vscode','vscode-source'):
+            for ours in (100,400):
+                with self.subTest(missing=missing,ours=ours):
+                    d = data()
+                    d['apps'] = data(True)['apps']
+                    del d['apps']['macdown']
+                    d['skipped']['typing'] = dict.fromkeys(d['apps'],'not part of this set')
+                    def measure(a,k,m,after):
+                        if a==missing and m=='word':
+                            return dict(outcome='no word')
+                        return value(ours if a=='ours' else 200)
+                    local.collect(d,measure,lambda:None)
+                    steps.validate(d,'open-1',10,announce=False)
+                    d['summary']=local.summarize(d)
+                    row = next(r for r in report.score([d])['verdicts'] if r['view']=='ours' and r['app']=='vscode'
+                               and r['metric']=='word_ms' and r['kind']=='small')
+                    self.assertEqual(row['verdict'],'loss' if ours==400 else 'no result')
+
+    def test_shared_losses(self):
+        for at in (3,4,10):
+            for ours in (100,400):
+                d = data()
+                def measure(a,k,m,after):
+                    if a=='macdown' and k=='small' and m=='word' and d['complete_through']==at-1:
+                        return dict(outcome='window changed')
+                    return value(ours if a=='ours' else 200)
+                local.collect(d,measure,lambda:None)
+                steps.validate(d,'open-2',10,announce=False)
+                d['summary']=local.summarize(d)
+                self.assertIn('memory_mb', d['summary']['small']['macdown'])
+                verdict = next(r for r in report.score([d])['verdicts'] if r['view']=='ours'
+                               and r['metric']=='word_ms' and r['kind']=='small')
+                loss = at>=4 and ours==400
+                self.assertEqual(verdict['verdict'],'loss' if loss else 'no result')
+                self.assertIn('window changed',verdict['reason'])
+                self.assertIn(str(ours),verdict['reason'])
+                self.assertIn('200',verdict['reason'])
+                if loss: self.assertIn(f'loss (from {at-1} rounds)',report.local_table(d))
+
     def test_randomized(self):
         seed = 172903
         rng = random.Random(seed)
-        for case in range(2400):
-            scroll = case%4==0
-            apps = list(data(scroll)['apps'])
-            kind = 'five' if scroll else rng.choice(['five','small'])
-            mode = 'scroll' if scroll else rng.choice(['word','memory'])
-            target = rng.choice(apps)
-            at = rng.randrange(11)
-            failure = rng.choice(['after','once','twice','three','app'])
-            if failure=='app' and not scroll:
-                target = 'macdown'
-            stop = rng.randrange(1,80)
-            base = {a:rng.randint(50,400) for a in apps}
-            jitter = [rng.randint(-30,30) for _ in range(11)]
-            def simulate(inject):
-                d = data(scroll)
-                calls = 0
-                retries = {'once':1,'twice':2,'three':3}.get(failure,0)
-                def start(a,k,m,after):
-                    nonlocal calls,retries
-                    calls += 1
-                    if inject and calls==stop:
-                        raise local.Pause('time limit')
-                    n = d['complete_through']+1
-                    row = value(base[a]+jitter[n])
-                    if inject and (a,k,m,n)==(target,kind,mode,at):
-                        if failure=='after':
-                            row.update(outcome='incomplete process list')
-                        elif failure=='app':
-                            return dict(outcome='not scrolled',why='same line') if scroll else dict(outcome='no word')
-                        elif retries:
-                            retries -= 1
-                            return dict(outcome='capture timeout')
-                    return row
-                for _ in range(3):
+        cells = [('small','word'),('small','memory'),('five','word'),('five','memory'),('five','scroll')]
+        targets = ['ours','ours-source','macdown','vscode','vscode-source']
+        failures = ['before','during','three','capture timeout','incomplete process list','no word',
+                    'heading missing after footprint','editor lost focus','window changed','covered',
+                    'dialog','system prompt','opened private file']
+        cases = list(itertools.product(cells,targets,range(11),failures))
+        rng.shuffle(cases)
+        # Fast, deterministic counterexamples for the mutation checks below.
+        cases[:0] = [(cells[0],'ours',1,'capture timeout'),(cells[0],'ours',1,'incomplete process list'),
+                     (cells[0],'macdown',5,'window changed'),(cells[0],'vscode-source',0,'no word')]
+        for case,((kind,mode),target,at,failure) in enumerate(cases):
+            scroll = mode=='scroll'
+            d = data(scroll)
+            name = 'scroll' if scroll else 'open-2'
+            if not scroll and target.startswith('vscode'):
+                name = 'open-1'
+                d['apps'] = data(True)['apps']
+                del d['apps']['macdown']
+                d['skipped']['typing'] = dict.fromkeys(d['apps'],'not part of this set')
+            base = {a:rng.choice([80,180,300,420]) for a in d['apps']}
+            jitter = [rng.randint(-10,10) for _ in range(11)]
+            repeat = rng.choice([1,590]) if scroll else rng.choice([1,3000])
+            if case<4:
+                base.update(ours=400,macdown=100,vscode=100)
+                jitter = [0]*11
+                repeat = 100
+            def truth(a,n):
+                if case<2 and a=='ours' and n==at:
+                    return 1500
+                return base[a]+jitter[n]
+            stop = rng.randrange(1,65)
+            retries = {'before':1,'during':2,'three':3}.get(failure,0)
+            safety = failure in ('dialog','system prompt','opened private file')
+            terminal = failure not in ('before','during','capture timeout','incomplete process list')
+            calls = attempt = 0
+            def start(a,k,m,after):
+                nonlocal calls,attempt
+                calls += 1
+                if calls==stop:
+                    raise local.Pause('time limit')
+                n = d['complete_through']+1
+                if (a,k,m,n)!=(target,kind,mode,at):
+                    return value(truth(a,n))
+                attempt += 1
+                if attempt<=retries:
+                    return dict(outcome='recorder did not start' if failure=='before' else
+                                'wheel schedule missed' if scroll else 'capture timeout')
+                if attempt>1:
+                    return value(repeat)
+                if not terminal:
+                    return dict(value(truth(a,n)),outcome=failure)
+                if failure=='covered':
+                    return dict(outcome='ok',covered=True)
+                if failure=='heading missing after footprint':
+                    return dict(outcome='no word',why=failure)
+                return dict(outcome=failure)
+
+            try:
+                for _ in range(2):
                     try:
                         local.collect(d,start,lambda:None)
+                        break
                     except local.Pause as error:
-                        retries = {"once":1,"twice":2,"three":3}.get(failure,0)
                         self.assertEqual(str(error),'time limit')
-                        continue
-                    break
+                        if d['complete_through']<at:
+                            attempt = 0
                 self.assertEqual(d['complete_through'],10)
-                steps.validate(d,'scroll' if scroll else 'open-2',10,announce=False)
+                # Reconstruct the expected observations without consulting the collector's
+                # exclusions. A new value on an unnecessary repeat must fail even on ties.
+                observations = {}
+                for row in d['runs']:
+                    n,k,a,m = outcomes.key(row)
+                    hit = (a,k,m,n)==(target,kind,mode,at)
+                    if hit and terminal:
+                        self.assertTrue(row['outcome']!='ok' or row.get('covered'))
+                        continue
+                    expected = repeat if hit and retries else truth(a,n)
+                    self.assertEqual(row['word_ms'],expected,'replaced measured value')
+                    if n:
+                        observations.setdefault((a,k,m),{})[n] = expected
+                for a in d['apps']:
+                    for k,m in (cells[-1:] if scroll else cells[:-1]):
+                        count = len(observations.get((a,k,m),{}))
+                        if a==target and (k,m)==(kind,mode) and terminal:
+                            self.assertEqual(count,max(0,at-1))
+                        elif a==target and safety:
+                            self.assertIn(count,(max(0,at-1),at))
+                        else:
+                            self.assertEqual(count,10,'unrelated result disappeared')
+                steps.validate(d,name,10,announce=False)
                 d['summary'] = local.summarize(d)
-                verdicts = report.score([d])['verdicts']
-                return {(r['view'],r['app'],r['kind'],r['metric']):r['verdict'] for r in verdicts}
-            try:
-                clean, actual = simulate(False),simulate(True)
-                self.assertEqual(clean.keys(),actual.keys())
-                for key,verdict in actual.items():
-                    view,rival,note,metric = key
-                    affected = (note==kind and target in (view,rival) and
-                                (failure=='app' or (failure=='three' and
-                                 (scroll or metric=={'word':'word_ms','memory':'memory_mb'}[mode]))))
-                    # A lost measurement has no score. Every surviving verdict must be identical.
-                    self.assertEqual(verdict,'no result' if affected else clean[key],key)
+                scores = report.score([d])['verdicts']
+                self.assertTrue(scores)
+                for result in scores:
+                    metric = result['metric']
+                    if metric in report.SIZES:
+                        continue
+                    m = {'word_ms':'word','memory_mb':'memory'}.get(metric,'scroll')
+                    k,view,rival = result['kind'],result['view'],result['app']
+                    left = observations.get((view,k,m),{})
+                    def expected_vs(other):
+                        right = observations.get((other,k,m),{})
+                        shared = left.keys() & right.keys()
+                        if len(shared)<3:
+                            return 'no result'
+                        x,y = [[v[i] for i in shared] for v in (left,right)]
+                        a,b = statistics.median(x),statistics.median(y)
+                        absolute = {'word_ms':50,'memory_mb':20,'standstill_ms':50,'still_share':30}[metric]
+                        ratio = 0 if scroll else .2
+                        if a-b>=max(absolute,ratio*a):
+                            return 'loss'
+                        if len(shared)<10:
+                            return 'no result'
+                        if b-a>=max(absolute,ratio*b) and max(x)<min(y):
+                            return 'win'
+                        return 'tie'
+                    choices = ('vscode','vscode-source') if rival=='vscode' else (rival,)
+                    expected = min(map(expected_vs,choices),key=('loss','no result','tie','win').index)
+                    self.assertEqual(result['verdict'],expected,(view,rival,k,metric))
             except Exception as error:
                 self.fail(f'seed {seed} case {case} {target} {kind} {mode} round {at} {failure} stop {stop}: {error}')
-        print(f'2400 generated comparisons passed, seed {seed}')
+        print(f'{len(cases)} generated comparisons passed, seed {seed}')
+
+    def test_mutations(self):
+        mutations = [
+            ('local.py','if failure and (outcomes.measured(row)',f"if failure and failure!='{fault}' and (outcomes.measured(row)",i)
+            for i,fault in enumerate(('capture timeout','incomplete process list'))]
+        mutations += [
+            ('report.py',"if shared['loss']:","if False and shared['loss']:",2),
+            ('report.py',"('loss','no result','tie','win')","('no result','loss','tie','win')",3)]
+        for module,old,new,case in mutations:
+            with self.subTest(fault=case),tempfile.TemporaryDirectory() as tmp:
+                for source in Path(lib.HERE).glob('*.py'):
+                    shutil.copyfile(source,Path(tmp)/source.name)
+                path = Path(tmp)/module
+                source = path.read_text()
+                self.assertEqual(source.count(old),1)
+                path.write_text(source.replace(old,new))
+                test = subprocess.run([sys.executable,'-B','-m','unittest','check_faults.Faults.test_randomized'],
+                                      cwd=tmp,text=True,capture_output=True,timeout=60)
+                self.assertNotEqual(test.returncode,0)
+                self.assertIn(f'seed 172903 case {case} ',test.stderr,test.stderr[-700:])
+                print('Caught planted fault',case,new)
 
     def test_decimal(self):
         narrow = report.spread([199.99,200.01000000000002])

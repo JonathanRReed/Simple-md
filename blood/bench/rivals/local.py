@@ -242,9 +242,8 @@ def drop_partial(data):
     for r in partial:
         if outcomes.fault(r):
             outcomes.missing(data,r['kind'],r['mode']).pop(r['app'],None)
-        elif r['outcome'] == 'dialog' or r.get('covered'):
-            data['left_out'].pop(r['app'], None)
-        elif r['outcome'] != 'ok':
+        elif outcomes.ending(r):
+            data.get('left_out',{}).pop(r['app'], None)
             data['skipped'].get(r['mode'], data['missing'][r['kind']]).pop(r['app'], None)
 
 
