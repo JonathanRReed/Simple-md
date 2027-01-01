@@ -132,8 +132,7 @@ def plan(apps, scroll, part='all'):
     """Every launch in its order. `open` leaves typing and scrolling out. `scroll` opens the big note once, then scrolls it."""
     for number in range(rounds.ROUNDS+1):
         for index, kind in enumerate(KINDS):
-            offset = (number+index) % len(apps)
-            for app in apps[offset:] + apps[:offset]:
+            for app in rounds.order(apps, number, index):
                 modes = ['word', 'memory']
                 if part == 'scroll':
                     modes = [] if kind != 'five' else ['scroll'] if number else ['word', 'scroll']
@@ -164,8 +163,13 @@ def collect(data, measure, checkpoint):
     seen = {(r['round'], r['kind'], r['app'], r['mode']) for r in runs}
     times = {(r['kind'], r['app']): r['word_ms'] for r in runs if r['mode'] == 'word' and r['outcome'] == 'ok'}
     is_diary = data.get('part') == 'diary'
-    order = list(diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False)) if is_diary
-                 else plan(list(data['apps']), data['scroll'], data.get('part', 'all')))
+    if 'order' not in data:
+        apps = [a for a in data['apps'] if a not in data['left_out']]
+        schedule = (diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False)) if is_diary
+                    else plan(apps, data['scroll'], data.get('part', 'all')))
+        data['order'] = [list(key) for key in schedule]
+        checkpoint()
+    order = list(map(tuple, data['order']))
     last = {key[0]: key for key in order}
     for key in order:
         number, kind, app, mode = key

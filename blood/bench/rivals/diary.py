@@ -163,8 +163,10 @@ def selected(directory, saved, blood):
 def plan(seed, count, rehearsal=False):
     rng = random.Random(seed)
     pair = STANDINS if rehearsal else APPS
+    # Randomize the order within each pair of rounds, so each view leads five times.
     for number in range(count+1):
-        for app in rng.sample(pair, 2):
+        sequence = tuple(reversed(sequence)) if number and number%2 == 0 else rng.sample(pair, 2)
+        for app in sequence:
             for mode in ('word', 'memory'):
                 yield number, 'diary', app, mode
 

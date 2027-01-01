@@ -41,6 +41,44 @@ def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None,
 
 
 class Plan(unittest.TestCase):
+    def test_positions_and_neighbors(self):
+        from collections import Counter
+        for size in range(2, len(APPS)+1):
+            apps = APPS[:size]
+            rows = [rounds.order(apps, i, 1) for i in range(1, 11)]
+            for row in rows:
+                self.assertCountEqual(row, apps)
+            for col in zip(*rows):
+                counts = Counter(col)
+                values = [counts[a] for a in apps]
+                self.assertLessEqual(max(values)-min(values), 1)
+            pairs = Counter(pair for row in rows for pair in zip(row, row[1:]))
+            values = [pairs[a,b] for a in apps for b in apps if a != b]
+            if size == 3:
+                # Exhaust the possible multisets. Equal positions force a spread of at least two.
+                import itertools
+                candidates = itertools.combinations_with_replacement(itertools.permutations(apps), 10)
+                spreads = []
+                for candidate in candidates:
+                    if all(all(3 <= col.count(a) <= 4 for a in apps) for col in zip(*candidate)):
+                        freq = Counter(pair for row in candidate for pair in zip(row, row[1:]))
+                        counts = [freq[a,b] for a in apps for b in apps if a != b]
+                        spreads.append(max(counts)-min(counts))
+                self.assertEqual(max(values)-min(values), min(spreads))
+            else:
+                self.assertLessEqual(max(values)-min(values), 2 if size in (9, 11) else 1)
+
+    def test_only_eligible_views_take_turns(self):
+        apps = ['ours', 'macdown', 'ours-source']
+        data = dict(runs=[], left_out={a:'away' for a in APPS if a not in apps})
+        saved = []
+        def measure(*args):
+            self.assertTrue(saved)
+            return dict(outcome='ok', word_ms=1)
+        rounds.collect(data, APPS, measure, 0, checkpoint=lambda: saved.append(data['order']))
+        self.assertEqual(saved[0], [[r['round'], r['kind'], r['app']] for r in data['runs'] if r['mode']=='word'])
+        self.assertEqual({r[2] for r in saved[0]}, set(apps))
+
     def test_order(self):
         data = simulate(1)
         self.assertEqual(len(data['runs']), len(APPS) * 7 * 11)

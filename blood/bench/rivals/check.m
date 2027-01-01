@@ -175,6 +175,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(question(@"Trust the authors of this folder"));
     assert(hasWord(@"# Sunflower by the water"));
     assert(!hasWord(@"Sunflowering"));
+    out = [NSMutableDictionary new];
+    beginLaunch();
+    assert(out[@"load_before"] && [out[@"load_before"] isEqual:out[@"load"]] && !out[@"load_after"]);
     assert(argc == 4);
     for (int i = 1; i < argc; i++) {
         NSString *body = contents(argv[i]);

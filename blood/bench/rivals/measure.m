@@ -119,6 +119,14 @@ static void closeApp(void) {
     }
     app = 0;
 }
+static NSNumber *loadAverage(void) {
+    double load;
+    return getloadavg(&load, 1) == 1 ? @(round(load * 100) / 100) : nil;
+}
+static void beginLaunch(void) {
+    out[@"load"] = out[@"load_before"] = loadAverage();
+    t0 = now();
+}
 static volatile sig_atomic_t told;
 static BOOL diagnostic;
 static void saveWindow(void);
@@ -129,6 +137,7 @@ static __attribute__((noreturn)) void finish(NSString *outcome, NSString *why) {
         saveWindow();
     }
     closeApp();
+    out[@"load_after"] = loadAverage();
 #ifdef LOCAL_MAC
     if (ownCopy && ownCopy == NSPasteboard.generalPasteboard.changeCount)
         [NSPasteboard.generalPasteboard clearContents];
@@ -209,7 +218,7 @@ static void openDocument(char **argv, char **env) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
     __block NSRunningApplication *received;
-    t0 = now();
+    beginLaunch();
     [workspace openURLs:@[file] withApplicationAtURL:bundle configuration:config
         completionHandler:^(NSRunningApplication *running, NSError *error) {
         received = running;
@@ -504,7 +513,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 #endif
     if (document) openDocument(argv, env);
     else {
-        t0 = now();
+        beginLaunch();
         if (posix_spawn(&app, argv[0], &f, &a, argv, env)) { app = 0; finish(@"died", @"could not start"); }
     }
     if (pids) { FILE *p = fopen(pids, "a"); if (p) { fprintf(p, "%d\n", app); fclose(p); } }

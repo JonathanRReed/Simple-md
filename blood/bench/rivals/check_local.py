@@ -14,6 +14,18 @@ import rounds
 
 
 class Local(unittest.TestCase):
+    def test_planned_order(self):
+        apps = ['ours', 'macdown', 'ours-source']
+        data = dict(apps=lib.APPS, runs=[], left_out={a:'away' for a in lib.APPS if a not in apps},
+                    missing={'small': {}, 'five': {}}, skipped={'typing': {}, 'scroll': {}}, scroll=False, part='open')
+        saved = []
+        def measure(*args):
+            self.assertTrue(saved)
+            return dict(outcome='ok', word_ms=1)
+        local.collect(data, measure, lambda: saved.append(data['order']))
+        self.assertEqual(saved[0], [list(key) for key in local.plan(apps, False, 'open')])
+        self.assertEqual(saved[0], [[r[k] for k in ('round','kind','app','mode')] for r in data['runs']])
+
     def test_resume(self):
         apps = ['ours', 'markedit', 'zed']
         data = dict(apps=apps, runs=[], left_out={}, missing={'small': {}, 'five': {}},
