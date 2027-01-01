@@ -266,3 +266,13 @@ test "MDX angle links use Markdown events and leave namespace tags intact" {
     let r=t.mdx_ranges(s)
     assert links==3 && t.fault(s) is .None && r.problem=="" && r.ranges.len()==1 && r.ranges[0].name=="svg:path"
 }
+
+test "MDX current and obsolete native elements keep their missing close warning" {
+    for name in ["hgroup","selectedcontent","acronym","applet","bgsound","big","blink","font","isindex","keygen","listing",
+        "marquee","multicol","nextid","nobr","noembed","plaintext","rb","rtc","spacer","strike","tt","xmp"] {
+        let raw="<$name>"
+        let tree=parse(raw,Options.for_path("a.mdx"))
+        defer tree.close()
+        assert tree.component_ranges(raw,true).problem=="Unclosed tag $name"
+    }
+}
