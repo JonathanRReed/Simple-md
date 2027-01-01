@@ -357,6 +357,20 @@ def collect(data, measure, checkpoint):
         data['outcome'] = 'ok'
 
 
+def close(data):
+    """The clock ended this set. Its whole rounds count, the same number for every app."""
+    through = data['complete_through']
+    if data['part'] != 'open' or not tables.LEAST <= through < data['rounds']:
+        raise SystemExit('Not enough whole rounds to close this set')
+    data.update(planned_rounds=data['rounds'], rounds=through)
+    data['order'] = [key for key in data['order'] if key[0] <= through]
+    rounds.ROUNDS = tables.ROUNDS = through
+    def measure(*_):
+        raise SystemExit('A launch is missing')
+    collect(data, measure, lambda: None)
+    data['summary'] = summarize(data)
+
+
 def summarize(data):
     result = {}
     if data['complete_through'] != rounds.ROUNDS:
@@ -687,7 +701,7 @@ def clean(directory):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('state', 'prepare', 'run', 'clean'):
+    for name in ('state', 'prepare', 'run', 'clean', 'close'):
         sub = commands.add_parser(name)
         sub.add_argument('path', type=Path, metavar='FILE' if name == 'state' else 'DIR')
         if name == 'prepare':
@@ -717,6 +731,10 @@ def main():
         prepare_local(directory, args.apart.resolve(), args.diary_standins)
     elif args.command == 'clean':
         clean(directory)
+    elif args.command == 'close':
+        data = load(directory/'local.json')
+        close(data)
+        save(directory/'local.json', data)
     else:
         rounds.ROUNDS = tables.ROUNDS = args.rounds
         run(directory, args.app.resolve(), args.minutes, args.copies.resolve(), args.only, args.previews, args.part)

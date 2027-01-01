@@ -13,7 +13,9 @@ steps verify && mkdir -p "$D/steps" || { echo "STOPPED: wrong step markers"; exi
 export PERSON=1   # only real keys, clicks and movement count: the measuring tool resets the general idle time
 end=$(( $(date +%s) + ${MINUTES:-115}*60 ))
 say() { echo "$(date '+%b %d %H:%M:%S') $*"; }
-left() { echo $(( (end - $(date +%s)) / 60 )); }
+# Minutes until the end of this call, or until the clock of the set if that comes first.
+clock() { [ -n "${CLOCK:-}" ] && echo $(( ($(date -j -f '%Y-%m-%d %H:%M:%S' "$(date +%Y-%m-%d) $CLOCK:00" +%s) - $(date +%s)) / 60 )); }
+left() { local a=$(( (end - $(date +%s)) / 60 )) b; b=$(clock) && [ "$b" -lt "$a" ] && a=$b; echo "$a"; }
 load() { sysctl -n vm.loadavg | awk -v most="${LOAD:-4}" '{exit !($2 < most)}'; }
 # Under 15 GB free nothing new starts, and a piece that runs is stopped the same way as when somebody comes back.
 free() { df -g /System/Volumes/Data | awk 'NR==2{print $4}'; }
@@ -59,9 +61,14 @@ measure() { # NAME, options for local.py
     fi
     # Take out what the apps registered and added, compare, and keep the results under the name of the set.
     (cd "$here" && python3 -B local.py clean "$D") || return 1
-    steps publish "$name" "${ROUNDS:-10}" || return 1
-    [ "$through" = "${ROUNDS:-10}" ] || return 2
-    steps finish "$name" "${ROUNDS:-10}" || return 1
+    local count=${ROUNDS:-10} clock
+    if [ "$through" != "$count" ] && clock=$(clock) && [ "$clock" -le 3 ]; then
+        (cd "$here" && python3 -B local.py close "$D") || { say "$name: the clock came too early"; return 1; }
+        count=$through; say "$name: closed by the clock after $count whole rounds"
+    fi
+    steps publish "$name" "$count" || return 1
+    [ "$through" = "$count" ] || return 2
+    steps finish "$name" "$count" || return 1
 }
 
 windows() {
@@ -93,6 +100,22 @@ windows() {
 }
 
 run() { "$@"; rc=$?; [ $rc = 0 ] && return 0; [ $rc = 2 ] && { say "call me again"; exit 2; }; say "STOPPED at $*"; exit 1; }
+if [ -n "${SHORT:-}" ]; then
+    # A short trial of a repaired tool: one rival and the old app's diary. Nothing of it counts.
+    run measure open-1 --part open --only vscode
+    ROUNDS=10 run measure diary --part diary
+    say "NIGHT DONE"; exit 0
+fi
+if [ -n "${CLOCKS:-}" ]; then
+    # CLOCKS="HH:MM HH:MM": opening, memory and the diary only. Each opening set ends at its own time, after a whole round.
+    CLOCK=${CLOCKS% *} run measure open-1 --part open --only vscode zettlr obsidian markedit
+    ROUNDS=10 run measure diary --part diary
+    CLOCK=${CLOCKS#* } run measure open-2 --part open --only macdown
+    [ -f "$D/steps/scroll" ] || steps mark scroll "not run, no time left" || { say "STOPPED: scrolling could not be left out"; exit 1; }
+    run windows
+    steps summary || { say "STOPPED: could not verify final results"; exit 1; }
+    say "NIGHT DONE"; exit 0
+fi
 run measure open-1 --part open --only vscode zettlr obsidian markedit
 run measure open-2 --part open --only macdown
 ROUNDS=10 run measure diary --part diary

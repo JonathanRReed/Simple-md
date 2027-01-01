@@ -39,6 +39,9 @@ READING = {
 PUBLISHED = dict(name='Typora', version='1.14.18', download_bytes=15711799,
                  source='https://downloads.typora.io/mac/Typora-1.14.18.dmg')
 
+# Ten rounds are planned. A clock fixed beforehand may end a set after a whole round, with at least this many.
+LEAST = 5
+
 
 def excluded(data, kind, app):
     return data['left_out'].get(app) or data['missing'][kind].get(app, '')
@@ -151,7 +154,7 @@ def complete_verdict(data, view, app, kind, key):
             hz = rates.pop() if len(rates) == 1 else None
         if key in ('still_share','standstill_ms') and not (data.get('scroll') and data.get('calibrated')):
             return 'no result',against
-    if key not in SIZES and data.get('rounds',10) != 10:
+    if key not in SIZES and data.get('rounds',10) < LEAST:
         return 'no result',against
     outcome = verdict(key,left,right,hz)
     if key in ('still_share','standstill_ms') and outcome=='win' and own.get('empty_share',{}).get('max',0)>0:
@@ -223,7 +226,7 @@ def assess(data,view,app,kind,key):
     for rival in choices:
         result,_ = complete_verdict(data,view,rival,kind,key)
         reason, shared = '',None
-        if mode and data.get('rounds',10)==10:
+        if mode and data.get('rounds',10) >= LEAST:
             reasons = []
             for name in (view,rival):
                 why = (outcomes.reason(data,kind,mode,name) or data.get('left_out',{}).get(name)
@@ -302,7 +305,7 @@ def score(machines):
         apps = {r['app'] for r in rows if r['metric']==key and r['app']!='release'}
         claims[key] = sorted(a for a in apps if {r['kind'] for r in rows if r['view']=='ours' and
                              r['app']==a and r['metric']==key and r['verdict']=='win'} == {'small','five'}
-                             and all(d.get('kept_profiles') and d.get('rounds',10)==10 for d in machines))
+                             and all(d.get('kept_profiles') and d.get('rounds',10) >= LEAST for d in machines))
     return dict(verdicts=rows,claims=claims)
 
 
