@@ -17,9 +17,12 @@ concurrency:
 
 jobs:
   image:
-    name: Build the image and open it as a download
+    name: Build the image
     runs-on: macos-26
     timeout-minutes: 20
+    outputs:
+      run: ${{ steps.step.outputs.run }}
+      made: ${{ steps.made.outputs.run }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -79,20 +82,48 @@ jobs:
           path: ${{ runner.temp }}/out/SimpleMD-Blood-macOS-arm64.dmg
           if-no-files-found: error
           retention-days: 14
-      - name: Open the unsigned download, which a Mac has to refuse
+  # A Mac keeps the process of an app it refused, and that holds up the next one of the same name.
+  # So each download gets a Mac of its own.
+  open:
+    name: Open the ${{ matrix.download }} download on a clean Mac
+    needs: image
+    runs-on: macos-26
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - download: unsigned
+            want: refused
+          - download: signed
+            want: accepted
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: matrix.download == 'unsigned'
+        with:
+          name: simplemd-blood-macos-arm64
+          path: ${{ runner.temp }}/download
+          run-id: ${{ needs.image.outputs.run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: matrix.download == 'signed'
+        with:
+          name: signed-mac-image
+          path: ${{ runner.temp }}/download
+      - name: Open it
+        if: matrix.download == 'unsigned' || needs.image.outputs.made != ''
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          WANT: ${{ matrix.want }}
         run: |
-          blood/packaging/signed/first-open "$RUNNER_TEMP/ci/SimpleMD-Blood-macOS-arm64.dmg" "$RUNNER_TEMP/pictures" refused
-          rm -rf "/Applications/SimpleMD Blood.app"
-      - name: Open the signed download
-        if: ${{ !cancelled() && steps.made.outputs.run }}
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: blood/packaging/signed/first-open "$RUNNER_TEMP/out/SimpleMD-Blood-macOS-arm64.dmg" "$RUNNER_TEMP/pictures" accepted
+          shasum -a 256 "$RUNNER_TEMP/download/SimpleMD-Blood-macOS-arm64.dmg"
+          blood/packaging/signed/first-open "$RUNNER_TEMP/download/SimpleMD-Blood-macOS-arm64.dmg" "$RUNNER_TEMP/pictures" "$WANT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: first-open-pictures
+          name: first-open-${{ matrix.want }}
           path: ${{ runner.temp }}/pictures
           retention-days: 7
