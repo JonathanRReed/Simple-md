@@ -114,6 +114,7 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
         if target!="" {
             if !named && (target.ends_with(".mdx") || target.ends_with(".md") || target.ends_with(".txt")) {
                 if path.starts_with("@/components/") { target=target[5..target.len()].clone() }
+                if path.starts_with("@components/") { target=path.clone() }
                 c.files.insert(name.clone(),target)
                 c.exact.insert(name.clone(),true)
             } else if target.ends_with(".tsx") || target.ends_with(".jsx") || (!named && target.ends_with(".astro")) || !target.contains(".") {

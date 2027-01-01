@@ -175,6 +175,13 @@ priv fn content_root(prefix: str,site: str) -> str {
 
 priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
     let name=item.file
+    if item.exact && name.starts_with("@components/") {
+        let path=name[1..name.len()]
+        if !page.site_request(path) { return [] }
+        // A refused first candidate stops the walk. Only absence
+        // permits the site's other conventional component directory.
+        return ["${site}src/$path","$site$path"]
+    }
     if name.starts_with("@site/") {
         let path=name[6..name.len()]
         if !page.site_request(path) { return [] }
@@ -306,7 +313,7 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
         }
         if item.area=="api" { api_description(mut item,folder,mut budget); continue }
         if budget.count>=24 || budget.left==0 { return }
-        if !budget.project && (item.file.starts_with("/") || item.file.starts_with("@site/")) { continue }
+        if !budget.project && (item.file.starts_with("/") || item.file.starts_with("@site/") || item.exact) { continue }
         let file=""
         let n=0i64
         let buf=Vec.filled<u8>(std.num.min(budget.left,131072u64)+1,0)
@@ -318,7 +325,7 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
             file=candidate.clone()
             break
         }
-        if n==0 && file!="" && item.area=="includes" { item.empty_file() }
+        if n==0 && file!="" && (item.area=="includes" || file.ends_with(".md") || file.ends_with(".mdx")) { item.empty_file() }
         if n<=0 { continue }
         budget.left-=n.to_u64()
         buf.truncate(n.to_u64())
