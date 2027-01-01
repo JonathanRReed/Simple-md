@@ -164,7 +164,8 @@ def calibrate(data, measure, checkpoint):
             time.sleep(20)
         control = measure('control', 'small', 'calibrate', 0)
         attempts.append(control)
-        if (control['outcome'] == 'ok' and control.get('hz') == 120 and control.get('refreshes') == 600
+        if (control['outcome'] == 'ok' and control.get('hz') == control.get('screen_hz') == 120
+                and control.get('refreshes') == 600
                 and control.get('still_share', 1) < .02
                 and control.get('draw_misses', 600) + control.get('capture_misses', 600) < 12):
             data['calibrated'] = True

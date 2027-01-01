@@ -38,9 +38,9 @@ class Local(unittest.TestCase):
         self.assertNotEqual(row['outcome'], 'ok')
 
     def test_recorder_retry(self):
-        good = dict(outcome='ok', hz=120, refreshes=600, still_share=11/600, draw_misses=0, capture_misses=11)
+        good = dict(outcome='ok', hz=120, screen_hz=120, refreshes=600, still_share=11/600, draw_misses=0, capture_misses=11)
         bad = dict(good, still_share=.02)
-        for attempts, ok in (([bad, good], True), ([bad]*3, False), ([dict(good, hz=60)]*3, False)):
+        for attempts, ok in (([bad, good], True), ([bad]*3, False), ([dict(good, screen_hz=60)]*3, False)):
             data = dict(calibrations=[], apps=['ours'], skipped={'scroll':{}}, scroll=True)
             measure = Mock(side_effect=attempts)
             saved = []

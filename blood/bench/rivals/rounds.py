@@ -118,7 +118,9 @@ def check_control(row, draws):
     start = row['start_ms']
     painted = {serial for serial, t in draws if start <= t < start+5000}
     captured = set(row['frame_ids'])
-    row.update(draws=draws, draw_misses=max(0, 600-len(painted)),
+    painted_ticks = {int((t-start)*120/1000) for _, t in draws if start <= t < start+5000}
+    row.update(draws=draws, empty_draw_ticks=sorted(set(range(600))-painted_ticks),
+               draw_misses=max(0, 600-len(painted)),
                capture_misses=len(painted-captured), missing_ids=sorted(painted-captured))
     if row['outcome'] == 'ok' and row['draw_misses'] + row['capture_misses'] >= 12:
         row['outcome'] = 'control lost at least 2% of pictures'
