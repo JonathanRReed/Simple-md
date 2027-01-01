@@ -51,8 +51,8 @@ SOFTWARE.
 
 ========================================================================
 
-Blood 0.0.29
-https://github.com/anomalyco/blood/tree/v0.0.29
+Blood 0.0.30
+https://github.com/anomalyco/blood/tree/v0.0.30
 
 SimpleMD uses the runtime, standard library and a changed copy of the UI
 toolkit from Blood 0.0.23, along with packages for color, HTML character

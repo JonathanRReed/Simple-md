@@ -1,6 +1,6 @@
 # SimpleMD's copy of ui
 
-Start with Blood v0.0.29, commit `e81cbcb1b714fe58b5f7105029795fb684385674`,
+Start with Blood v0.0.30, commit `c28f09053cb2fdabfd3bd6ee6aa8222ad3614309`,
 under `pkg/ui`. Keep the MIT and Unicode licenses and third-party notices.
 
 ## What to copy

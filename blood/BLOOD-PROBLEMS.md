@@ -1,7 +1,7 @@
 # Problems met in Blood
 
 A running list of what we run into in the Blood language and its packages, so
-the finds can help the Blood project too. We build with Blood 0.0.29 since 2026-12-31, and with 0.0.23 before.
+the finds can help the Blood project too. We build with Blood 0.0.30 since 2027-01-01, with 0.0.29 on the day before, and with 0.0.23 before that.
 Last compared with Blood 0.0.25 and the public issues on 2026-12-27.
 
 **Nothing here has been sent.** Jonathan decided on 2026-12-27 to wait until the

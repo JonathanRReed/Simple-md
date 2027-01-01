@@ -79,7 +79,7 @@ request = workflow['jobs']['request']
 assert [step['run'] for step in request['steps'] if step.get('id') == 'files'] == [script.replace(marker, apart)]
 mac = workflow['jobs']['apart']
 assert mac['if'] == "needs.request.outputs.requested == 'true'"
-assert mac['runs-on'] == 'macos-26' and int(mac['timeout-minutes']) <= 75  # A release build with Blood 0.0.29 is part of it.
+assert mac['runs-on'] == 'macos-26' and int(mac['timeout-minutes']) <= 75  # A release build with Blood 0.0.30 is part of it.
 assert 'strategy' not in mac
 assert [step['with']['retention-days'] for step in mac['steps'] if 'upload-artifact' in step.get('uses','')] == ['1','1']
 print('The home check uses the same single-file rule on one Mac.')
