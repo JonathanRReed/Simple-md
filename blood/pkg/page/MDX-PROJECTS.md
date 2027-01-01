@@ -82,6 +82,26 @@ interface with primitive fields and simple arrays. The declaration
 limit is 16 KiB and 128 fields. It leaves computed types and mixed
 modules unresolved.
 
+## What the reader shows
+
+Each `<show when={...}>` keeps its text and shows the condition above it.
+The reader folds multiline declarations, keeps imports in lists as text
+and recognizes short code captions such as `eventTrigger()`.
+
+A picture at `/docs/img/a.png` can come from `docs/public/img/a.png`
+or `docs/static/img/a.png`. An import that names one folder stays there.
+The Ubuntu package recommends the system WebP loader.
+
+An unfamiliar tag can supply a text field, a title with a description
+or link, or a list of literal entries. A spread, call or unknown field
+keeps the label. A named component must match its export. A simple
+template can insert one quoted property into a string.
+
+The reader shows text files and raw loader examples as code. It fills
+`{{ .city }}` in a partial only when every placeholder has a quoted
+value. The values enter the text after file lookup, so they cannot
+request another file.
+
 ## Development comparison
 
 I ran both sets as isolated files and again inside shallow checkouts at
