@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Stands in for perl while window-again runs. Starts what the check asked for and writes every line with its time to TIMES."""
+import os, signal, subprocess as sp, sys, time
+from pathlib import Path
+REAL, LIMIT = '/usr/bin/perl', 'alarm 5; exec @ARGV'
+# No window is left to ask after these.
+LAST = ('close', 'quit?', 'cmd q')
+def spread(steps):
+    """A state after every step. Says which states were already there."""
+    lines, own = [], []
+    for line in steps.splitlines():
+        lines.append(line)
+        if line == 'state': own.append((True, line))
+        elif line and not line.startswith(LAST): lines.append('state'); own.append((False, line))
+    return '\n'.join(lines)+'\n', own
+def main(args):
+    if args[:2] != ['-e', LIMIT] or 'TIMES' not in os.environ: os.execv(REAL, [REAL, *args])
+    times = Path(os.environ['TIMES']); spaced = os.environ['MODE'] == 'steps'; own = []
+    if spaced:
+        script = Path(args[-1]); text, own = spread(script.read_text()); script.write_text(text)
+        args = ['-e', LIMIT.replace('5', '60'), *args[2:]]
+    begin = time.monotonic(); since = lambda: (time.monotonic()-begin)*1000
+    app = sp.Popen([REAL, *args], stdout=sp.PIPE, stderr=sp.STDOUT, bufsize=0)
+    seen, inside, last = 0, False, 0.0
+    with open(times/f'{len(list(times.glob("*.txt")))+1}.txt', 'w', buffering=1) as log:
+        for raw in iter(app.stdout.readline, b''):
+            now = since(); line = raw.decode(errors='replace').rstrip('\n')
+            if line.startswith('frame '): inside = True
+            log.write(f'{now:8.0f} ms  {line}\n')
+            kept = not (spaced and inside and seen < len(own) and not own[seen][0])
+            if line.startswith('windows ') and inside:
+                if seen < len(own): log.write(f'STEP {now-last:6.0f} ms  {own[seen][1]}\n')
+                seen, inside, last = seen+1, False, now
+            if kept: sys.stdout.buffer.write(raw); sys.stdout.buffer.flush()
+        code = app.wait()
+        how = 'ok' if code == 0 else 'the limit' if code == -signal.SIGALRM else f'signal {signal.Signals(-code).name}' if code < 0 else f'code {code}'
+        log.write(f'END {how} after {since():.0f} ms, {seen} states\n')
+    return 128-code if code < 0 else code
+if __name__ == '__main__': sys.exit(main(sys.argv[1:]))

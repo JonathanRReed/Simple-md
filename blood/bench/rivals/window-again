@@ -1,0 +1,47 @@
+#!/bin/bash
+# window-again APP OUT: the window check of a rehearsal, again and again on a hosted Mac, to see how it ends when it fails.
+# The check itself and its limit of five seconds stay as they are. window-perl stands in for perl and writes down
+# every line with its time, and whether the app ended by itself, by the limit or by a crash.
+#   plain  the check as it is, ten times
+#   steps  a state after every step, for the time of each one, and sixty seconds instead of five. Its result counts for nothing.
+#   busy   the check as it is while every core has two other programs to run: this is what the limit looks like
+set -uo pipefail
+[ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || { echo "Only on a hosted Mac" >&2; exit 1; }
+here=$(cd "$(dirname "$0")" && pwd); blood=$(cd "$here/../.." && pwd)
+app=$1; out=$2; mkdir -p "$out/perl"
+cp "$here/window-perl" "$out/perl/perl"; chmod +x "$out/perl/perl"
+export PATH="$out/perl:$PATH" SIMPLEMD_BLOOD_DRAW=metal
+reports=$HOME/Library/Logs/DiagnosticReports
+shasum -a 256 "$app" | cut -c1-64
+once() {
+    export TIMES=$out/$1-$2 MODE=$1; mkdir -p "$TIMES"
+    began=$(date +%s)
+    "$blood/tools/proofs" "$app" window > "$TIMES/result" 2>&1
+    echo "$1 $2: $(head -1 "$TIMES/result") in $(($(date +%s)-began)) s, load $(sysctl -n vm.loadavg)"
+    grep -h '^END' "$TIMES"/*.txt | sed 's/^/    /'
+}
+# HEAVY in the trigger file: only the check as it is, slower each time, until the limit cuts it off or something else breaks.
+loaded() {  # NAME TIMES PROGRAMS: the check while that many other programs want every core
+    local pids=()
+    for _ in $(seq $(($(sysctl -n hw.ncpu)*$3))); do yes > /dev/null & pids+=($!); done
+    for n in $(seq "$2"); do once "$1" "$n"; done
+    kill "${pids[@]}"; wait "${pids[@]}" 2>/dev/null
+}
+if grep -q HEAVY "$here/WINDOW"; then
+    once plain 1
+    loaded busy6 5 6; loaded busy12 5 12; loaded busy24 5 24
+    once plain 2
+else
+    for n in $(seq 10); do
+        once plain "$n"
+        [ "$n" -gt 3 ] || once steps "$n"
+    done
+    loaded busy 3 2
+fi
+sleep 20  # macOS writes a crash report a little later
+mkdir -p "$out/crashes"; cp "$reports"/*implemd* "$out/crashes/" 2>/dev/null
+echo "crash reports: $(ls "$out/crashes" | wc -l | tr -d ' ')"
+for f in "$out"/steps-*/*.txt "$out"/plain-*/*.txt "$out"/busy-*/*.txt; do
+    case $f in */steps-*) ;; *) grep -q '^END ok' "$f" && continue;; esac
+    echo "== ${f#"$out"/}"; cut -c1-220 "$f"
+done
