@@ -204,8 +204,19 @@ test "MDX reader follows a template in an object, a list, a sum, a choice and an
     }
 }
 
+test "MDX reader takes a lone backtick in the text of a tag for a letter" {
+    for body in ["() => <p>Press: `</p>","() => (\n  <p>\n    Press, ` to go\n  </p>\n)","() => <p a={1}>One + ` or [`, which?</p>"] {
+        let raw="export const A = $body\n# Heading"
+        let tree=parse(raw,Options.for_path("test.mdx"))
+        defer tree.close()
+        let heads=0u64
+        tree.tokens(0,tree.len) { t => if t.kind==HEADING { heads+=1 } }
+        assert heads==1
+    }
+}
+
 test "MDX incremental edits around unfinished exports equal a fresh parse" {
-    for tail in [", b = `open",", b = [`open"," + `open"," // `"," /* = `"," + ' = `"," + \" = `"] {
+    for tail in [", b = `open",", b = [`open"," + `open",", c = <b>: `"," // `"," /* = `"," + ' = `"," + \" = `"] {
         let raw="export const a = `ok`$tail\n# Heading\n\nBody\n"
         let made=0u64
         let dice=new_dice(227)

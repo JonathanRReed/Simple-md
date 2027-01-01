@@ -25,7 +25,7 @@ names = re.search(
     r'names = """(.*?)""".split\(\)',
     Path("linux/app-proofs").read_text(encoding="utf-8"),
     re.S,
-)[1].split()
+)[1].split() + ["home_grant"]
 
 
 def find_sh():

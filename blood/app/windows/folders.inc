@@ -35,6 +35,25 @@ static bool is_under_ci(const wstring &path, const wstring &root) {
            (root.back() == '/' || path.size() == root.size() || path[root.size()] == '/');
 }
 
+// The folder itself, however its name is written: through a junction, a SUBST drive or a short name.
+using FolderId = std::pair<DWORD, u64>;
+static FolderId folder_id(const wstring &dir) {
+    HANDLE h = CreateFileW(win_open_path(dir).c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    FolderId id{};
+    if (GetFileInformationByHandle(h, &info)) id = {info.dwVolumeSerialNumber, (u64)info.nFileIndexHigh << 32 | info.nFileIndexLow};
+    CloseHandle(h);
+    return id;
+}
+// Every real folder above `home` and itself. If its last folders are missing, the nearest one that exists decides.
+static void add_homes(wstring home, std::set<FolderId> &homes) {
+    wstring real;
+    while (local(home) && home.size() > 3 && (real = directory(home)).empty()) home = parent_of(home);
+    for (; real.size() > 3; real = parent_of(real)) homes.insert(folder_id(real));
+}
+
 // Never invoke a command in a project. Inspect marker names and enumerate
 // ordinary local files only. Skip hidden folders, junctions and other volumes.
 static wstring project(wstring dir, bool &astro) {
@@ -45,19 +64,15 @@ static wstring project(wstring dir, bool &astro) {
         if (!profile.empty()) limit = parent_of(profile);
     }
     // A command can set a USERPROFILE other than the account's own folder. Neither grants a root.
-    auto home = environment_path(L"USERPROFILE");
-    wstring account;
+    std::set<FolderId> homes;
+    add_homes(environment_path(L"USERPROFILE"), homes);
     PWSTR known = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &known))) account = drive_name(known);
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &known))) add_homes(drive_name(known), homes);
     CoTaskMemFree(known);
-    // Either can lead through a junction, and so can the folder of the note.
-    const wstring homes[] = {home, account, directory(home), directory(account)};
     for (int i = 0; i < 32 && local(dir) && dir.size() > 3; ++i) {
         if (!limit.empty() && !is_under_ci(dir, limit)) break;
-        auto real = directory(dir);
-        if (std::any_of(std::begin(homes), std::end(homes), [&](const wstring &h) {
-                return !h.empty() && (is_under_ci(h, dir) || is_under_ci(h, real));
-            })) break;
+        auto id = folder_id(dir);
+        if (id == FolderId{} || homes.count(id)) break;
         DWORD a = GetFileAttributesW(dir.c_str());
         if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) break;
         for (size_t j = 0; j < std::size(markers); ++j) {

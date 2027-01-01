@@ -39,6 +39,7 @@ priv struct Parser {
     declaration: bool = false
     quote: u8 = 0
     template_start: bool = false
+    tag_text: bool = false
     /// The lines of the paragraph follow each other without a gap.
     joined: bool
     /// This paragraph was tried as the head of a table before.

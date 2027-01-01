@@ -244,6 +244,7 @@ priv fn in_template(mut p: Parser,d: [u8]) -> bool {
         p.declaration=esm_at(d,start)
         p.quote=0
         p.template_start=false
+        p.tag_text=false
     }
     if !p.declaration || p.end-start>65536 { return false }
     let last=p.lines[n-1]
@@ -267,8 +268,11 @@ priv fn in_template(mut p: Parser,d: [u8]) -> bool {
         else if b=='/' && i<end && d[i]=='*' { p.quote='*'; i+=1 }
         else if b>32 {
             if b==34 || b==39 || (b==96 && (p.template_start || another)) { p.quote=b }
-            p.template_start=b=='=' || b=='(' || b=='{' || b=='[' || b==':' || b==',' || b=='?' || b=='+' ||
-                (b=='>' && i>1 && d[i-2]=='=')
+            let arrow=b=='>' && i>1 && d[i-2]=='='
+            // In the text of a tag these signs are only punctuation, and a lone backtick is a letter.
+            if b=='=' || b=='{' { p.tag_text=false } else if b=='>' { p.tag_text=!arrow }
+            p.template_start=b=='=' || b=='(' || b=='{' || arrow ||
+                (!p.tag_text && (b=='[' || b==':' || b==',' || b=='?' || b=='+'))
         }
     }
     if p.quote==34 || p.quote==39 { p.quote=0 }

@@ -378,6 +378,7 @@ fn included(facts: Facts,at: u64) -> Option<Shown> {
 
 /// The file name or title in an option object such as {{ mark: [1], filename: 'a.ts' }}.
 /// Only a quoted value of the object itself counts. `i` moves behind a complete object.
+/// It stays where it is for an unfinished one, and for comments and patterns.
 priv fn object_caption(info: str,mut i: u64) -> str {
     let d=std.bytes.of_str(info)
     let title=""
@@ -391,7 +392,8 @@ priv fn object_caption(info: str,mut i: u64) -> str {
             if b==34 || b==39 || b==96 {
                 at+=1
                 while at<d.len() && d[at]!=b { at+=if d[at]==92 { 2 } else { 1 } }
-            } else if b=='{' || b=='[' || b=='(' { depth+=1 }
+            } else if b=='/' { return "" }
+            else if b=='{' || b=='[' || b=='(' { depth+=1 }
             else if depth>0 && (b=='}' || b==']' || b==')') { depth-=1 }
             else if b==':' && depth==0 && colon==d.len() { colon=at }
             at+=1
@@ -425,8 +427,9 @@ fn fence_filename(info: str) -> str {
     let after=i
     while i<d.len() && d[i]<=32 { i+=1 }
     if info[i..info.len()].starts_with("{{") {
+        let from=i
         let title=object_caption(info,mut i)
-        if title!="" { return title }
+        if title!="" || i==from { return title }
     }
     let bare=""
     let filename=""

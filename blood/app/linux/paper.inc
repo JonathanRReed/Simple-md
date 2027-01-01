@@ -54,7 +54,8 @@ static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char *
         close(fd);
         return NULL;
     }
-    g_autofree char *id = g_strdup_printf("%lu:%lu", st.st_dev, st.st_ino);
+    // With the size that is read: a file that grew since its last use counts again.
+    g_autofree char *id = g_strdup_printf("%lu:%lu:%zu", st.st_dev, st.st_ino, bytes);
     if (pictures && !g_hash_table_contains(pictures, id)) {
         if (!charge_image(bytes, false)) {
             close(fd);

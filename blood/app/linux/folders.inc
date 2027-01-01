@@ -51,7 +51,6 @@ static gboolean below(const char *path, const char *root) {
 }
 static gboolean leads_below(const char *path, const char *folder) {
     if (!path || *path != '/') return FALSE;
-    if (below(path, folder)) return TRUE;
     // The last folders may be missing. Then the nearest one that exists decides.
     g_autofree char *known = g_strdup(path);
     char real[PATH_MAX];

@@ -13,7 +13,11 @@ with tempfile.TemporaryDirectory() as tmp:
     real, link, site = root/"people/ann", root/"ann", root/"people/ann/site"
     for folder in (real/"notes", site/"notes"):
         folder.mkdir(parents=True)
-    link.symlink_to(real, target_is_directory=True)
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(real), str(link))
+    else:
+        link.symlink_to(real, target_is_directory=True)
     for folder in (real, site):
         (folder/".git").mkdir()
         (folder/".git/HEAD").write_text("ref: refs/heads/main\n")
@@ -25,7 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def render(note, home):
         out = root/"out.html"
         out.unlink(missing_ok=True)
-        env = dict(os.environ, HOME=str(home), SIMPLEMD_BLOOD_HOME=str(root/"profile"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
+        env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), SIMPLEMD_BLOOD_HOME=str(root/"profile"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
         subprocess.run([sys.argv[1], "--headless-render", note, out, "--html"], env=env, cwd=site, check=True, timeout=15, capture_output=True)
         return out.read_text()
 
@@ -35,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert "Own words." in page, page[-400:]
             assert "Words from above." not in page and "data:image/png" not in page, (note, home)
     # A project below the home folder still opens its own files.
-    for home in (real, link, "."):
+    for home in (real, link, ".", f"{site}/.."):
         page = render(site/"notes/note.mdx", home)
         assert "Words from above." in page and "data:image/png" in page, home
 
