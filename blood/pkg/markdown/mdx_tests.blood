@@ -338,7 +338,10 @@ test "MDX attribute recovery doesn't depend on the length of the rest" {
         let s="$one${" ".repeat(rest)}]}/>"
         assert tag_end(s,0)==one.len()
     }
-    // An apostrophe in a long attribute still counts as prose within the limit.
-    let long="<X a={<p>Don't ${"word ".repeat(3000)}</p>}/>"
-    assert tag_end(long,0)==long.len()
+    // An apostrophe in a long attribute counts as prose on both sides of
+    // the limit, also with another one in a later component.
+    for words in [3000u64,3270,3280,20000] {
+        let long="<X a={<p>Don't ${"word ".repeat(words)}</p>}/>"
+        assert tag_end("$long\n\n# Keep\n\n<Y b={<b>It's ready</b>}/>",0)==long.len()
+    }
 }
