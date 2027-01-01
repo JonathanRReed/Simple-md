@@ -59,24 +59,39 @@ def typing_stats(data, app, rows):
         groups = [[letter[field] for letter in r['letters']] for r in trials if r['round']]
         for key, statistic in [(middle, median), (tail, p95)]:
             values = [statistic(group) for group in groups]
-            stats[key] = dict(value=statistic([v for group in groups for v in group]),
-                              min=min(values), max=max(values))
+            combined = [v for group in groups for v in group]
+            stats[key] = dict(value=statistic(combined), min=min(values), max=max(values))
+            if statistic is median:
+                stats[key]['exact_median'] = str(decimal_median(combined))
     if stats['key_step_p95_ms']['value'] > 50:
         data['typing_excluded'][app] = 'pictures too far apart (p95 over 50 ms)'
         return {}
     return stats
 
 
-def median(values):
+def decimal_median(values):
     ordered = sorted(values)
     i = len(ordered)//2
     if len(ordered)%2:
-        return ordered[i]
-    return float((Decimal(str(ordered[i-1])) + Decimal(str(ordered[i])))/2)
+        return Decimal(str(ordered[i]))
+    return (Decimal(str(ordered[i-1])) + Decimal(str(ordered[i])))/2
+
+
+def median(values):
+    return float(decimal_median(values))
 
 
 def spread(values):
-    return dict(median=median(values), min=min(values), max=max(values))
+    exact = decimal_median(values)
+    stats = dict(median=float(exact), min=min(values), max=max(values))
+    # Keep the numeric table field and preserve any digits lost in its JSON representation.
+    if Decimal(str(stats['median'])) != exact:
+        stats['exact_median'] = str(exact)
+    return stats
+
+
+def center(stats):
+    return Decimal(str(stats.get('exact_median',stats.get('median',stats.get('value')))))
 
 
 def verdict(metric, ours, theirs, hz=None):
@@ -100,8 +115,7 @@ def verdict(metric, ours, theirs, hz=None):
             a, b = a.quantize(unit), b.quantize(unit)
         return a < b and b-a >= max(Decimal(str(absolute)),Decimal(str(ratio))*b)
 
-    a = ours.get('median',ours.get('value'))
-    b = theirs.get('median',theirs.get('value'))
+    a,b = center(ours),center(theirs)
     if better(b,a):
         return 'loss'
     if better(a,b) and ours['max'] < theirs['min']:
@@ -122,7 +136,7 @@ def judge(data, view, app, kind, key):
             choices = ['vscode','vscode-source']
             if any('earliest_ms' not in stats.get(a,{}) for a in choices):
                 return 'no result', 'both VS Code views required'
-            against = min(choices, key=lambda a: (stats[a]['earliest_ms']['median'],stats[a]['earliest_ms']['min']))
+            against = min(choices, key=lambda a: (center(stats[a]['earliest_ms']),stats[a]['earliest_ms']['min']))
             rival = stats[against]
         left, right = own.get('latest_ms'),rival.get('earliest_ms')
     elif key in SIZES:
