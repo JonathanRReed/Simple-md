@@ -8,6 +8,7 @@
 //   Only for apps without a sandbox of their own inside: Chromium's helpers do not start in one.
 // The runner selects one reader for every app. Only typing runs post keys. Scrolling is local only.
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
 #import <Vision/Vision.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <dlfcn.h>
@@ -464,7 +465,13 @@ static SCStream *prime(Pictures *pictures, dispatch_queue_t queue) {
     [placeholder.contentView addSubview:stripe];
     [placeholder orderBack:nil];
     [placeholder display];
-    SCWindow *own = ownedWindow((CGWindowID)placeholder.windowNumber, getpid());
+    // macOS lists a window only once its first drawing has been handed over.
+    SCWindow *own = nil;
+    for (double end = now()+2000; !own && now() < end;) {
+        [CATransaction flush];
+        own = ownedWindow((CGWindowID)placeholder.windowNumber, getpid());
+        if (!own) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+    }
     if (!own) finish(@"recorder window unavailable", nil);
     pictures.warm = dispatch_semaphore_create(0);
     SCStream *stream = startStream(own, pictures, queue);
