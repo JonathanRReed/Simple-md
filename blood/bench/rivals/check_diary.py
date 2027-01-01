@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 import plistlib
 import subprocess
@@ -76,6 +77,21 @@ class Diary(unittest.TestCase):
         resumed['runs'].pop(7)
         self.assertEqual(local.summarize(resumed), {})
         self.assertIn('not complete', report.diary_table(resumed))
+
+    def test_diary_tool_failure(self):
+        data = measurements()
+        def fail(app,*args):
+            if app=='ours':
+                return dict(outcome='recorder did not start')
+            return sample(app,*args)
+        local.collect(data,fail,lambda:None)
+        self.assertEqual(len(data['failed_tries']),3)
+        self.assertEqual(sum(r['app']=='compare' for r in data['runs']),22)
+        steps.validate(data,'diary',10)
+        self.assertIn('no result',report.diary_table(data))
+        data['failed_tries'].clear()
+        with self.assertRaises(ValueError):
+            steps.validate(data,'diary',10)
 
     def test_one_failed(self):
         data = measurements()
@@ -246,6 +262,34 @@ class Diary(unittest.TestCase):
                 self.assertEqual(exe.name, 'standin')
                 self.assertIn(exe.relative_to(root).parts[0], diary.STANDINS)
 
+    def test_report_uses_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            local.save(root/'ready.json',dict(recipe='abc',commit='abc'))
+            data = measurements()
+            local.collect(data,sample,lambda:None)
+            path = root/'diary.json'
+            local.save(path,data)
+            steps.mark(root,'diary')
+            def show(p):
+                return subprocess.run([sys.executable,'-B',report.__file__,p],text=True,capture_output=True)
+            self.assertIn('Plant diary',show(path).stdout)
+            other = root/'changed'
+            local.save(other,dict(data,started='wrong'))
+            for case in ('linked','changed','missing marker'):
+                with self.subTest(case=case):
+                    path.unlink()
+                    if case=='linked':
+                        path.symlink_to(other)
+                    elif case=='changed':
+                        path.write_bytes(other.read_bytes())
+                    else:
+                        local.save(path,data)
+                        (root/'steps/diary').unlink()
+                    bad = show(path)
+                    self.assertNotEqual(bad.returncode,0)
+                    self.assertEqual(bad.stdout,'')
+
     def test_result_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -326,6 +370,11 @@ class Diary(unittest.TestCase):
                 steps.checkpoint(root,'diary',resume=True,count=10)
             self.assertFalse((root/'steps/diary').exists())
 
+    def test_diary_before_scroll(self):
+        commands = [line.split('run ')[1].split(' --')[0] for line in (Path(lib.HERE)/'night.sh').read_text().splitlines()
+                    if line.startswith(('run measure','ROUNDS=10 run','run windows'))]
+        self.assertEqual(commands,['measure open-1','measure open-2','measure diary','measure scroll','windows'])
+
     def test_night(self):
         # Run the actual shell gates. No real runner, registration service or
         # app is reachable from this temporary script folder.
@@ -365,10 +414,14 @@ if __name__ == '__main__':
                     apps += ['vscode','vscode-source','markedit','obsidian','zettlr']
                 if step!='open-1':
                     apps.append('macdown')
+                apps = {a:dict(name=a,version='1') for a in apps}
                 data = dict(part=part, apps=apps, runs=[], left_out={}, missing={'small':{},'five':{}},
-                            skipped={'scroll':{},'typing':{}}, scroll=part=='scroll', calibrated=True, rounds=1)
+                            skipped={'scroll':{},'typing':dict.fromkeys(apps,'not part of this set')},
+                            scroll=part=='scroll', calibrated=True, rounds=1)
                 with patch.object(rounds,'ROUNDS',1):
-                    local.collect(data,lambda *args:dict(outcome='ok',word_ms=1,scroll_distance_lines=10),lambda:None)
+                    local.collect(data,lambda *args:dict(outcome='ok',word_ms=1,window_ms=1,word_step_ms=1,
+                                  memory_mb=1,cpu_ms_in_10s=1,still_share=.1,standstill_ms=5,empty_share=0,
+                                  scroll_from_line=3,scroll_to_line=13,scroll_distance_lines=10),lambda:None)
                 local.save(root/(step+'.json'),data)
                 steps.mark(root,step)
             (root/'before.json').write_text('{}')
@@ -398,6 +451,16 @@ if __name__ == '__main__':
             self.assertEqual(local.load(root/'diary.json'), data)
             self.assertEqual((root/'open-2.json').read_bytes(), unchanged)
             self.assertIn('turns by position',finished.stdout)
+            good = subprocess.run([sys.executable,'-B',report.__file__,root],text=True,capture_output=True)
+            self.assertEqual(good.returncode,0,good.stderr)
+            for name in steps.SETS:
+                self.assertIn(name+' ',good.stdout)
+            with (root/'open-2.json').open('ab') as out:
+                out.write(b' ')
+            bad = subprocess.run([sys.executable,'-B',report.__file__,root],text=True,capture_output=True)
+            self.assertNotEqual(bad.returncode,0)
+            self.assertIn('open-2',bad.stderr)
+            self.assertEqual(bad.stdout,'')
             (root/'open-2.json').unlink()
             broken = night(16)
             self.assertIn('STOPPED',broken.stdout)

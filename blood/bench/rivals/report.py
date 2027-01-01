@@ -6,6 +6,8 @@ from statistics import median
 import sys
 
 import diary
+import outcomes
+import steps
 from lib import APPS, KINDS
 from rounds import LETTERS, ROUNDS
 
@@ -83,9 +85,12 @@ def verdict(metric, ours, theirs, hz=None):
     }[metric]
 
     def better(a,b):
-        # Compare the stored decimal values directly. No tolerance that
-        # could promote a near miss to a win.
         a, b = Decimal(str(a)), Decimal(str(b))
+        if metric in SCROLL:
+            # Fractions of a refresh repeat in decimal. Nine places preserve
+            # even a half-refresh median while removing binary division noise.
+            unit = Decimal('0.000000001')
+            a, b = a.quantize(unit), b.quantize(unit)
         return a < b and b-a >= max(Decimal(str(absolute)),Decimal(str(ratio))*b)
 
     a = ours.get('median',ours.get('value'))
@@ -149,9 +154,7 @@ def scroll_distances(data):
         rows = [r for r in data['runs'] if r['app']==app and r['kind']=='five'
                 and r['mode']=='scroll' and r['round']]
         complete = sorted(r['round'] for r in rows) == list(range(1,data.get('rounds',10)+1))
-        if complete and rows and all(r['outcome']=='ok' and r.get('scroll_from_line',0)>0
-                                     and r.get(DISTANCE,0)>0 and r.get('scroll_to_line') ==
-                                     r['scroll_from_line']+r[DISTANCE] for r in rows):
+        if complete and rows and all(r['outcome']=='ok' and outcomes.moved(r) for r in rows):
             stats[DISTANCE] = spread([r[DISTANCE] for r in rows])
         else:
             for key in (*SCROLL,DISTANCE,'empty_share'):
@@ -396,6 +399,9 @@ def diary_table(data):
     if not data.get('rehearsal'):
         lines.insert(-1, 'SimpleMD 0.5.0 runs as Electron with updates, login items and system recents off.')
     for app, info in data['apps'].items():
+        if app in data['left_out']:
+            lines.append(f"{info['name']}\t{info['version']}\tno result\t{data['left_out'][app]}")
+            continue
         stats = summary(data, 'diary', app)
         values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) for k in ('word_ms', 'memory_mb')]
         lines.append('\t'.join([info['name'], info['version'], *values,*details(stats)]))
@@ -451,11 +457,19 @@ def save(pair, dest):
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         path = Path(sys.argv[1])
-        files = [path/name for name in ('open-1.json','open-2.json','scroll.json','diary.json')] if path.is_dir() else [path]
-        for file in files:
-            data = json.loads(file.read_text())
+        try:
+            if path.is_dir():
+                results = steps.verify(path, final=True)
+            else:
+                verified = steps.verify(path.parent)
+                if path.suffix != '.json' or path.stem not in verified:
+                    raise ValueError(f'No verified result for {path.name}')
+                results = {path.stem: verified[path.stem]}
+        except (OSError, ValueError) as error:
+            sys.exit(str(error))
+        for name, data in results.items():
             ROUNDS = data['rounds']
-            print(file.stem, data.get('started',''), data.get('machine',{}).get('model',''),
+            print(name, data.get('started',''), data.get('machine',{}).get('model',''),
                   data.get('machine',{}).get('macos',''))
             if data.get('part') == 'diary':
                 print(diary_table(data),end='')

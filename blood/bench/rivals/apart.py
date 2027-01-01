@@ -76,7 +76,7 @@ def inventory(home):
     return files
 
 
-def opened(line, home):
+def opening(line, home):
     # Wide fs_usage rows end with elapsed seconds, optional W and process.thread.
     if not re.search(r'\s(?:open\w*|creat|fopen|guarded_open\w*)\s', line):
         return None
@@ -84,8 +84,16 @@ def opened(line, home):
     if start < 0:
         return None
     tail = line[start+len(str(home))+1:]
-    fields = re.split(r'\s+\d+\.\d{6,}\s+', tail, maxsplit=1)
-    return fields[0].strip() if len(fields) == 2 else ''
+    fields = re.split(r'\s+\d+\.\d{6,}(?:\s+|$)', tail, maxsplit=1)
+    if len(fields) != 2:
+        return '', None
+    process = re.fullmatch(r'(?:W\s+)?(.+)\.\d+', fields[1].strip())
+    return fields[0].strip(), process[1].strip() if process else None
+
+
+def opened(line, home):
+    event = opening(line, home)
+    return event[0] if event else None
 
 
 class Trace:
@@ -93,17 +101,22 @@ class Trace:
     def __init__(self, home):
         self.home = home
         self.paths = set()
+        self.processes = {}
         self.bad = False
 
     def read(self):
         for line in self.process.stdout:
             if re.search('lost events|events lost|dropped events|buffer overrun', line, re.I):
                 self.bad = True
-            path = opened(line, self.home)
+            event = opening(line, self.home)
+            if not event:
+                continue
+            path, process = event
             if path == '':
                 self.bad = True
             elif path:
                 self.paths.add(path)
+                self.processes.setdefault(path,set()).add(process)
 
     def probe(self, name):
         end = time.monotonic()+3
@@ -160,9 +173,20 @@ def inspect(app, home, roots, text):
     time.sleep(10)
     late = kept.wrong()
     paths = trace.paths
+    programs = set(row.get('programs', [])) | set(second.get('programs', []))
+    # fs_usage may truncate the executable name, including in the middle of a helper's name.
+    by_app, unproven = set(), set()
+    for path in paths:
+        for process in trace.processes[path]:
+            if not process or not programs:
+                unproven.add(path)
+            elif any(program.startswith(process) for program in programs):
+                by_app.add(path)
     for path in row.pop('outside', []) + second.pop('outside', []):
         if path.startswith(str(home)+'/'):
-            paths.add(os.path.relpath(path, home))
+            name = os.path.relpath(path, home)
+            paths.add(name)
+            by_app.add(name)  # File descriptors came from the measured process tree.
     changes = {k: 'new' if k not in before else 'removed' if k not in after else 'changed'
                for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
 
@@ -180,7 +204,9 @@ def inspect(app, home, roots, text):
     if row.get('covered'):
         row['outcome'] = 'covered window'
     return dict(row, second_start=second['outcome'], put_back=put_back, not_put_back=left, changed_later=late, traced=trace.traced, picture=picture.is_file(), opened=sorted(paths),
-                opened_data=sorted(x for x in paths if data(x)), home_changes=changes,
+                processes={p:sorted(who or '' for who in trace.processes[p]) for p in sorted(trace.processes) if p in paths},
+                opened_by_app=sorted(by_app), unproven=sorted(unproven),
+                opened_data=sorted(x for x in by_app if data(x)), home_changes=changes,
                 changed=sorted(x for x in changes if data(x)))
 
 
@@ -203,7 +229,7 @@ def fresh(dest):
     for app, info in apps.items():
         if 'error' not in info and app not in lib.VIEWS:
             pack(app, info, dest)
-    passed = dict(outcome='ok', second_start='ok', traced=True, picture=True, changed=[], opened_data=[])
+    passed = dict(outcome='ok', second_start='ok', traced=True, picture=True, changed=[], opened_data=[], opened_by_app=[], unproven=[])
     local.save(dest/'apart.json', dict(recipe=local.recipe(), commit=os.environ['GITHUB_SHA'], apps=apps,
                                        checks={a: dict(outcome=i['error']) if 'error' in i else passed for a, i in apps.items()}))
 

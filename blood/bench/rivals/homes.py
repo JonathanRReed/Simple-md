@@ -160,6 +160,8 @@ def private_files(paths, home, own, owners=()):
         if not path.startswith(str(home)+'/') or path.startswith(str(own)+'/'):
             continue
         name = path[len(str(home))+1:]
+        if name in PRIVATE | set(owners) and not name.endswith(('.plist','.binarycookies','.sfl4')):
+            continue  # Listing a root directory is not a read of its contents.
         if (not name.startswith(('Library/', '.')) or name.startswith('Library/Mobile Documents/')
                 or in_tree(name, owners) or in_tree(name, (p for p in PRIVATE if not p.endswith('.plist')))):
             found.append(path)
@@ -420,7 +422,9 @@ def unexplained(home, before, after, launches, containers=None):
             if app in launches:
                 allowed = [*allowed, str(home/'Library/Containers'/IDS[app])]
             container = next((p for p in allowed if path == Path(p) or Path(p) in path.parents), None)
-            if container:
+            if container and (str(Path(container).relative_to(home)) in LEFT or (
+                    container not in before.get(app,{}) and Path(container).resolve() == Path(container)
+                    and Path(container).is_dir() and created_during(Path(container), launches.get(app,()), birth_only=True))):
                 if container not in retained:
                     print('Protected container retained',container)
                     retained.add(container)
