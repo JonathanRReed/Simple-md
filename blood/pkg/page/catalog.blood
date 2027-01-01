@@ -58,7 +58,7 @@ fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
         heading.push(text)
     }
     if key.starts_with("[") {
-        read_data(mut local,"items",std.bytes.of_str(key))
+        read_data(mut local,"items",std.bytes.of_str(key),src.starts_with("<PropertiesTable"))
         if src.starts_with("<PropertiesTable") && key.contains("properties") &&
             !flatten_parameters(mut local) { return .None }
         return record_table(local,"items",at,c.frame(i-1).after,models,heading)
@@ -67,17 +67,28 @@ fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
     record_table(c.values,key,at,c.frame(i-1).after,models,heading)
 }
 
-// Project one level of property groups into the existing table. Consume
-// every leaf from the private literal map or show the original fallback.
-priv fn parameter_row(mut rows: Map<str,str>,mut values: Map<str,str>,source: str,row: u64,prefix: str) -> Option<str> {
-    if row>=128 { return .None }
-    let name=values.remove("$source.name") ?? { return .None }
-    if name.trim()=="" { return .None }
+// Each property group adds four levels to the literal tree. Its
+// ten-level limit allows two groups below a top-level property.
+priv fn parameter_rows(mut rows: Map<str,str>,mut values: Map<str,str>,source: str,mut row: u64,prefix: str) -> bool {
+    if row>=128 { return false }
+    let name=values.remove("$source.name") ?? { return false }
+    if name.trim()=="" { return false }
     rows.insert("items.$row.name","$prefix$name")
     for key in ["type","typeDescription","required","optional","isOptional","default","defaultValue","description","href"] {
         if values.remove("$source.$key") is .Some(value) { rows.insert("items.$row.$key",move value) }
     }
-    .Some(move name)
+    row+=1
+    let groups=std.num.parse_u64(values.remove(":$source.properties") ?? "0") ?? { return false }
+    for j in 0..groups {
+        let parent="$source.properties.$j"
+        let kind=values.remove("$parent.type") ?? { return false }
+        let count=std.num.parse_u64(values.remove(":$parent.parameters") ?? "") ?? { return false }
+        if count==0 || kind=="" { return false }
+        for k in 0..count {
+            if !parameter_rows(mut rows,mut values,"$parent.parameters.$k",mut row,"$prefix$name / $kind / ") { return false }
+        }
+    }
+    true
 }
 
 priv fn flatten_parameters(mut values: Map<str,str>) -> bool {
@@ -85,19 +96,7 @@ priv fn flatten_parameters(mut values: Map<str,str>) -> bool {
     let rows: Map<str,str>=Map.new()
     let row=0u64
     for i in 0..n {
-        let name=parameter_row(mut rows,mut values,"items.$i",row,"") ?? { return false }
-        row+=1
-        let groups=std.num.parse_u64(values.remove(":items.$i.properties") ?? "0") ?? { return false }
-        for j in 0..groups {
-            let parent="items.$i.properties.$j"
-            let kind=values.remove("$parent.type") ?? { return false }
-            let count=std.num.parse_u64(values.remove(":$parent.parameters") ?? "") ?? { return false }
-            if count==0 || kind=="" { return false }
-            for k in 0..count {
-                if parameter_row(mut rows,mut values,"$parent.parameters.$k",row,"$name / $kind / ") is .None { return false }
-                row+=1
-            }
-        }
+        if !parameter_rows(mut rows,mut values,"items.$i",mut row,"") { return false }
     }
     if !values.is_empty() { return false }
     rows.insert(":items","$row")

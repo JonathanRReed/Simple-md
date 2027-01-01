@@ -51,9 +51,10 @@ priv fn quoted_data(d: [u8],mut i: u64) -> Option<str> {
     .None
 }
 
-priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64) -> bool {
+priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64,table: bool = false) -> bool {
     space(d,mut r.i)
-    if r.i>=d.len() || depth>8 || path.len()>192 || r.count>=1024 { return false }
+    let limit=if table { 10u64 } else { 8u64 }
+    if r.i>=d.len() || depth>limit || path.len()>192 || r.count>=1024 { return false }
     r.count+=1
     let b=d[r.i]
     if b=='{' || b=='[' {
@@ -71,11 +72,14 @@ priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64) -> bool 
                 } else { key=word(d,mut r.i) }
                 if key=="" || key.contains(".") || key.contains(":") || !seen.insert(key.clone()) || !take_byte(d,mut r.i,58) { return false }
             }
-            if !r.read(d,"$path.$key",depth+1) { return false }
+            if !r.read(d,"$path.$key",depth+1,table) { return false }
             n+=1
             if take_byte(d,mut r.i,close) { break }
             if !take_byte(d,mut r.i,44) { return false }
         }
+        // An empty object has no leaf, so a table could silently
+        // accept an unknown field. Reject it in the table reader.
+        if table && !array && n==0 { return false }
         if array { r.leaves.insert(":$path","$n") }
         return true
     }
@@ -92,9 +96,9 @@ priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64) -> bool 
     true
 }
 
-fn read_data(mut values: Map<str,str>,name: str,d: [u8]) {
+fn read_data(mut values: Map<str,str>,name: str,d: [u8],table: bool = false) {
     let r=DataReader {}
-    if !r.read(d,name,0) { return }
+    if !r.read(d,name,0,table) { return }
     space(d,mut r.i)
     if r.i!=d.len() { return }
     r.leaves.for_each { k,v => values.insert(k.clone(),v.clone()) }

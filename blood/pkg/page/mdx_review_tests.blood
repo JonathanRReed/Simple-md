@@ -260,3 +260,15 @@ test "MDX fence titles after ranges keep the name without exposing switches" {
         assert fence_filename(meta)==""
     }
 }
+
+test "MDX property lists accept either literal attribute and two complete levels" {
+    for key in ["props","content"] {
+        let source="<PropertiesTable $key={[{name:'option',properties:[{type:'Options',parameters:[{name:'memory',properties:[{type:'Memory',parameters:[{name:'thread',type:'string',description:'Request ID'}]}]}]}]}]} />"
+        let words=page_words(source,false)?
+        assert words.contains("option / Options / memory / Memory / thread") && words.contains("Request ID") && !words.contains("unavailable")
+        for bad in ["description:run()","description:'PARTIAL',...rest","unknown:'PARTIAL'","unknown:{}"] {
+            let shown=page_words(source.replace("description:'Request ID'",bad),false)?
+            assert shown.contains("unavailable") && !shown.contains("PARTIAL") && !shown.contains("memory")
+        }
+    }
+}

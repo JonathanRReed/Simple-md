@@ -284,7 +284,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 c.choices=language_choices(raw,key)
             }
             if (key=="items" && r.name=="ComponentCatalog") || (key=="types" && r.name=="TypeList") ||
-                (key=="content" && r.name=="PropertiesTable") ||
+                (r.name=="PropertiesTable" && (key=="content" || (key=="props" && raw.starts_with("[")))) ||
                 (key=="parameters" && r.name=="ParametersTable") ||
                 (key=="models" && r.name=="ProviderModelsTable") ||
                 (key=="props" && (r.name=="PropsTable" || r.name=="PropTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
