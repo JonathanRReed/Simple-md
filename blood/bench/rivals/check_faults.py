@@ -160,13 +160,30 @@ class Faults(unittest.TestCase):
                             local.resume_cleanup(root,home,d,root/'copies')
                         self.assertTrue((path/'mine').exists())
                         self.assertTrue((root/'piece-active').exists())
+                        self.assertEqual(local.binding(root),local.load(root/'piece-active'))
+                        (path/'mine').unlink()
+                        path.rmdir()
+                        local.resume_cleanup(root,home,local.load(root/'local.json'),root/'copies')
+                        self.assertFalse((root/'piece-active').exists())
                     else:
                         local.resume_cleanup(root,home,d,root/'copies')
                         self.assertFalse(path.exists())
                         self.assertFalse((root/'piece-active').exists())
                     self.assertEqual(recent.read_bytes(),b'changed by owner')
                     self.assertIn(homes.RECENT_ALL,d['not_put_back'])
-                    withdraw.assert_called_once()
+                    self.assertEqual(withdraw.call_count,2 if unrelated else 1)
+
+    def test_focus_controls(self):
+        d = data(True)
+        d['calibrations'] = []
+        with patch.object(local.time,'sleep'):
+            for i in range(3):
+                local.collect(d,lambda *a:dict(outcome='editor lost focus'),lambda:None)
+                self.assertEqual(d['scroll'],i<2)
+        steps.validate(d,'scroll',10,announce=False)
+        d['calibrations'][0]['outcome'] = 'input'
+        with self.assertRaises(ValueError):
+            steps.validate(d,'scroll',10)
 
     def test_three_calls(self):
         d = data(True)

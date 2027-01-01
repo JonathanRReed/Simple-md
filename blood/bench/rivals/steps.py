@@ -137,6 +137,8 @@ def checkpoint(directory, name, *, resume=False, count=None):
     pending = lib.direct_file(steps/(name+'.pending'), steps)
     if lib.direct_file(steps/name, steps).exists():
         raise ValueError(f'Step already marked: {name}')
+    if not resume and (directory/'piece-active').exists():
+        raise ValueError('Cleanup did not complete')
     if pending.exists():
         # The previous call stopped before either rename, or between them.
         if (directory/'piece-active').exists():

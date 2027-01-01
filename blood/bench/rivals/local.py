@@ -65,6 +65,8 @@ def unpack(directory, artifact, app, info):
 
 
 def unsafe_proof(home, check, back):
+    # The owner allows an app to read its own preferences file, including
+    # md.obsidian.plist, with a copy made beforehand and restored afterwards.
     owners = homes.owner_roots(home, back)
     # A listing of the root itself does not establish that a file in it was read.
     if any(n.rstrip('/').casefold().startswith(root.casefold()+'/')
@@ -379,7 +381,7 @@ def binding(directory):
     return {n: hashlib.sha256(steps.read(directory/n)).hexdigest() for n in ('before.json','local.json','ready.json')}
 
 
-def defer(directory,data,guard):
+def defer(directory,data,guard,review=False):
     piece = data['pieces'][-1]
     piece['interrupted'] = True
     # A later quiet period never extends permission past the last quiet poll.
@@ -387,6 +389,8 @@ def defer(directory,data,guard):
         piece['launches'][app] = [[start,min(end,guard.safe_until)] for start,end in spans if start<=guard.safe_until]
     save(directory/'local.json',data)
     save(directory/'piece-active',binding(directory))
+    if review:
+        return
     print('Paused, cleanup waits for 15 quiet minutes')
     raise SystemExit(75)
 
@@ -424,13 +428,13 @@ def reconcile(directory,home,data,guard,kept=None):
     foreign = 'owner' in piece and not running(['release']) and homes.simplemd_trees(home)!=piece['owner']
     left = [n for n in left if not homes.recent(n)]
     if wrong or foreign or left:
-        data.update(outcome='not complete',summary={})
-        data['not_put_back'] = sorted(set(data.get('not_put_back',[])) | set(left))
-        save(directory/'local.json',data)
+        # Never invalidate the bound checkpoint when a review takes several calls.
+        save(directory/'cleanup-review.json',dict(changes=wrong,foreign=foreign,not_put_back=left))
         raise SystemExit('Review home folder changes: '+' '.join([*left,*(n for _,_,n in wrong),
                          *(['installed SimpleMD folders'] if foreign else [])]))
     guard()
     piece.pop('interrupted',None)
+    lib.direct_file(directory/'cleanup-review.json',directory).unlink(missing_ok=True)
     save(directory/'local.json',data)
     (directory/'piece-active').unlink()
 
@@ -620,6 +624,11 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         save(result,data)
         try:
             reconcile(directory,home,data,guard,kept)
+        except SystemExit:
+            # Preserve the same quiet-time cutoff for a review on the first call.
+            piece['backup_hash'] = hashlib.sha256(steps.read(backup/'hashes.json')).hexdigest()
+            defer(directory,data,guard,review=True)
+            raise
         except UnsafeCleanup as error:
             if str(error) not in ('Mac in use, locked or asleep','Input since the start of this piece'):
                 raise

@@ -78,8 +78,6 @@ def calibrated(row):
 
 
 def recorder_failed(attempts):
-    misses = {'recorder missed at least 2%', 'control lost at least 2% of pictures',
-              'needs a 120 Hz main screen'}
     if len(attempts)<9:
         return False
     last = attempts[-9:]
@@ -87,6 +85,5 @@ def recorder_failed(attempts):
     if type(first) is not int or first<1 or (len(attempts)>9 and attempts[-10].get('call')==first):
         return False
     return all(row.get('call')==first+i//3 and row.get('attempt')==1+i%3 and
-               (row['outcome'] in misses or (fault(row) and row['outcome']!='measurement failed')
-                or (row['outcome']=='ok' and 'refreshes' in row and not calibrated(row)))
+               row.get('outcome') not in (None,'','input','not quiet') and not calibrated(row)
                for i,row in enumerate(last))
