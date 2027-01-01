@@ -51,12 +51,13 @@ SOFTWARE.
 
 ========================================================================
 
-Blood 0.0.23
-https://github.com/anomalyco/blood/tree/v0.0.23
+Blood 0.0.29
+https://github.com/anomalyco/blood/tree/v0.0.29
 
-SimpleMD uses the runtime, standard library and UI toolkit, along with
-packages for color, HTML character references, math and diagrams. The
-Markdown parser also uses case folding and symbol tables from Blood.
+SimpleMD uses the runtime, standard library and a changed copy of the UI
+toolkit from Blood 0.0.23, along with packages for color, HTML character
+references, math and diagrams. The Markdown parser also uses case
+folding and symbol tables from Blood.
 
 MIT License
 

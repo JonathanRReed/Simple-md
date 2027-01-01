@@ -1,9 +1,15 @@
 #!/bin/sh
-# Pinned Blood 0.0.23, with its caches inside the project folder. Always use this, never a bare `blood`.
+# Pinned Blood 0.0.29, with its caches inside the project folder. Always use this, never a bare `blood`.
 root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
 export BLOOD_PKG_CACHE="$root/cache/pkgs" BLOOD_CACHE_DIR="$root/cache/blood" BLOOD_CACHE_MAX_GB=1
 export BLOOD_TOOLCHAIN=local BLOOD_COLOR=never BLOOD_JOBS="${BLOOD_JOBS:-2}"
 "$(dirname "$0")/tools/trim-cache" >/dev/null 2>&1
+# Every release build gets the settings of the app people use, so that no test proves another program:
+# small code, joined over the whole program. Overflow and bounds checks stay on.
+# --emit ir, for Windows, refuses both settings.
+if [ "$1" = build ]; then
+  case " $* " in *" --opt"*|*" --emit"*) ;; *" --release "*) set -- "$@" --opt s --lto full;; esac
+fi
 # `test` without a name runs all 1,500 tests of the workspace and takes 14 GB.
 if [ "$1" = test ]; then
   shift; named=
@@ -16,8 +22,8 @@ if [ "$1" = test ]; then
   fi
   mkdir -p "$root/cache"
   if [ -x /usr/bin/lockf ]; then
-    exec /usr/bin/lockf -k "$root/cache/test.lock" "$root/toolchain/blood-0.0.23-f3fc22cb0/bin/blood" "$@"
+    exec /usr/bin/lockf -k "$root/cache/test.lock" "$root/toolchain/blood-0.0.29-e81cbcb1b/bin/blood" "$@"
   fi
-  exec flock "$root/cache/test.lock" "$root/toolchain/blood-0.0.23-f3fc22cb0/bin/blood" "$@"
+  exec flock "$root/cache/test.lock" "$root/toolchain/blood-0.0.29-e81cbcb1b/bin/blood" "$@"
 fi
-exec "$root/toolchain/blood-0.0.23-f3fc22cb0/bin/blood" "$@"
+exec "$root/toolchain/blood-0.0.29-e81cbcb1b/bin/blood" "$@"

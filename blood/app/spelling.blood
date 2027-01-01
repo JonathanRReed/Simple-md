@@ -40,7 +40,7 @@ fn visible_prose_rows(source: page.Source) -> Vec<text.Span> {
     let spans: Vec<text.Span>=[]
     let previous=0u64
     for row in source.rows {
-        if row.y>=source.height { break }
+        if row.y>=source.height+page.SOURCE_FOOT { break }
         if row.y+source.pitch<=0.0 { continue }
         if spans.is_empty() || row.number>previous+1 {
             spans.push(text.Span { from:row.from,to:row.to })

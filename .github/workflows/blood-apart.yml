@@ -54,11 +54,11 @@ jobs:
           echo "SIMPLEMD_BLOOD_ROOT=$root" >> "$GITHUB_ENV"
           notes=$(mktemp -d /tmp/notes.XXXXXXXX)
           echo "COMPARE_DIR=$notes" >> "$GITHUB_ENV"
-          dest="$root/toolchain/blood-0.0.23-f3fc22cb0/bin"
+          dest="$root/toolchain/blood-0.0.29-e81cbcb1b/bin"
           mkdir -p "$dest" "$root/cache"
           archive="$RUNNER_TEMP/blood.tar.gz"
-          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz -o "$archive"
-          echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  $archive" | shasum -a 256 -c -
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-macos-arm64.tar.gz -o "$archive"
+          echo "f9d08c66232ecf20ac9b57653e9556fd1f21e956e72cae2ba7cf829e303e7e86  $archive" | shasum -a 256 -c -
           tar -xzf "$archive" -C "$dest"
       - name: Check the unpacker
         run: |

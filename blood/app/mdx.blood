@@ -175,6 +175,20 @@ priv fn content_root(prefix: str,site: str) -> str {
 
 priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
     let name=item.file
+    if item.exact && name.starts_with("@components/") {
+        let path=name[1..name.len()]
+        if !page.site_request(path) { return [] }
+        // A refused first candidate stops the walk. Only absence
+        // permits the site's other conventional component directory.
+        return ["${site}src/$path","$site$path"]
+    }
+    if name.starts_with("@site/") {
+        let path=name[6..name.len()]
+        if !page.site_request(path) { return [] }
+        let normalized=project_path(site,path) ?? { return [] }
+        if item.tag!="" && !path.contains(".") { return ["$normalized.tsx","$normalized.jsx"] }
+        return [normalized]
+    }
     if name.starts_with("/") {
         let path=name[1..name.len()]
         if item.exact { return ["$site$path"] }
@@ -299,7 +313,7 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
         }
         if item.area=="api" { api_description(mut item,folder,mut budget); continue }
         if budget.count>=24 || budget.left==0 { return }
-        if !budget.project && item.file.starts_with("/") { continue }
+        if !budget.project && (item.file.starts_with("/") || item.file.starts_with("@site/") || item.exact) { continue }
         let file=""
         let n=0i64
         let buf=Vec.filled<u8>(std.num.min(budget.left,131072u64)+1,0)
@@ -311,7 +325,7 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
             file=candidate.clone()
             break
         }
-        if n==0 && file!="" && item.area=="includes" { item.empty_file() }
+        if n==0 && file!="" && (item.area=="includes" || file.ends_with(".md") || file.ends_with(".mdx")) { item.empty_file() }
         if n<=0 { continue }
         budget.left-=n.to_u64()
         buf.truncate(n.to_u64())
@@ -348,6 +362,7 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
             budget.stack.truncate(budget.stack.len()-1)
             read.facts.fill(nested)
         }
+        item.bind_partial(mut read,tree,now)
         let child=read.excerpt(tree,now,item.file,.Some(steps(prefix,folder_of(file))))
         let size=child.here().to_u64()
         if size>0 && size<=budget.left {

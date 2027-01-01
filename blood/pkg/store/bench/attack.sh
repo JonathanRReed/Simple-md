@@ -6,7 +6,7 @@ dir=$(mktemp -d)
 trap 'rm -f "$dir/proof"; rmdir "$dir"' EXIT
 sysctl -n machdep.cpu.brand_string vm.loadavg
 sw_vers -productVersion
-BLOOD_JOBS=2 ../../bloodw build storebench.main --release --opt 3 -o "$dir/proof"
+BLOOD_JOBS=2 ../../bloodw build storebench.main --release -o "$dir/proof"
 "$dir/proof" merge &
 merges=$!
 python3 -u bench/attack.py "$dir/proof" &

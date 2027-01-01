@@ -11,7 +11,7 @@ __attribute__((weak)) void sm_paint(void *rows,size_t size,uint64_t stride,uint6
 // Only the document app overrides this alongside sm_paint.
 __attribute__((weak)) bool ui_cpu_documents(void) { return false; }
 
-enum { SYMBOLS=ATLAS_SIZE*ATLAS_SIZE + 4*COLOR_ATLAS_SIZE*COLOR_ATLAS_SIZE,
+enum { SYMBOLS=ATLAS_MAX_SIZE*ATLAS_MAX_SIZE + 4*COLOR_ATLAS_MAX_SIZE*COLOR_ATLAS_MAX_SIZE,
        LARGE=SYMBOLS+1024*1024, PHOTOS=LARGE+LARGE_GLYPH_BYTES };
 static uint8_t *masks;
 static struct { unsigned start,w,h; } photos[MAX_IMAGES];
@@ -52,15 +52,15 @@ static unsigned upload_photo(unsigned id,const uint8_t *rgba,size_t len,unsigned
 }
 
 static bool symbol_mask(UiMetal *m,unsigned w,unsigned h,const uint8_t *src,uint16_t *x,uint16_t *y) {
-    if (m->icon_shelf_x+w>1024) {
-        m->icon_shelf_y+=m->icon_shelf_h;
-        m->icon_shelf_x=m->icon_shelf_h=0;
+    if (m->icon_pack.sx+w>1024) {
+        m->icon_pack.sy+=m->icon_pack.sh;
+        m->icon_pack.sx=m->icon_pack.sh=0;
     }
-    if (m->icon_shelf_y+h>1024) { atomic_store(&m->icon_atlas_full,true); return false; }
-    *x=m->icon_shelf_x; *y=m->icon_shelf_y;
+    if (m->icon_pack.sy+h>1024) { atomic_store(&m->icon_atlas_full,true); return false; }
+    *x=m->icon_pack.sx; *y=m->icon_pack.sy;
     for (unsigned j=0;j<h;j++)
         for (unsigned i=0;i<w;i++) masks[SYMBOLS+(*y+j)*1024+*x+i]=src[4*(j*w+i)+3];
-    m->icon_shelf_x+=w;
-    m->icon_shelf_h=MAX(m->icon_shelf_h,h);
+    m->icon_pack.sx+=w;
+    m->icon_pack.sh=MAX(m->icon_pack.sh,h);
     return true;
 }

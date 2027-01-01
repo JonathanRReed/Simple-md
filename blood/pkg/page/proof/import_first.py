@@ -33,7 +33,12 @@ with candidate(mirror) as stage, tempfile.TemporaryDirectory() as temp:
         }
     }
 '''
-    src.write_text(old[:insertion] + hold + old[insertion:])
+    # Pause after the first read, when the descriptor and original size
+    # are already known. The helper edits only its private source copy.
+    after = "used += (size_t)got;"
+    at = old.index(after, insertion) + len(after)
+    pause = hold.replace('"slow.md"', '"race.ts"')
+    src.write_text(old[:insertion] + hold + old[insertion:at] + pause + old[at:])
     subprocess.run([root / "bloodw", "build", "app.main", "--release", "-o", "barrier"], cwd=stage, check=True)
     site = Path(temp)
     note = site / "guide.mdx"
@@ -61,3 +66,38 @@ with candidate(mirror) as stage, tempfile.TemporaryDirectory() as temp:
     assert app.returncode == 0 and "ready true" in log
     assert (site / "first.png").read_bytes() != (site / "second.png").read_bytes()
     print("The reader drew Harbor while the import was blocked and redrew after release")
+
+    (site / ".git").mkdir()
+    (site / ".git/HEAD").write_text("ref: refs/heads/main\n")
+    note.write_text("import Part from '!!raw-loader!@site/race.ts'\n\n<Snippet source={Part} />")
+    file = site / "race.ts"
+    outside = stage / "outside.ts"
+    outside.write_text("OUTSIDE_FIXTURE")
+    for action in ("grow", "link"):
+        wait.unlink()
+        go.unlink()
+        dest = site / (action + ".html")
+        file.write_text("ORIGINAL_FIXTURE")
+        with subprocess.Popen([stage / "barrier", "--headless-render", note, dest, "--html"], env=env) as app:
+            try:
+                until = time.monotonic() + 4
+                while not wait.exists() and app.poll() is None and time.monotonic() < until:
+                    time.sleep(.005)
+                assert wait.exists(), action
+                if action == "grow":
+                    with file.open("ab") as f:
+                        f.write(b"GROWN_FIXTURE" * 12000)
+                else:
+                    file.unlink()
+                    file.symlink_to(outside)
+            finally:
+                go.touch()
+                app.wait(timeout=10)
+        assert app.returncode == 0
+        page = dest.read_text()
+        assert "OUTSIDE_FIXTURE" not in page and "GROWN_FIXTURE" not in page
+        if action == "grow":
+            assert "ORIGINAL_FIXTURE" not in page and "Missing" in page
+        else:
+            assert "ORIGINAL_FIXTURE" in page or "Missing" in page
+    print("Growth and replacement by a link after the first read passed")

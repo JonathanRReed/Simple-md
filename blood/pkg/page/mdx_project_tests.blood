@@ -143,3 +143,10 @@ test "MDX project generated links require a real HTTPS host and show it in visib
     let words=page_words(good,false)?
     assert words.contains("example.org") && words.contains("codesandbox.io")
 }
+
+test "MDX project named imports preserve written lists and missing source titles" {
+    let raw="import { Paths } from '@site/src/Paths'\nimport Demo from '!!raw-loader!@site/src/demo.ts'\n\n<Paths items={[{title:'River walk',href:'/map'}]} />\n\n<Snippet source={Demo} title='tour.ts' />"
+    let s=page_words(raw,false)?
+    assert s.contains("River walk") && !s.contains("Paths unavailable")
+    assert s.contains("tour.ts") && s.contains("Missing")
+}

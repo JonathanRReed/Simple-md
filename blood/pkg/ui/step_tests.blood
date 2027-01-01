@@ -7,7 +7,7 @@ pub enum Msg { Go }
 /// the box's floor: the far one is laid out and painted outside the clip, so a click where its
 /// unclipped rect would have been belongs to nothing.
 @derive(Copy)
-pub struct Clipped { clicks: u64 }
+pub struct Clipped { pub clicks: u64 }
 
 priv fn clipped_draw(s: Clipped, mut v: ui.View<Msg>) {
     v.col("root", ui.Box {}, |mut v| {
@@ -52,7 +52,7 @@ test "a click on a clipped-out button sends nothing, while the visible one still
 
 /// A clipping box with no height: its button's clip is empty, so it takes no click, and a clipping box inside keeps it empty.
 @derive(Copy)
-pub struct Squeezed { clicks: u64 }
+pub struct Squeezed { pub clicks: u64 }
 
 priv fn squeezed_draw(s: Squeezed, mut v: ui.View<Msg>) {
     v.col("root", ui.Box {}, |mut v| {
@@ -90,7 +90,7 @@ pub enum Beat { Kick, First, Second }
 
 /// `Kick` asks for `First` 1000 ns on, and `First` asks for `Second` 500 ns after it fires.
 @derive(Copy)
-pub struct Chain { firsts: u64 = 0, seconds: u64 = 0 }
+pub struct Chain { pub firsts: u64 = 0, pub seconds: u64 = 0 }
 
 priv fn chain_draw(s: Chain, mut v: ui.View<Beat>) {
     v.text("t", "chain", ui.StyleId.none())
@@ -107,7 +107,7 @@ priv fn chain_on(mut s: Chain, move msg: Beat, move cmds: ui.Cmds<Beat>) -> ui.C
 
 /// A shell that paints from `shown` itself, as `MacShell` and `LinuxShell` do.
 @derive(Copy)
-pub struct GpuShaped { hits: u64, quads: u64, runs: u64 }
+pub struct GpuShaped { pub hits: u64, pub quads: u64, pub runs: u64 }
 
 impl ui.engine.Backend for GpuShaped {
     fn present(mut sh: GpuShaped, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) {
@@ -158,9 +158,9 @@ pub enum OvMsg { BaseBefore, ModalBtn, BaseAfter, Other }
 /// the same region, plus a second base button outside the modal and a base scroll view under it.
 @derive(Copy)
 pub struct OverlayApp {
-    last: u64 = 0u64
-    clicks: u64 = 0u64
-    show_fade: bool = false
+    pub last: u64 = 0u64
+    pub clicks: u64 = 0u64
+    pub show_fade: bool = false
 }
 
 priv fn overlay_app_draw(s: OverlayApp, mut v: ui.View<OvMsg>) {
@@ -247,9 +247,9 @@ pub enum FocusMsg { A, Dis, GroupDis, Fade, ClippedBtn, C, Reveal }
 
 @derive(Copy)
 pub struct FocusApp {
-    fired: u64 = 0u64
-    last: u64 = 0u64
-    show_fade: bool = false
+    pub fired: u64 = 0u64
+    pub last: u64 = 0u64
+    pub show_fade: bool = false
 }
 
 priv fn focus_app_draw(s: FocusApp, mut v: ui.View<FocusMsg>) {
@@ -292,11 +292,16 @@ priv fn focus_app_on(mut s: FocusApp, move msg: FocusMsg, move cmds: ui.Cmds<Foc
     cmds
 }
 
-test "disabled, ancestor-disabled, alpha == 0, and clipped buttons are unclickable and unfocusable; Shift+Tab cycles backward" {
+priv fn open_focus() -> (FocusApp, ui.Scene<FocusMsg>, ui.FakeShell) {
     let app = FocusApp {}
-    let w = ui.Scene.open<FocusMsg>(64, 240.0, 300.0)
-    let shell = ui.FakeShell {}
-    let _ = w.step_with(app, mut shell, ui.OutlineText {}, focus_app_draw)
+    let w = ui.Scene.open<FocusMsg>(64u64, 240.0, 300.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, focus_app_draw)
+    (app, w, sh)
+}
+
+test "disabled, ancestor-disabled, alpha == 0, and clipped buttons are unclickable and unfocusable; Shift+Tab cycles backward" {
+    let (app, w, shell) = open_focus()
 
     let id_a = ui.key("root").child("a")
     let id_dis = ui.key("root").child("dis")
@@ -382,10 +387,7 @@ test "disabled, ancestor-disabled, alpha == 0, and clipped buttons are unclickab
 }
 
 test "Left and Right step the caret on UTF-8 scalar boundaries and clamp to field byte length" {
-    let app = FocusApp {}
-    let w = ui.Scene.open<FocusMsg>(64, 240.0, 300.0)
-    let shell = ui.FakeShell {}
-    let _ = w.step_with(app, mut shell, ui.OutlineText {}, focus_app_draw)
+    let (app, w, _shell) = open_focus()
 
     // "aé日😀b" has byte offsets: 0 ('a'), 1 ('é', 2B), 3 ('日', 3B), 6 ('😀', 4B), 10 ('b', 1B), 11 (end).
     let fld = ui.key("root").child("utf8_field")
@@ -440,8 +442,8 @@ pub enum RichMsg {
 }
 
 pub struct RichTimerApp {
-    fired: Vec<str>
-    follow_fired: u64
+    pub fired: Vec<str>
+    pub follow_fired: u64
 }
 
 priv fn rich_timer_app_draw(s: RichTimerApp, mut v: ui.View<RichMsg>) {
@@ -531,7 +533,7 @@ test "O(1) Frame.swap_shown keeps w.slab.shown as the just-presented frame and p
 pub enum NestedMsg { OuterBtn, InnerTop, InnerBot }
 
 @derive(Copy)
-pub struct NestedScrollApp { last: u64 = 0u64, clicks: u64 = 0u64 }
+pub struct NestedScrollApp { pub last: u64 = 0u64, pub clicks: u64 = 0u64 }
 
 priv fn nested_scroll_app_draw(s: NestedScrollApp, mut v: ui.View<NestedMsg>) {
     v.col("root", ui.Box {}, |mut v| {
@@ -671,9 +673,9 @@ pub enum WrapFocusMsg { ToggleMid, DisableAll, Press { id: u64 } }
 
 @derive(Copy)
 pub struct WrapFocusApp {
-    mid_disabled: bool = false
-    all_disabled: bool = false
-    pressed: u64 = 0u64
+    pub mid_disabled: bool = false
+    pub all_disabled: bool = false
+    pub pressed: u64 = 0u64
 }
 
 priv fn wrap_focus_app_draw(s: WrapFocusApp, mut v: ui.View<WrapFocusMsg>) {
@@ -789,7 +791,7 @@ priv fn warm_utf8_caret_select_backspace(
 pub enum BoundBsMsg { CustomBackspace }
 
 @derive(Copy)
-pub struct BoundBsApp { custom_bs: u64 = 0u64 }
+pub struct BoundBsApp { pub custom_bs: u64 = 0u64 }
 
 priv fn bound_bs_app_draw(s: BoundBsApp, mut v: ui.View<BoundBsMsg>) {
     v.col("root", ui.Box {}, |mut v| {
@@ -805,10 +807,7 @@ priv fn bound_bs_app_on(mut s: BoundBsApp, move msg: BoundBsMsg, move cmds: ui.C
 }
 
 test "UTF-8 multi-byte Shift+Arrow selection, Left/Right selection collapse, Backspace stepping, and View.key override work with 0 warm allocs" {
-    let app = FocusApp {}
-    let w = ui.Scene.open<FocusMsg>(64u64, 240.0, 300.0)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, focus_app_draw)
+    let (app, w, sh) = open_focus()
 
     // "aé日😀b" offsets: 0 ('a'), 1 ('é' 2B), 3 ('日' 3B), 6 ('😀' 4B), 10 ('b' 1B), 11 (end).
     let fld = ui.key("root").child("utf8_field")
@@ -929,10 +928,7 @@ test "an EV_BLUR during a captured press releases it, so the pointer up activate
 }
 
 test "A11Y focus and press reach a visible enabled non-first button by its 64-bit id and fake no disabled or clipped hit" {
-    let app = FocusApp {}
-    let w = ui.Scene.open<FocusMsg>(64u64, 240.0, 300.0)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, focus_app_draw)
+    let (app, w, _sh) = open_focus()
 
     let id_a = ui.key("root").child("a")
     let id_c = ui.key("root").child("c")
@@ -973,10 +969,10 @@ test "A11Y focus and press reach a visible enabled non-first button by its 64-bi
     assert app.fired == 1u64 && app.last == 6u64 && w.eph.focus == id_c
 }
 @derive(Eq, Show, Copy)
-enum TimerMsg { Arm, Early, Late }
+priv enum TimerMsg { Arm, Early, Late }
 
 @derive(Copy)
-struct TimerApp { early: u64, late: u64 }
+priv struct TimerApp { early: u64, late: u64 }
 
 priv fn timer_app_draw(s: TimerApp, mut v: ui.View<TimerMsg>) {
     v.col("root", ui.Box {}, |mut v| {
@@ -1027,10 +1023,10 @@ test "next_deadline_ns picks the earliest Cmds.after while wants_frame_now stays
 }
 
 @derive(Copy, Eq)
-enum GrowMsg { Expand, Ping }
+priv enum GrowMsg { Expand, Ping }
 
 @derive(Copy)
-struct GrowApp { count: u64, pings: u64 }
+priv struct GrowApp { count: u64, pings: u64 }
 
 priv fn grow_app_draw(s: GrowApp, mut v: ui.View<GrowMsg>) {
     v.col("root", ui.Box {}, |mut v| {
@@ -1241,7 +1237,12 @@ priv fn assert_shown_eq(fs: ui.engine.Shown, rs: ui.engine.Shown) {
     assert fs.exiting_from == rs.exiting_from
     assert fs.fade_exit_count == rs.fade_exit_count
     assert fs.focus_anchor == rs.focus_anchor
+    assert fs.focus_layer_alpha.to_bits() == rs.focus_layer_alpha.to_bits()
+    assert fs.focus_fade_anchor == rs.focus_fade_anchor
+    assert fs.focus_fade_alpha.to_bits() == rs.focus_fade_alpha.to_bits()
     assert fs.focus_visible == rs.focus_visible
+    assert fs.has_hover_effects == rs.has_hover_effects
+    assert fs.has_state_opacity == rs.has_state_opacity
     assert fs.cancel_ime == rs.cancel_ime
     assert fs.moving == rs.moving
     assert fs.scrolling == rs.scrolling
@@ -1445,17 +1446,19 @@ priv fn step_forced_full_hover_field<S: ui.engine.Backend>(
     assert k is ui.engine.FrameKind.Paint
 }
 
+priv fn open_hover(app: HoverApp) -> (ui.Scene<HoverMsg>, ui.FakeShell) {
+    let w = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_app_draw)
+    (w, sh)
+}
+
 test "hover-only Paint populates prev on first Move, then uses fast path with exact FakeShell parity" {
     let app = HoverApp {}
     let ref_app = HoverApp {}
-    let w = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
-    let r = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
-    w.prefer(.Instant)
-    r.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let rsh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_app_draw)
-    let _ = r.step_with(ref_app, mut rsh, ui.OutlineText {}, hover_app_draw)
+    let (w, sh) = open_hover(app)
+    let (r, rsh) = open_hover(ref_app)
 
     let a_ix = w.slab.shown.find(ui.key("root").child("a")) ?? 1000u64
     let b_ix = w.slab.shown.find(ui.key("root").child("b")) ?? 1000u64
@@ -1533,14 +1536,8 @@ test "hover-only Paint populates prev on first Move, then uses fast path with ex
 test "hover-only Paint falls back when decl.marks bytes or flags change in place" {
     let app = HoverApp {}
     let ref_app = HoverApp {}
-    let w = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
-    let r = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
-    w.prefer(.Instant)
-    r.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let rsh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_app_draw)
-    let _ = r.step_with(ref_app, mut rsh, ui.OutlineText {}, hover_app_draw)
+    let (w, sh) = open_hover(app)
+    let (r, rsh) = open_hover(ref_app)
     let a_id = ui.key("root").child("a")
     let a_ix = w.slab.shown.find(a_id) ?? 1000u64
     let b_ix = w.slab.shown.find(ui.key("root").child("b")) ?? 1000u64
@@ -1625,14 +1622,8 @@ priv fn arm_fast_hover_pair(
 test "hover-only Paint falls back on other inputs, invalidate, prefer, trim, external step, and keeps theme parity" {
     let app = HoverApp { with_scroll: true }
     let ref_app = HoverApp { with_scroll: true }
-    let w = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
-    let r = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
-    w.prefer(.Instant)
-    r.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let rsh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_app_draw)
-    let _ = r.step_with(ref_app, mut rsh, ui.OutlineText {}, hover_app_draw)
+    let (w, sh) = open_hover(app)
+    let (r, rsh) = open_hover(ref_app)
     let a_id = ui.key("root").child("a")
     let a_ix = w.slab.shown.find(a_id) ?? 1000u64
     let b_ix = w.slab.shown.find(ui.key("root").child("b")) ?? 1000u64
@@ -1828,10 +1819,7 @@ test "hover-only Paint falls back on other inputs, invalidate, prefer, trim, ext
 test "hover-only Paint falls back with a drifting canvas or focused field, and reuses pose with an unfocused field in Full motion" {
     // Drifting canvas.
     let app = HoverApp { drifting: true }
-    let w = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
-    w.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_app_draw)
+    let (w, sh) = open_hover(app)
     let a_ix = w.slab.shown.find(ui.key("root").child("a")) ?? 1000u64
     let b_ix = w.slab.shown.find(ui.key("root").child("b")) ?? 1000u64
     let (ax, ay) = center_of(w.slab.shown, a_ix)
@@ -1922,14 +1910,8 @@ test "hover-only Paint falls back with a drifting canvas or focused field, and r
 test "consecutive Moves before a single step stay on the hover-only fast path with parity" {
     let app = HoverApp {}
     let ref_app = HoverApp {}
-    let w = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
-    let r = ui.Scene.open<HoverMsg>(64u64, 240.0, 240.0)
-    w.prefer(.Instant)
-    r.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let rsh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_app_draw)
-    let _ = r.step_with(ref_app, mut rsh, ui.OutlineText {}, hover_app_draw)
+    let (w, sh) = open_hover(app)
+    let (r, rsh) = open_hover(ref_app)
 
     let a_ix = w.slab.shown.find(ui.key("root").child("a")) ?? 1000u64
     let b_ix = w.slab.shown.find(ui.key("root").child("b")) ?? 1000u64
@@ -1994,18 +1976,27 @@ priv fn hover_tail_app_on(mut _s: HoverTailApp, move _msg: HoverMsg, move cmds: 
     cmds
 }
 
-priv fn has_hit(out: ui.engine.Projected, id: ui.Id) -> bool {
-    for h in out.hits {
-        if h.id == id { return true }
-    }
-    false
+priv fn has_hit(out: ui.engine.Projected, id: ui.Id) -> bool { hits_with(out, id) > 0u64 }
+
+priv fn open_tail(app: HoverTailApp) -> ui.Scene<HoverMsg> {
+    let w = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw)
+    w
 }
 
-priv fn step_tail_full(mut w: ui.Scene<HoverMsg>, app: HoverTailApp, mut sh: ui.FakeShell, x: f32, y: f32) {
+priv fn step_tail_pair(
+    mut w: ui.Scene<HoverMsg>, mut r: ui.Scene<HoverMsg>, app: HoverTailApp, x: f32, y: f32,
+) -> ui.engine.FrameKind needs { std.test.Asserts } {
     let a = app
+    let sh = ui.FakeShell {}
     w.input_with(mut a, ui.Input.Move { x, y }, hover_tail_app_draw, hover_tail_app_on)
-    w.input_with(mut a, ui.Input.Tick { now_ns: w.now_ns }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(a, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
+    let k = w.step_with(a, mut sh, ui.OutlineText {}, hover_tail_app_draw)
+    r.input_with(mut a, ui.Input.Move { x, y }, hover_tail_app_draw, hover_tail_app_on)
+    r.input_with(mut a, ui.Input.Tick { now_ns: r.now_ns }, hover_tail_app_draw, hover_tail_app_on)
+    assert r.step_with(a, mut sh, ui.OutlineText {}, hover_tail_app_draw) is .Paint
+    k
 }
 
 test "hover-only Paint falls back after View.style (new and interned) and direct Decl style edits" {
@@ -2014,21 +2005,12 @@ test "hover-only Paint falls back after View.style (new and interned) and direct
 
     // (a) Brand-new Style { opacity: 0.0 } via View.style on the trailing button B.
     let app = HoverTailApp {}
-    let w = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    let r = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    w.prefer(.Instant)
-    r.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let rsh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw)
-    let _ = r.step_with(app, mut rsh, ui.OutlineText {}, hover_tail_app_draw)
+    let (w, r) = (open_tail(app), open_tail(app))
     let a_ix = w.slab.shown.find(a_id) ?? 1000u64
     let b_ix = w.slab.shown.find(b_id) ?? 1000u64
     let (ax, ay) = center_of(w.slab.shown, a_ix)
     let (bx, by) = center_of(w.slab.shown, b_ix)
-    w.input_with(mut app, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw)
-    step_tail_full(mut r, app, mut rsh, ax, ay)
+    let _ = step_tail_pair(mut w, mut r, app, ax, ay)
     let n0 = w.slab.v.decl.len()
     let diffs0 = w.a11y.diffs
     let s_slot = w.slab.v.decl.intern_style(ui.engine.NO_SLOT, ui.Style { opacity: 0.0 })
@@ -2036,9 +2018,7 @@ test "hover-only Paint falls back after View.style (new and interned) and direct
     let r_slot = r.slab.v.decl.intern_style(ui.engine.NO_SLOT, ui.Style { opacity: 0.0 })
     r.slab.v.decl.style[n0 - 1u64] = r_slot
     assert w.slab.v.decl.len() == n0
-    w.input_with(mut app, ui.Input.Move { x: bx, y: by }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, app, mut rsh, bx, by)
+    assert step_tail_pair(mut w, mut r, app, bx, by) is .Paint
     assert w.hover_fast_hits == 0u64 && has_hover_bit(w.slab.prev, a_ix)
     assert w.slab.shown.alpha[b_ix] == 0.0
     assert !has_hit(w.slab.out, b_id)
@@ -2047,17 +2027,8 @@ test "hover-only Paint falls back after View.style (new and interned) and direct
 
     // (b) Already-interned Style { opacity: 0.0 } via View.style (decl.styles.len() unchanged).
     let app2 = HoverTailApp { preintern_hidden: true }
-    let w2 = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    let r2 = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    w2.prefer(.Instant)
-    r2.prefer(.Instant)
-    let sh2 = ui.FakeShell {}
-    let rsh2 = ui.FakeShell {}
-    let _ = w2.step_with(app2, mut sh2, ui.OutlineText {}, hover_tail_app_draw)
-    let _ = r2.step_with(app2, mut rsh2, ui.OutlineText {}, hover_tail_app_draw)
-    w2.input_with(mut app2, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    let _ = w2.step_with(app2, mut sh2, ui.OutlineText {}, hover_tail_app_draw)
-    step_tail_full(mut r2, app2, mut rsh2, ax, ay)
+    let (w2, r2) = (open_tail(app2), open_tail(app2))
+    let _ = step_tail_pair(mut w2, mut r2, app2, ax, ay)
     let slen = w2.slab.v.decl.styles.len()
     let diffs2 = w2.a11y.diffs
     let n2 = w2.slab.v.decl.len()
@@ -2066,35 +2037,22 @@ test "hover-only Paint falls back after View.style (new and interned) and direct
     let r_slot2 = r2.slab.v.decl.intern_style(ui.engine.NO_SLOT, ui.Style { opacity: 0.0 })
     r2.slab.v.decl.style[n2 - 1u64] = r_slot2
     assert w2.slab.v.decl.styles.len() == slen
-    w2.input_with(mut app2, ui.Input.Move { x: bx, y: by }, hover_tail_app_draw, hover_tail_app_on)
-    assert w2.step_with(app2, mut sh2, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r2, app2, mut rsh2, bx, by)
+    assert step_tail_pair(mut w2, mut r2, app2, bx, by) is .Paint
     assert w2.hover_fast_hits == 0u64 && has_hover_bit(w2.slab.prev, a_ix)
     assert w2.slab.shown.alpha[b_ix] == 0.0 && !has_hit(w2.slab.out, b_id)
     assert w2.a11y.diffs == diffs2 + 1u64 && w2.a11y.node(b_id) is .None
     assert_hover_parity(w2, r2)
 
     // (c) Direct Decl.style[b_ix] and Decl layout-column mutations (edit_gen unchanged).
-    let w3 = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    let r3 = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    w3.prefer(.Instant)
-    r3.prefer(.Instant)
-    let sh3 = ui.FakeShell {}
-    let rsh3 = ui.FakeShell {}
-    let _ = w3.step_with(app2, mut sh3, ui.OutlineText {}, hover_tail_app_draw)
-    let _ = r3.step_with(app2, mut rsh3, ui.OutlineText {}, hover_tail_app_draw)
+    let (w3, r3) = (open_tail(app2), open_tail(app2))
     let hidden_slot = w3.slab.v.decl.styles.len() - 1u64
     assert w3.slab.v.decl.styles[hidden_slot].opacity == 0.0
-    w3.input_with(mut app2, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    let _ = w3.step_with(app2, mut sh3, ui.OutlineText {}, hover_tail_app_draw)
-    step_tail_full(mut r3, app2, mut rsh3, ax, ay)
+    let _ = step_tail_pair(mut w3, mut r3, app2, ax, ay)
     let eg0 = w3.slab.v.edit_gen
     w3.slab.v.decl.style[b_ix] = hidden_slot.to_u32()
     r3.slab.v.decl.style[b_ix] = hidden_slot.to_u32()
     assert w3.slab.v.edit_gen == eg0
-    w3.input_with(mut app2, ui.Input.Move { x: bx, y: by }, hover_tail_app_draw, hover_tail_app_on)
-    assert w3.step_with(app2, mut sh3, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r3, app2, mut rsh3, bx, by)
+    assert step_tail_pair(mut w3, mut r3, app2, bx, by) is .Paint
     assert w3.hover_fast_hits == 0u64 && has_hover_bit(w3.slab.prev, a_ix) && w3.slab.shown.alpha[b_ix] == 0.0 && !has_hit(w3.slab.out, b_id)
     assert_hover_parity(w3, r3)
 
@@ -2104,14 +2062,10 @@ test "hover-only Paint falls back after View.style (new and interned) and direct
     for col in 0u64..9u64 {
         let x1: f32 = if on_a { 235.0 } else { ax }
         let y1: f32 = if on_a { 155.0 } else { ay }
-        w3.input_with(mut app2, ui.Input.Move { x: x1, y: y1 }, hover_tail_app_draw, hover_tail_app_on)
-        let _ = w3.step_with(app2, mut sh3, ui.OutlineText {}, hover_tail_app_draw)
-        step_tail_full(mut r3, app2, mut rsh3, x1, y1)
+        let _ = step_tail_pair(mut w3, mut r3, app2, x1, y1)
         let x2: f32 = if on_a { ax } else { 235.0 }
         let y2: f32 = if on_a { ay } else { 155.0 }
-        w3.input_with(mut app2, ui.Input.Move { x: x2, y: y2 }, hover_tail_app_draw, hover_tail_app_on)
-        let _ = w3.step_with(app2, mut sh3, ui.OutlineText {}, hover_tail_app_draw)
-        step_tail_full(mut r3, app2, mut rsh3, x2, y2)
+        let _ = step_tail_pair(mut w3, mut r3, app2, x2, y2)
         expected_hits += 1u64
         assert w3.hover_fast_hits == expected_hits
         if col == 0u64 {
@@ -2144,9 +2098,7 @@ test "hover-only Paint falls back after View.style (new and interned) and direct
             r3.slab.v.decl.pad[a_ix] = ui.Insets.unset()
         }
         assert w3.slab.v.edit_gen == eg0
-        w3.input_with(mut app2, ui.Input.Move { x: x1, y: y1 }, hover_tail_app_draw, hover_tail_app_on)
-        assert w3.step_with(app2, mut sh3, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-        step_tail_full(mut r3, app2, mut rsh3, x1, y1)
+        assert step_tail_pair(mut w3, mut r3, app2, x1, y1) is .Paint
         assert w3.hover_fast_hits == expected_hits
         assert_hover_parity(w3, r3)
         on_a = !on_a
@@ -2155,14 +2107,7 @@ test "hover-only Paint falls back after View.style (new and interned) and direct
 
 test "hover-only Paint falls back after standalone Scene.reset_motion on a settled pinned track" {
     let app = HoverTailApp {}
-    let w = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    let r = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    w.prefer(.Instant)
-    r.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let rsh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw)
-    let _ = r.step_with(app, mut rsh, ui.OutlineText {}, hover_tail_app_draw)
+    let (w, r) = (open_tail(app), open_tail(app))
     let a_id = ui.key("root").child("a")
     let b_id = ui.key("root").child("b")
     let a_ix = w.slab.shown.find(a_id) ?? 1000u64
@@ -2171,12 +2116,10 @@ test "hover-only Paint falls back after standalone Scene.reset_motion on a settl
     let (bx, by) = center_of(w.slab.shown, b_ix)
 
     // Install a settled pinned X offset on A and commit it.
-    let zero_pose = ui.motion.Pose { x: 0.0, v: 0.0 }
+    let zero_pose = motion.Pose { x: 0.0, v: 0.0 }
     w.motion.animate(a_id, ui.Prop.X, zero_pose, 24.0, 0u64, .Inherit)
     r.motion.animate(a_id, ui.Prop.X, zero_pose, 24.0, 0u64, .Inherit)
-    w.input_with(mut app, ui.Input.Move { x: bx, y: by }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, app, mut rsh, bx, by)
+    assert step_tail_pair(mut w, mut r, app, bx, by) is .Paint
     assert w.slab.shown.presented[a_ix].x == base_x + 24.0
     assert w.motion.items.len() == 1u64
 
@@ -2184,25 +2127,19 @@ test "hover-only Paint falls back after standalone Scene.reset_motion on a settl
     w.reset_motion()
     r.reset_motion()
     assert w.motion.items.len() == 0u64
-    w.input_with(mut app, ui.Input.Move { x: 235.0, y: 155.0 }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, app, mut rsh, 235.0, 155.0)
+    assert step_tail_pair(mut w, mut r, app, 235.0, 155.0) is .Paint
     assert w.hover_fast_hits == 0u64 && has_hover_bit(w.slab.prev, b_ix)
     assert w.slab.prev.presented[a_ix].x == base_x + 24.0
     assert w.slab.shown.presented[a_ix].x == base_x
     assert_hover_parity(w, r)
 
     // The following Move must also run full commit (not fast path) so stale pinned prev is flushed.
-    w.input_with(mut app, ui.Input.Move { x: bx, y: by }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, app, mut rsh, bx, by)
+    assert step_tail_pair(mut w, mut r, app, bx, by) is .Paint
     assert w.hover_fast_hits == 0u64 && w.slab.prev.presented[a_ix].x == base_x
     assert_hover_parity(w, r)
 
     // Once both buffers match at rest, the next Move re-arms the fast path with full prev parity.
-    w.input_with(mut app, ui.Input.Move { x: 235.0, y: 155.0 }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, app, mut rsh, 235.0, 155.0)
+    assert step_tail_pair(mut w, mut r, app, 235.0, 155.0) is .Paint
     assert w.hover_fast_hits == 1u64 && has_hover_bit(w.slab.prev, b_ix) && w.slab.prev.presented[a_ix].x == base_x
     assert_hover_parity(w, r)
 }
@@ -2213,14 +2150,7 @@ test "hover-only Paint falls back after direct Decl.intern_style private-tail sl
     let app = HoverTailApp { style_b: true }
 
     // Case 1: direct Decl.intern_style before the first Move must NOT preserve pose gen into Move 2.
-    let w = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    let r = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    w.prefer(.Instant)
-    r.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let rsh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw)
-    let _ = r.step_with(app, mut rsh, ui.OutlineText {}, hover_tail_app_draw)
+    let (w, r) = (open_tail(app), open_tail(app))
     let a_ix = w.slab.shown.find(a_id) ?? 1000u64
     let b_ix = w.slab.shown.find(b_id) ?? 1000u64
     let (ax, ay) = center_of(w.slab.shown, a_ix)
@@ -2238,42 +2168,25 @@ test "hover-only Paint falls back after direct Decl.intern_style private-tail sl
     assert w.slab.v.decl.palette_gen != pg0
 
     // Move 1: full commit hides B in shown (prev holds prior visible B).
-    w.input_with(mut app, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, app, mut rsh, ax, ay)
+    assert step_tail_pair(mut w, mut r, app, ax, ay) is .Paint
     assert w.hover_fast_hits == 0u64 && w.slab.shown.alpha[b_ix] == 0.0 && !has_hit(w.slab.out, b_id)
     assert w.slab.prev.alpha[b_ix] == 0.75
     assert_hover_parity(w, r)
 
     // Move 2: must ALSO run full commit so old visible B in prev is flushed, never resurrected.
-    w.input_with(mut app, ui.Input.Move { x: 235.0, y: 155.0 }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, app, mut rsh, 235.0, 155.0)
+    assert step_tail_pair(mut w, mut r, app, 235.0, 155.0) is .Paint
     assert w.hover_fast_hits == 0u64 && w.slab.shown.alpha[b_ix] == 0.0 && w.slab.prev.alpha[b_ix] == 0.0
     assert_hover_parity(w, r)
 
     // Move 3: both buffers match with hidden B; fast path re-arms.
-    w.input_with(mut app, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, app, mut rsh, ax, ay)
+    assert step_tail_pair(mut w, mut r, app, ax, ay) is .Paint
     assert w.hover_fast_hits == 1u64 && w.slab.shown.alpha[b_ix] == 0.0 && w.slab.prev.alpha[b_ix] == 0.0
     assert_hover_parity(w, r)
 
     // Case 2: already warm (both buffers populated) — even the first Move skips fast_hover.
-    let w2 = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    let r2 = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    w2.prefer(.Instant)
-    r2.prefer(.Instant)
-    let sh2 = ui.FakeShell {}
-    let rsh2 = ui.FakeShell {}
-    let _ = w2.step_with(app, mut sh2, ui.OutlineText {}, hover_tail_app_draw)
-    let _ = r2.step_with(app, mut rsh2, ui.OutlineText {}, hover_tail_app_draw)
-    w2.input_with(mut app, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    let _ = w2.step_with(app, mut sh2, ui.OutlineText {}, hover_tail_app_draw)
-    step_tail_full(mut r2, app, mut rsh2, ax, ay)
-    w2.input_with(mut app, ui.Input.Move { x: 235.0, y: 155.0 }, hover_tail_app_draw, hover_tail_app_on)
-    let _ = w2.step_with(app, mut sh2, ui.OutlineText {}, hover_tail_app_draw)
-    step_tail_full(mut r2, app, mut rsh2, 235.0, 155.0)
+    let (w2, r2) = (open_tail(app), open_tail(app))
+    let _ = step_tail_pair(mut w2, mut r2, app, ax, ay)
+    let _ = step_tail_pair(mut w2, mut r2, app, 235.0, 155.0)
     assert w2.hover_fast_hits == 1u64
 
     let slen2 = w2.slab.v.decl.styles.len()
@@ -2284,22 +2197,16 @@ test "hover-only Paint falls back after direct Decl.intern_style private-tail sl
     r2.slab.v.decl.style[b_ix] = rslot2
     assert w2.slab.v.decl.styles.len() == slen2 && slot2 == old_slot2
 
-    w2.input_with(mut app, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    assert w2.step_with(app, mut sh2, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r2, app, mut rsh2, ax, ay)
+    assert step_tail_pair(mut w2, mut r2, app, ax, ay) is .Paint
     assert w2.hover_fast_hits == 1u64 && w2.slab.shown.alpha[b_ix] == 0.0
     assert !has_hit(w2.slab.out, b_id) && w2.a11y.node(b_id) is .None
     assert_hover_parity(w2, r2)
 
-    w2.input_with(mut app, ui.Input.Move { x: 235.0, y: 155.0 }, hover_tail_app_draw, hover_tail_app_on)
-    assert w2.step_with(app, mut sh2, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r2, app, mut rsh2, 235.0, 155.0)
+    assert step_tail_pair(mut w2, mut r2, app, 235.0, 155.0) is .Paint
     assert w2.hover_fast_hits == 1u64 && w2.slab.shown.alpha[b_ix] == 0.0 && w2.slab.prev.alpha[b_ix] == 0.0
     assert_hover_parity(w2, r2)
 
-    w2.input_with(mut app, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    assert w2.step_with(app, mut sh2, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r2, app, mut rsh2, ax, ay)
+    assert step_tail_pair(mut w2, mut r2, app, ax, ay) is .Paint
     assert w2.hover_fast_hits == 2u64 && w2.slab.shown.alpha[b_ix] == 0.0 && w2.slab.prev.alpha[b_ix] == 0.0
     assert_hover_parity(w2, r2)
 }
@@ -2307,26 +2214,16 @@ test "hover-only Paint falls back after direct Decl.intern_style private-tail sl
 test "hover-only Paint keeps prev and shown state parity across Down, off-target Up, and Moves" {
     let app = HoverTailApp {}
     let rapp = HoverTailApp {}
-    let w = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    let r = ui.Scene.open<HoverMsg>(32u64, 240.0, 160.0)
-    w.prefer(.Instant)
-    r.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let rsh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw)
-    let _ = r.step_with(rapp, mut rsh, ui.OutlineText {}, hover_tail_app_draw)
+    let (w, r) = (open_tail(app), open_tail(rapp))
+    let (sh, rsh) = (ui.FakeShell {}, ui.FakeShell {})
     let a_ix = w.slab.shown.find(ui.key("root").child("a")) ?? 1000u64
     let b_ix = w.slab.shown.find(ui.key("root").child("b")) ?? 1000u64
     let (ax, ay) = center_of(w.slab.shown, a_ix)
     let (bx, by) = center_of(w.slab.shown, b_ix)
 
     // Warm prev and take one fast hover to B.
-    w.input_with(mut app, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw)
-    step_tail_full(mut r, rapp, mut rsh, ax, ay)
-    w.input_with(mut app, ui.Input.Move { x: bx, y: by }, hover_tail_app_draw, hover_tail_app_on)
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw)
-    step_tail_full(mut r, rapp, mut rsh, bx, by)
+    let _ = step_tail_pair(mut w, mut r, app, ax, ay)
+    let _ = step_tail_pair(mut w, mut r, app, bx, by)
     assert w.hover_fast_hits == 1u64
 
     // Down on B -> full commit with PRESS set.
@@ -2346,24 +2243,259 @@ test "hover-only Paint keeps prev and shown state parity across Down, off-target
     assert_hover_parity(w, r)
 
     // Move to A -> full commit flushes prev; Move to B and Move to empty hit fast path with full parity.
-    w.input_with(mut app, ui.Input.Move { x: ax, y: ay }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, rapp, mut rsh, ax, ay)
+    assert step_tail_pair(mut w, mut r, app, ax, ay) is .Paint
     assert w.hover_fast_hits == 1u64 && has_hover_bit(w.slab.shown, a_ix)
     assert_hover_parity(w, r)
 
-    w.input_with(mut app, ui.Input.Move { x: bx, y: by }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, rapp, mut rsh, bx, by)
+    assert step_tail_pair(mut w, mut r, app, bx, by) is .Paint
     assert w.hover_fast_hits == 2u64 && has_hover_bit(w.slab.prev, a_ix) && (w.slab.prev.state[b_ix] & ui.engine.PRESS) == 0u8
     assert has_hover_bit(w.slab.shown, b_ix) && (w.slab.shown.state[b_ix] & ui.engine.PRESS) == 0u8
     assert_hover_parity(w, r)
 
-    w.input_with(mut app, ui.Input.Move { x: 235.0, y: 155.0 }, hover_tail_app_draw, hover_tail_app_on)
-    assert w.step_with(app, mut sh, ui.OutlineText {}, hover_tail_app_draw) is ui.engine.FrameKind.Paint
-    step_tail_full(mut r, rapp, mut rsh, 235.0, 155.0)
+    assert step_tail_pair(mut w, mut r, app, 235.0, 155.0) is .Paint
     assert w.hover_fast_hits == 3u64 && has_hover_bit(w.slab.prev, b_ix) && w.eph.hover.is_none()
     assert_hover_parity(w, r)
+}
+
+@derive(Eq, Copy)
+priv enum InheritMode { PaintOnly, UnusedOpacity, RowContainer, HoverOpacity, PressedOpacity, LayoutHover }
+
+priv fn inherit_hover_draw(mode: InheritMode, mut v: ui.View<HoverMsg>) {
+    let base = ui.Color.srgb(24, 24, 28, 1.0)
+    let hi = ui.Color.srgb(60, 80, 120, 1.0)
+    let muted = ui.Color.srgb(140, 140, 150, 1.0)
+    let bright = ui.Color.srgb(245, 245, 250, 1.0)
+    if mode is .UnusedOpacity { let _ = v.style(ui.Style { hover_opacity: .Some(0.5) }) }
+    let row_inh = mode is .RowContainer
+    let r0_id = ui.key("sc").index(0)
+    let row_st = v.style(ui.Style { bg: .Some(base), hover_bg: .Some(hi), inherit_hover: row_inh })
+    let r0_st = v.style(ui.Style { bg: .Some(base), hover_bg: .Some(hi), inherit_hover: row_inh, focus_for: r0_id })
+    let badge_st = v.style(ui.Style {
+        bg: .Some(base), hover_bg: .Some(hi), border_w: 1.0, hover_border: .Some(bright), opacity: 0.4,
+        hover_opacity: if mode is .HoverOpacity { .Some(0.8) } else { .None },
+        pressed_opacity: if mode is .PressedOpacity { .Some(0.5) } else { .None },
+        inherit_hover: !row_inh,
+    })
+    let ink_st = v.style(ui.Style { color: .Some(muted), hover_color: .Some(bright), inherit_hover: !row_inh })
+    let plain_st = v.style(ui.Style { color: .Some(muted), hover_color: .Some(bright) })
+    let close_st = v.style(ui.Style { hover_bg: .Some(hi) })
+    let r0_h: f32 = if mode is .LayoutHover && v.is_hovered(r0_id) { 48.0 } else { 40.0 }
+    v.scroll("sc", ui.Box { w: .Fixed(240.0), h: .Fixed(80.0), max_h: 80.0 }, { mut v =>
+        for i in 0..3 {
+            let st = if i == 0 { r0_st } else { row_st }
+            let h: f32 = if i == 0 { r0_h } else { 40.0 }
+            v.row_ix(i, ui.Box { style: st, w: .Fixed(240.0), h: .Fixed(h) }, { mut v =>
+                if !row_inh { v.on_click(.A) }
+                v.col("badge", ui.Box { style: badge_st, w: .Fixed(80.0), h: .Fixed(30.0) }, { mut v =>
+                    v.text("lbl", "Item", ink_st)
+                    v.icon_styled("ic", "star", ui.Size { w: 12.0, h: 12.0 },
+                        ui.IconSpec { kind: .Symbol, weight: 1, pt_size: 12.0, tint: .StyleInk }, ink_st)
+                })
+                v.text("plain", "Meta", plain_st)
+                v.row("close", ui.Box { style: close_st, w: .Fixed(30.0), h: .Fixed(30.0) }, { mut v =>
+                    v.on_click(.B)
+                    v.text("x", "x", ink_st)
+                })
+            })
+        }
+    })
+}
+
+priv fn inherit_hover_on(mut _m: InheritMode, move _msg: HoverMsg, move cmds: ui.Cmds<HoverMsg>) -> ui.Cmds<HoverMsg> {
+    cmds
+}
+
+priv fn open_inherit<S: ui.engine.Backend>(mode: InheritMode, mut sh: S) -> ui.Scene<HoverMsg> {
+    let w = ui.Scene.open<HoverMsg>(64, 240.0, 140.0)
+    let _ = w.step_with(mode, mut sh, ui.OutlineText {}, inherit_hover_draw)
+    w
+}
+
+@budget(max_heap_allocs: 0)
+priv fn step_inherit_pair<S: ui.engine.Backend>(
+    mut w: ui.Scene<HoverMsg>, mut sh: S, mut r: ui.Scene<HoverMsg>, mut rsh: S,
+    mode0: InheritMode, x: f32, y: f32,
+) {
+    let mode = mode0
+    w.input_with(mut mode, .Move { x, y }, inherit_hover_draw, inherit_hover_on)
+    assert w.step_with(mode, mut sh, ui.OutlineText {}, inherit_hover_draw) is .Paint
+    r.input_with(mut mode, .Move { x, y }, inherit_hover_draw, inherit_hover_on)
+    r.input_with(mut mode, .Tick { now_ns: r.now_ns }, inherit_hover_draw, inherit_hover_on)
+    assert r.step_with(mode, mut rsh, ui.OutlineText {}, inherit_hover_draw) is .Paint
+    assert_hover_parity(w, r)
+}
+
+test "inherit_hover uses fast-hover path with exact FakeShell and GPU parity" {
+    let mode: InheritMode = .PaintOnly
+    let sh = ui.FakeShell {}
+    let rsh = ui.FakeShell {}
+    let win = ui.Window.headless(.Dark)
+    let rwin = ui.Window.headless(.Dark)
+    let w = open_inherit(mode, mut sh)
+    let r = open_inherit(mode, mut rsh)
+    let gw = open_inherit(mode, mut win)
+    let gr = open_inherit(mode, mut rwin)
+    assert w.slab.shown.has_hover_effects
+    assert !w.slab.shown.has_state_opacity
+    assert win.core.fb.icons.len() > 0
+
+    let sc = ui.key("sc")
+    let (r0, r1) = (sc.index(0), sc.index(1))
+    let b0 = w.slab.shown.find(r0.child("badge")) ?? 999
+    let l0 = w.slab.shown.find(r0.child("badge").child("lbl")) ?? 999
+    let p0 = w.slab.shown.find(r0.child("plain")) ?? 999
+    let x0 = w.slab.shown.find(r0.child("close").child("x")) ?? 999
+    let b1 = w.slab.shown.find(r1.child("badge")) ?? 999
+    assert p0 < w.slab.shown.id.len()
+    let (c0x, c0y) = center_of(w.slab.shown, w.slab.shown.find(r0.child("close")) ?? 0)
+    let (c1x, c1y) = center_of(w.slab.shown, w.slab.shown.find(r1.child("close")) ?? 0)
+    // Enter r0 (warms prev), nested r0/close, r1, r1/close, clipped r2, re-enter r0, leave.
+    let moves: [(f32, f32, bool, bool, bool); 7] = [
+        (20.0, 20.0, true, false, false), (c0x, c0y, true, true, false),
+        (20.0, 60.0, false, false, true), (c1x, c1y, false, false, true),
+        (20.0, 100.0, false, false, false), (20.0, 20.0, true, false, false),
+        (-1.0, -1.0, false, false, false),
+    ]
+    for step in 0..moves.len() {
+        let (x, y, want_b0, want_x0, want_b1) = moves[step]
+        step_inherit_pair(mut w, mut sh, mut r, mut rsh, mode, x, y)
+        step_inherit_pair(mut gw, mut win, mut gr, mut rwin, mode, x, y)
+        assert w.hover_fast_hits == step
+        assert gw.hover_fast_hits == step
+        assert r.hover_fast_hits == 0
+        assert gr.hover_fast_hits == 0
+        assert has_hover_bit(w.slab.shown, b0) == want_b0
+        assert has_hover_bit(w.slab.shown, l0) == want_b0
+        assert has_hover_bit(w.slab.shown, x0) == want_x0
+        assert has_hover_bit(w.slab.shown, b1) == want_b1
+        assert !has_hover_bit(w.slab.shown, p0)
+        if !want_b0 && !want_b1 { assert w.eph.hover.is_none() }
+        assert_fb_parity(win.core.fb, rwin.core.fb)
+    }
+
+    // Non-default transient focus-layer fields on prev force a full commit so Shown.clear
+    // restores defaults (and GPU focus-layer quads) before fast-hover rotation resumes.
+    gw.slab.shown.focus_state_layer = true
+    gw.slab.prev.focus_state_layer = true
+    gr.slab.shown.focus_state_layer = true
+    gr.slab.prev.focus_state_layer = true
+    gw.input_with(mut mode, .Focus { id: r0 }, inherit_hover_draw, inherit_hover_on)
+    gr.input_with(mut mode, .Focus { id: r0 }, inherit_hover_draw, inherit_hover_on)
+    assert gw.step_with(mode, mut win, ui.OutlineText {}, inherit_hover_draw) is .Paint
+    assert gr.step_with(mode, mut rwin, ui.OutlineText {}, inherit_hover_draw) is .Paint
+    assert gw.slab.shown.focus_anchor != ui.NO_NODE
+    let r1_ix = (gw.slab.shown.find(r1) ?? 0).to_u32()
+    let fades: [(f32, u32, f32); 3] = [
+        (0.0, ui.NO_NODE, 0.0),
+        (1.0, r1_ix, 0.0),
+        (1.0, ui.NO_NODE, 0.5),
+    ]
+    for (layer_a, fade_anchor, fade_a) in fades {
+        gw.slab.shown.focus_layer_alpha = layer_a
+        gw.slab.shown.focus_fade_anchor = fade_anchor
+        gw.slab.shown.focus_fade_alpha = fade_a
+        gr.slab.shown.focus_layer_alpha = layer_a
+        gr.slab.shown.focus_fade_anchor = fade_anchor
+        gr.slab.shown.focus_fade_alpha = fade_a
+        step_inherit_pair(mut gw, mut win, mut gr, mut rwin, mode, 20.0, 20.0)
+        assert_fb_parity(win.core.fb, rwin.core.fb)
+        let fh = gw.hover_fast_hits
+        step_inherit_pair(mut gw, mut win, mut gr, mut rwin, mode, 20.0, 60.0)
+        assert gw.hover_fast_hits == fh
+        assert gw.slab.shown.focus_layer_alpha == 1.0
+        assert gw.slab.shown.focus_fade_anchor == ui.NO_NODE
+        assert gw.slab.shown.focus_fade_alpha.to_bits() == 0
+        assert_fb_parity(win.core.fb, rwin.core.fb)
+        step_inherit_pair(mut gw, mut win, mut gr, mut rwin, mode, -1.0, -1.0)
+        assert gw.hover_fast_hits == fh + 1
+        assert_fb_parity(win.core.fb, rwin.core.fb)
+    }
+
+    // Moving while holding PRESS preserves inherited PRESS on the fast-hover path,
+    // both on a non-empty hover (exercising inheritance) and on leave.
+    step_inherit_pair(mut w, mut sh, mut r, mut rsh, mode, c0x, c0y)
+    let hits = w.hover_fast_hits
+    w.input_with(mut mode, .Down { x: c0x, y: c0y }, inherit_hover_draw, inherit_hover_on)
+    r.input_with(mut mode, .Down { x: c0x, y: c0y }, inherit_hover_draw, inherit_hover_on)
+    assert w.step_with(mode, mut sh, ui.OutlineText {}, inherit_hover_draw) is .Paint
+    assert r.step_with(mode, mut rsh, ui.OutlineText {}, inherit_hover_draw) is .Paint
+    step_inherit_pair(mut w, mut sh, mut r, mut rsh, mode, 20.0, 60.0)
+    assert w.hover_fast_hits == hits
+    step_inherit_pair(mut w, mut sh, mut r, mut rsh, mode, 20.0, 20.0)
+    assert w.hover_fast_hits == hits + 1
+    assert has_hover_bit(w.slab.shown, b0)
+    assert !has_hover_bit(w.slab.shown, x0)
+    assert (w.slab.shown.state[b0] & ui.engine.PRESS) != 0
+    assert (w.slab.shown.state[x0] & ui.engine.PRESS) != 0
+    step_inherit_pair(mut w, mut sh, mut r, mut rsh, mode, -1.0, -1.0)
+    assert w.hover_fast_hits == hits + 2
+    assert !has_hover_bit(w.slab.shown, b0)
+    assert (w.slab.shown.state[b0] & ui.engine.PRESS) != 0
+    assert (w.slab.shown.state[x0] & ui.engine.PRESS) != 0
+
+    // Scroll repick updates inherited HOVER and quads without a second route prepare.
+    w.prefer(.Instant)
+    r.prefer(.Instant)
+    w.input_with(mut mode, .Up { x: -1.0, y: -1.0 }, inherit_hover_draw, inherit_hover_on)
+    r.input_with(mut mode, .Up { x: -1.0, y: -1.0 }, inherit_hover_draw, inherit_hover_on)
+    let _ = w.step_with(mode, mut sh, ui.OutlineText {}, inherit_hover_draw)
+    let _ = r.step_with(mode, mut rsh, ui.OutlineText {}, inherit_hover_draw)
+    step_inherit_pair(mut w, mut sh, mut r, mut rsh, mode, 20.0, 20.0)
+    let rev0 = w.routing.revision
+    w.input_with(mut mode, .Wheel { x: 20.0, y: 20.0, dy: 40.0 }, inherit_hover_draw, inherit_hover_on)
+    assert w.step_with(mode, mut sh, ui.OutlineText {}, inherit_hover_draw) is .Paint
+    assert w.routing.revision == rev0 + 1
+    assert !has_hover_bit(w.slab.shown, b0)
+    assert has_hover_bit(w.slab.shown, b1)
+    r.input_with(mut mode, .Wheel { x: 20.0, y: 20.0, dy: 40.0 }, inherit_hover_draw, inherit_hover_on)
+    let _ = r.step_with(mode, mut rsh, ui.OutlineText {}, inherit_hover_draw)
+    r.pending = .Paint
+    let _ = r.step_with(mode, mut rsh, ui.OutlineText {}, inherit_hover_draw)
+    assert_shown_eq(w.slab.shown, r.slab.shown)
+    assert w.slab.out.quads.len() == r.slab.out.quads.len()
+    for i in 0..w.slab.out.quads.len() { assert w.slab.out.quads[i] == r.slab.out.quads[i] }
+}
+
+test "inherit_hover falls back for state opacity and layout-changing hover" {
+    let cases: [(InheritMode, u64, bool); 5] = [
+        (.UnusedOpacity, 1, false), (.RowContainer, 1, false),
+        (.HoverOpacity, 0, false), (.PressedOpacity, 0, false), (.LayoutHover, 0, true),
+    ]
+    for (mode0, want_hits, want_rebuild) in cases {
+        let mode = mode0
+        let sh = ui.FakeShell {}
+        let rsh = ui.FakeShell {}
+        let w = open_inherit(mode, mut sh)
+        let r = open_inherit(mode, mut rsh)
+        assert w.slab.shown.has_state_opacity == (mode is .HoverOpacity | .PressedOpacity)
+        let sc = ui.key("sc")
+        let r0_ix = w.slab.shown.find(sc.index(0)) ?? 0
+        let b0_ix = w.slab.shown.find(sc.index(0).child("badge")) ?? 0
+        let (x0, y0): (f32, f32) = if mode is .RowContainer {
+            center_of(w.slab.shown, w.slab.shown.find(sc.index(0).child("close")) ?? 0)
+        } else { (20.0, 20.0) }
+        let (x1, y1): (f32, f32) = if mode is .RowContainer {
+            center_of(w.slab.shown, w.slab.shown.find(sc.index(1).child("close")) ?? 0)
+        } else { (20.0, 60.0) }
+        if want_rebuild {
+            w.input_with(mut mode, .Move { x: x0, y: y0 }, inherit_hover_draw, inherit_hover_on)
+            assert w.step_with(mode, mut sh, ui.OutlineText {}, inherit_hover_draw) is .Rebuild
+            assert w.slab.shown.laid[r0_ix].h == 48.0
+            w.input_with(mut mode, .Move { x: x1, y: y1 }, inherit_hover_draw, inherit_hover_on)
+            assert w.step_with(mode, mut sh, ui.OutlineText {}, inherit_hover_draw) is .Rebuild
+            assert w.slab.shown.laid[r0_ix].h == 40.0
+        } else {
+            step_inherit_pair(mut w, mut sh, mut r, mut rsh, mode, x0, y0)
+            if mode is .HoverOpacity { assert w.slab.shown.alpha[b0_ix] == 0.8 }
+            step_inherit_pair(mut w, mut sh, mut r, mut rsh, mode, x1, y1)
+            if mode is .RowContainer { assert has_hover_bit(w.slab.shown, r0_ix) }
+        }
+        assert w.hover_fast_hits == want_hits
+        if mode is .HoverOpacity {
+            w.slab.shown.clear()
+            assert !w.slab.shown.has_state_opacity
+        }
+    }
 }
 
 @derive(Eq, Show, Copy)
@@ -2375,11 +2507,11 @@ pub enum SinkMsg {
 }
 
 pub struct SinkApp {
-    log: Vec<u64>
-    inner_saw_empty: bool = false
-    inner_saw_len_zero: bool = false
-    outer_saw_len_two: bool = false
-    outer2_saw_empty: bool = false
+    pub log: Vec<u64>
+    pub inner_saw_empty: bool = false
+    pub inner_saw_len_zero: bool = false
+    pub outer_saw_len_two: bool = false
+    pub outer2_saw_empty: bool = false
 }
 
 priv fn sink_app_draw(s: SinkApp, mut v: ui.View<SinkMsg>) {
@@ -2398,7 +2530,7 @@ priv fn sink_app_on(mut s: SinkApp, move msg: SinkMsg, move cmds: ui.Cmds<SinkMs
             cmds.send(.Mark(1u64))
             cmds.focus(a)
             cmds.focus(b)
-            cmds.animate(a, ui.Prop.Alpha, 0.4, ui.motion.SNAP)
+            cmds.animate(a, ui.Prop.Alpha, 0.4, motion.SNAP)
             cmds.fullscreen()
             cmds.send(.Mark(2u64))
         }
@@ -2511,7 +2643,7 @@ pub enum HeapSinkMsg {
 }
 
 pub struct HeapSinkApp {
-    seen: Vec<str>
+    pub seen: Vec<str>
 }
 
 priv fn heap_sink_app_draw(s: HeapSinkApp, mut v: ui.View<HeapSinkMsg>) {
@@ -2563,9 +2695,9 @@ pub enum IsolateMsg {
 }
 
 pub struct IsolateApp {
-    log: Vec<u64>
-    inner_saw_empty: bool = false
-    inner_saw_items_empty: bool = false
+    pub log: Vec<u64>
+    pub inner_saw_empty: bool = false
+    pub inner_saw_items_empty: bool = false
 }
 
 priv fn isolate_app_draw(s: IsolateApp, mut v: ui.View<IsolateMsg>) {
@@ -2722,12 +2854,12 @@ test "VList.measured records a pinned-only sticky header height and updates stic
     assert !list.measured(v3.decl, laid3, 0u32)
 }
 
-enum DrainMsg {
+priv enum DrainMsg {
     Item(u64)
 }
 
 @derive(Copy)
-struct DrainBoom {}
+priv struct DrainBoom {}
 
 priv fn drain_until_two(mut c: ui.Cmds<DrainMsg>, mut out: Vec<u64>) fails { DrainBoom } {
     c.drain() { move eff =>
@@ -2771,13 +2903,8 @@ test "Cmds.drain yields effects in FIFO order with zero warm allocations and cle
     c.send(.Item(1u64))
     c.send(.Item(2u64))
     c.send(.Item(3u64))
-    let failed = try {
-        drain_until_two(mut c, mut out)?
-        false
-    } catch {
-        DrainBoom {} => true
-    }
-    assert failed && c.is_empty() && out.len() == 2u64 && out[0u64] == 1u64 && out[1u64] == 2u64
+    assert (try drain_until_two(mut c, mut out)) is .Err(DrainBoom {})
+    assert c.is_empty() && out.len() == 2u64 && out[0u64] == 1u64 && out[1u64] == 2u64
 }
 
 @derive(Copy)
@@ -2944,19 +3071,24 @@ priv fn run_input_fail_on_draw(mut w: ui.Scene<CaretRefreshMsg>, mut app: CaretR
             .On { msg } => {
                 let sink = ui.dispatch_prepare(mut w)
                 let out = caret_refresh_on(mut app, move msg, move sink)
-                ui.dispatch_commit(mut w, move out)
-                pump = .Draw
+                ui.dispatch_enqueue(mut w, move out)
+                pump = drv.after_on(mut w)
             }
         }
     }
     done = true
 }
 
-test "caret keys after invalidate refresh once, step the staged draft, and keep selection" {
-    let app = CaretRefreshApp {}
+priv fn open_caret_refresh(app: CaretRefreshApp) -> (ui.Scene<CaretRefreshMsg>, ui.FakeShell) {
     let w = ui.Scene.open<CaretRefreshMsg>(64u64, 240.0, 160.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(app, mut sh, ui.OutlineText {}, caret_refresh_draw)
+    (w, sh)
+}
+
+test "caret keys after invalidate refresh once, step the staged draft, and keep selection" {
+    let app = CaretRefreshApp {}
+    let (w, sh) = open_caret_refresh(app)
     let fld = ui.key("root").child("f")
     let _ = w.eph.caret_to(fld, 0u32)
     w.invalidate()
@@ -2989,9 +3121,7 @@ test "caret keys after invalidate refresh once, step the staged draft, and keep 
 
 test "caret after invalidate sees text changed right before the refresh draw" {
     let app = CaretRefreshApp { text: "ab" }
-    let w = ui.Scene.open<CaretRefreshMsg>(64u64, 240.0, 160.0)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, caret_refresh_draw)
+    let (w, _sh) = open_caret_refresh(app)
     let fld = ui.key("root").child("f")
     let _ = w.eph.caret_to(fld, 2u32)
 
@@ -3010,9 +3140,7 @@ test "caret after invalidate sees text changed right before the refresh draw" {
 
 test "motion-only rebuild does not stage a caret refresh draw and still moves the caret" {
     let app = CaretRefreshApp {}
-    let w = ui.Scene.open<CaretRefreshMsg>(64u64, 240.0, 160.0)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, caret_refresh_draw)
+    let (w, _sh) = open_caret_refresh(app)
     let fld = ui.key("root").child("f")
     let _ = w.eph.caret_to(fld, 0u32)
     w.pending = ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Motion }
@@ -3106,19 +3234,12 @@ test "authority-backed non-field and read-only carets skip the refresh draw" {
 
 test "caught draw unwind during caret refresh keeps rebuild pending and caret unchanged" {
     let app = CaretRefreshApp {}
-    let w = ui.Scene.open<CaretRefreshMsg>(64u64, 240.0, 160.0)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, caret_refresh_draw)
+    let (w, _sh) = open_caret_refresh(app)
     let fld = ui.key("root").child("f")
     let _ = w.eph.caret_to(fld, 1u32)
     w.invalidate()
-    let caught = false
-    try {
-        run_input_fail_on_draw(mut w, mut app, ui.Input.Key { key: ui.KeyIn.Right })?
-    } catch {
-        CaretDrawBoom {} => { caught = true }
-    }
-    assert caught
+    let right = ui.Input.Key { key: ui.KeyIn.Right }
+    assert (try run_input_fail_on_draw(mut w, mut app, right)) is .Err(CaretDrawBoom {})
     assert !w.staged
     assert w.pending is ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Msg }
     assert w.eph.caret == Option<ui.engine.Caret>.Some { value: ui.engine.Caret { field: fld, at: 1u32 } }
@@ -3129,13 +3250,7 @@ test "caught draw unwind during caret refresh keeps rebuild pending and caret un
 
     w.invalidate()
     w.pending = ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Viewport }
-    let caught_viewport = false
-    try {
-        run_input_fail_on_draw(mut w, mut app, ui.Input.Key { key: ui.KeyIn.Right })?
-    } catch {
-        CaretDrawBoom {} => { caught_viewport = true }
-    }
-    assert caught_viewport
+    assert (try run_input_fail_on_draw(mut w, mut app, right)) is .Err(CaretDrawBoom {})
     assert !w.staged
     assert w.pending is ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Viewport }
     assert w.eph.caret == Option<ui.engine.Caret>.Some { value: ui.engine.Caret { field: fld, at: 2u32 } }
@@ -3143,9 +3258,7 @@ test "caught draw unwind during caret refresh keeps rebuild pending and caret un
 
 test "KeyIn.Right with no caret after invalidate neither stages nor refreshes" {
     let app = CaretRefreshApp {}
-    let w = ui.Scene.open<CaretRefreshMsg>(64u64, 240.0, 160.0)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, caret_refresh_draw)
+    let (w, _sh) = open_caret_refresh(app)
     assert w.eph.caret is .None
     w.invalidate()
     let d = run_input_count(mut w, app, ui.Input.Key { key: ui.KeyIn.Right }, caret_refresh_draw)
@@ -3155,9 +3268,7 @@ test "KeyIn.Right with no caret after invalidate neither stages nor refreshes" {
 
 test "KeyIn.Right with an unknown caret id after invalidate neither stages nor refreshes" {
     let app = CaretRefreshApp {}
-    let w = ui.Scene.open<CaretRefreshMsg>(64u64, 240.0, 160.0)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, caret_refresh_draw)
+    let (w, _sh) = open_caret_refresh(app)
     let ghost = ui.key("does-not-exist")
     let _ = w.eph.caret_to(ghost, 0u32)
     w.invalidate()
@@ -3168,10 +3279,7 @@ test "KeyIn.Right with an unknown caret id after invalidate neither stages nor r
 }
 
 test "Backspace on an unbound text node after invalidate refreshes and steps the caret left" {
-    let app = FocusApp {}
-    let w = ui.Scene.open<FocusMsg>(64u64, 240.0, 300.0)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, focus_app_draw)
+    let (app, w, sh) = open_focus()
     let fld = ui.key("root").child("utf8_field")
     let _ = w.eph.caret_to(fld, 3u32)
     w.invalidate()
@@ -3181,4 +3289,124 @@ test "Backspace on an unbound text node after invalidate refreshes and steps the
     let k = w.step_with(app, mut sh, ui.OutlineText {}, focus_app_draw)
     assert k is ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Msg }
     assert !w.staged && w.eph.caret == Option<ui.engine.Caret>.Some { value: ui.engine.Caret { field: fld, at: 1u32 } }
+}
+
+priv enum EditRefreshMsg { Edit(ui.FieldChange), Cut }
+
+priv struct EditRefreshApp {
+    priv field: ui.TextField = ui.TextField {}
+    priv show: bool = true
+}
+
+priv fn edit_refresh_draw(s: EditRefreshApp, mut v: ui.View<EditRefreshMsg>) {
+    v.col("root", ui.Box { w: .Fixed { pt: 240.0 }, h: .Fixed { pt: 160.0 } }, { mut v =>
+        v.key(.Char { ch: 'x' }, ui.Mods { cmd: true }, .Cut)
+        if s.show {
+            v.text_field("q", "Query", s.field, ui.FieldSpec {}, { move c => .Edit(move c) })
+        }
+    })
+}
+
+priv fn edit_refresh_on(
+    mut s: EditRefreshApp, move msg: EditRefreshMsg, move cmds: ui.Cmds<EditRefreshMsg>,
+) -> ui.Cmds<EditRefreshMsg> {
+    if move msg is .Edit(change) { let _ = s.field.apply_change(change) }
+    cmds
+}
+
+test "text commits and field edits after mid-batch invalidate refresh the draft and apply" {
+    let app = EditRefreshApp {}
+    let w = ui.Scene.open<EditRefreshMsg>(64u64, 240.0, 160.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, edit_refresh_draw)
+    let fld = ui.key("root").child("q")
+    w.input_with(mut app, .Focus { id: fld }, edit_refresh_draw, edit_refresh_on)
+
+    w.input_with(mut app, .Commit { text: "abc" }, edit_refresh_draw, edit_refresh_on)
+    assert app.field.value == "abc"
+    w.invalidate()
+    assert !w.needs_routes_step()
+    w.input_with(mut app, .Commit { text: "de" }, edit_refresh_draw, edit_refresh_on)
+    assert app.field.value == "abcde"
+
+    w.invalidate()
+    w.input_with(mut app, .Key { key: .Backspace }, edit_refresh_draw, edit_refresh_on)
+    assert app.field.value == "abcd"
+    w.invalidate()
+    w.input_with(mut app, .Key { key: .Char { ch: 'f' } }, edit_refresh_draw, edit_refresh_on)
+    assert app.field.value == "abcdf"
+
+    app.field.set("hi")
+    w.invalidate()
+    w.input_with(mut app, .Commit { text: "!" }, edit_refresh_draw, edit_refresh_on)
+    assert app.field.value == "hi!"
+
+    // Non-field shortcut chords skip the refresh draw; preedit refreshes once.
+    w.invalidate()
+    let cmd_k = ui.Input.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }
+    assert run_input_count(mut w, app, cmd_k, edit_refresh_draw) == 0u64
+    assert !w.staged
+    let pre = ui.Input.Preedit { text: "x", cursor_start: 1u32, cursor_end: 1u32 }
+    assert run_input_count(mut w, app, pre, edit_refresh_draw) == 1u64
+    assert w.staged
+    assert w.eph.preedit is .Some
+
+    // Aborting a commit refresh draw clears the stashed input and preserves the pending rebuild.
+    w.invalidate()
+    let (drv, pump) = ui.engine.InputDriver.begin_input(mut w, .Commit { text: "lost" }, 0u64)
+    assert pump is .Draw
+    assert drv.is_refresh_draw()
+    drv.abort(mut w)
+    assert w.input_stashed is .None
+    assert w.pending is .Rebuild { cause: .Msg }
+    assert app.field.value == "hi!"
+
+    // Unmounting the field before invalidate drops the commit and clears focus and caret.
+    app.show = false
+    w.invalidate()
+    assert run_input_count(mut w, app, .Commit { text: "z" }, edit_refresh_draw) == 1u64
+    assert w.eph.caret is .None
+    assert w.eph.focus.is_none()
+    assert app.field.value == "hi!"
+}
+
+test "host clipboard sync waits for post-invalidate draft refresh before cutting" {
+    provide { ui.WindowHost } {
+        let host = ui.engine.make_step_test_host_window(42u64)
+        defer { let _ = host.core.detach_host() }
+        let app = EditRefreshApp {}
+        app.field.set("plum")
+        let w = ui.Scene.open<EditRefreshMsg>(64u64, 240.0, 160.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, edit_refresh_draw)
+        let fld = ui.key("root").child("q")
+        w.input_with(mut app, .Focus { id: fld }, edit_refresh_draw, edit_refresh_on)
+        app.field.select_all()
+        w.invalidate()
+        assert !w.needs_routes_step()
+        let ev = ui.engine.HostEvent {
+            kind: ui.engine.EV_KEY, mods: 1u32, a: 'x', b: 0, t_ns: 10u64,
+        }
+        let (rd, p1) = ui.engine.RouteDriver.begin_dispatch(host, ev, mut w)
+        assert p1 is .Draw
+        assert rd.input.is_refresh_draw()
+        assert w.host_clip is .Deferred
+        edit_refresh_draw(app, mut w.draft)
+        let (rd2, p2) = ui.engine.RouteDriver.after_route_draw(move rd, host, mut w)
+        assert p2 is .Done
+        assert rd2.alive()
+        assert w.staged
+        assert w.host_clip is .Local
+        assert w.clipboard == ""
+        assert app.field.value == "plum"
+    }
+}
+
+namespace ui.engine
+
+priv fn make_step_test_host_window(handle: u64) -> ui.Window {
+    let shell = ui.Window.headless(.Dark)
+    shell.core.handle = handle
+    shell.core.gpu.plan.device_gen = handle
+    shell
 }

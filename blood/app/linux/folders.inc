@@ -49,6 +49,17 @@ static gboolean below(const char *path, const char *root) {
     size_t n = strlen(root);
     return !strncmp(path, root, n) && (!path[n] || path[n] == '/');
 }
+// A marker in the home folder, or above it, must not grant a project root. HOME can be a
+// link, and a command can set a HOME other than the account's own folder.
+static gboolean holds_home(const char *folder) {
+    struct passwd *account = getpwuid(getuid());
+    const char *homes[] = {g_get_home_dir(), account ? account->pw_dir : NULL};
+    for (unsigned i = 0; i < G_N_ELEMENTS(homes); i++) {
+        char real[PATH_MAX];
+        if (homes[i] && (below(homes[i], folder) || (realpath(homes[i], real) && below(real, folder)))) return TRUE;
+    }
+    return FALSE;
+}
 uint64_t sm_project(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
     if (!n || n >= PATH_MAX || *path != '/' || memchr(path, 0, n)) return 0;
     char folder[PATH_MAX];
@@ -62,7 +73,7 @@ uint64_t sm_project(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
     for (unsigned depth = 0; depth < 32 && strlen(folder) > 1; depth++) {
         struct stat st;
         char real[PATH_MAX];
-        if (!realpath(folder, real) || (guard && !below(real, guard)) || below(g_get_home_dir(), real) ||
+        if (!realpath(folder, real) || (guard && !below(real, guard)) || holds_home(real) ||
             lstat(folder, &st) || !S_ISDIR(st.st_mode) || (depth && st.st_dev != device))
             break;
         device = st.st_dev;

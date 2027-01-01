@@ -1,0 +1,363 @@
+/// The scale and Wayland tests share these helpers with Blood's Linux shell tests.
+namespace ui.linux_shell_tests
+
+priv fn run(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0u64])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn pkg_flags_for(what: str, pkgs: [str]) -> Option<Vec<str>> needs { std.sys.Process } fails { std.sys.IoError } {
+    let argv: Vec<str> = ["pkg-config", what.clone()]
+    for p in pkgs { argv.push(p.clone()) }
+    let out = run(argv)?
+    if !(out.status is .Code(0)) { return .None }
+    let flags = std.text.split_whitespace(out.stdout)
+    let xr = run(["pkg-config", what.clone(), "xcb-randr"])?
+    if xr.status is .Code(0) { for f in std.text.split_whitespace(xr.stdout) { flags.push(f.clone()) } }
+    .Some(flags)
+}
+
+priv fn cc_compile(
+    src: str, body: str, cflags: [str], ldflags: [str], out: Option<str>,
+) -> std.sys.Output needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.write_text(src, body)?
+    let argv: Vec<str> = [cc_bin(), "-std=c23"]
+    if out is .None { argv.push("-fsyntax-only") }
+    for f in cflags { argv.push(f.clone()) }
+    argv.push(src.clone())
+    for f in ldflags { argv.push(f.clone()) }
+    if out is .Some(bin) { for a in ["-o", bin.clone()] { argv.push(a.clone()) } }
+    run(argv)?
+}
+
+priv fn cc_probe(body: str, cflags: [str], ldflags: [str], out_name: Option<str>) -> bool
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
+{
+    let td = std.r#test.TempDir.with_prefix("ui_linux_probe")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let bin: Option<str> = if out_name is .Some(n) { .Some(td.join(n)?) } else { .None }
+    if !(cc_compile(td.join("probe.c")?, body, cflags, ldflags, bin)?.status is .Code(0)) {
+        return false
+    }
+    match move bin { .Some(path) => run([path])?.status is .Code(0), .None => true }
+}
+
+priv fn cc_bin() -> str { if std.os.target_os() == 0u8 { "clang-23" } else { "clang" } }
+
+priv fn bin_name(stem: str) -> str {
+    let s: str = stem.clone()
+    if std.os.target_os() == 2u8 { s.push(".exe") } else { s.push(".bin") }
+    s
+}
+
+priv fn run_wayland_probe(probe: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let .Some(cflags) = pkg_flags_for("--cflags", ["wayland-client", "xkbcommon", "xcb"])? else { return true }
+    let .Some(libs) = pkg_flags_for("--libs", ["wayland-client", "xkbcommon", "xcb"])? else { return true }
+    // No probe links the GPU, so every one gets its limit and default ui_gpu_resize_px forwarder.
+    let body: str = "${probe}\n"
+    if !probe.contains("uint32_t ui_gpu_max_dim(") { body.push("uint32_t ui_gpu_max_dim(const UiGpu *) { return UI_MAX_IMAGE_DIM; }\n") }
+    if !probe.contains("void ui_gpu_resize_px(") {
+        body.push("void ui_gpu_resize_px(UiGpu *g, uint32_t w, uint32_t h, uint32_t, uint32_t, float sc) { ui_gpu_resize(g, w, h, sc); }\n")
+    }
+    let cf: Vec<str> = ["-Wall", "-Wextra", "-Wshadow", "-Werror", "-pthread", "-I.", "-ffunction-sections", "-fdata-sections"]
+    for f in cflags { cf.push(f.clone()) }
+    let lf: Vec<str> = ["pkg/ui/linux/protocols_linux.c", "-Wl,--gc-sections"]
+    for f in libs { lf.push(f.clone()) }
+    lf.push("-lm")
+    cc_probe(body, cf, lf, .Some("wayland.bin"))?
+}
+
+priv const PEER_CLIP_STUB_C: str = r##"#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#define UI_MAX_WINDOWS 4u
+#define UI_LINUX_INTERNAL static
+#define XCB_WINDOW_NONE 0u
+#define XCB_ATOM_NONE 0u
+#define XCB_ATOM_STRING 31u
+#define XCB_CURRENT_TIME 0u
+typedef int32_t wl_fixed_t;
+struct wl_proxy;
+struct wl_display;
+struct wl_event_queue {
+    struct wl_display *dpy; bool destroyed; int destroy_seq; int dispatches; int roundtrips;
+};
+struct wl_surface;
+struct wl_seat { int id; };
+struct wl_data_device_manager { int id; };
+struct wl_data_offer;
+struct wl_data_source;
+struct wl_data_device;
+struct wl_data_offer_listener {
+    void (*offer)(void *, struct wl_data_offer *, const char *);
+    void (*source_actions)(void *, struct wl_data_offer *, uint32_t);
+    void (*action)(void *, struct wl_data_offer *, uint32_t);
+};
+struct wl_data_device_listener {
+    void (*data_offer)(void *, struct wl_data_device *, struct wl_data_offer *);
+    void (*enter)(void *, struct wl_data_device *, uint32_t, struct wl_surface *,
+                  wl_fixed_t, wl_fixed_t, struct wl_data_offer *);
+    void (*leave)(void *, struct wl_data_device *);
+    void (*motion)(void *, struct wl_data_device *, uint32_t, wl_fixed_t, wl_fixed_t);
+    void (*drop)(void *, struct wl_data_device *);
+    void (*selection)(void *, struct wl_data_device *, struct wl_data_offer *);
+};
+struct wl_data_source_listener {
+    void (*target)(void *, struct wl_data_source *, const char *);
+    void (*send)(void *, struct wl_data_source *, const char *, int32_t);
+    void (*cancelled)(void *, struct wl_data_source *);
+    void (*dnd_drop_performed)(void *, struct wl_data_source *);
+    void (*dnd_finished)(void *, struct wl_data_source *);
+    void (*action)(void *, struct wl_data_source *, uint32_t);
+};
+struct wl_data_offer { const struct wl_data_offer_listener *l; void *d; bool destroyed; };
+struct wl_data_source {
+    const struct wl_data_source_listener *l; void *d;
+    struct wl_event_queue *queue; bool queued_before_listener;
+    char mimes[8][128]; uint32_t nmimes; bool destroyed; int destroy_seq;
+};
+struct wl_data_device {
+    const struct wl_data_device_listener *l; void *d; struct wl_data_source *sel;
+};
+struct wl_display {
+    int err; int roundtrips; int default_pending; int default_dispatches;
+    int prepared; int read_calls;
+    bool fail_rt; bool fail_create_queue; bool fail_q_dispatch; bool close_on_rt;
+    struct wl_event_queue *last_rt_queue;
+    struct wl_data_source *pending_cancel;
+};
+typedef uint32_t xcb_window_t;
+typedef uint32_t xcb_atom_t;
+typedef uint32_t xcb_timestamp_t;
+typedef struct { unsigned int sequence; } xcb_void_cookie_t;
+typedef struct { unsigned int sequence; } xcb_get_selection_owner_cookie_t;
+typedef struct { xcb_window_t owner; } xcb_get_selection_owner_reply_t;
+typedef struct { int err; } xcb_generic_error_t;
+typedef struct {
+    int err; int flush_rc; int get_owner_calls;
+    bool null_reply; bool err_on_reply; void (*on_reply)(void);
+} xcb_connection_t;
+typedef struct { atomic_bool closing; } UiShellCore;
+typedef struct {
+    atomic_bool dead; UiShellCore core;
+    struct wl_display *wl_dpy; struct wl_seat *wl_seat;
+    xcb_connection_t *xcb; xcb_window_t xwin;
+} LinuxShell;
+static struct wl_event_queue g_wl_queues[4];
+static uint32_t g_wl_nqueues;
+static int g_wl_destroy_seq;
+static struct wl_data_source g_wl_srcs[8];
+static uint32_t g_wl_nsrcs;
+static struct wl_data_device g_wl_devs[4];
+static uint32_t g_wl_ndevs;
+static const char *g_wl_recv_payload;
+static int g_wl_recv_calls;
+static int g_peer_borrows;
+static int g_rt_borrows;
+static int g_die_borrows;
+static bool g_borrow_deny;
+static bool g_end_borrow_locked;
+static bool g_peer_released;
+static LinuxShell *g_borrowed_peer;
+static LinuxShell *g_deferred_close;
+static void run_deferred_close(LinuxShell *s);
+static xcb_window_t g_x11_owner;
+static int g_x11_convert_calls;
+static inline bool ui_shell_core_is_closing(const UiShellCore *c) {
+    return c && atomic_load_explicit(&c->closing, memory_order_acquire);
+}
+static inline uint64_t ui_linux_borrow_shell_ptr(LinuxShell *t) {
+    if (!t || g_borrow_deny || ui_shell_core_is_closing(&t->core)) return 0uLL;
+    g_peer_borrows++;
+    g_borrowed_peer = t;
+    return 1uLL;
+}
+static inline void ui_linux_end_borrow_shell(uint64_t h) {
+    if (h == 0uLL) return;
+    g_peer_borrows--;
+    LinuxShell *dc = g_deferred_close;
+    g_deferred_close = NULL;
+    g_borrowed_peer = NULL;
+    if (dc) run_deferred_close(dc);
+}
+static inline void ui_linux_scrub(uint8_t *b, size_t n) {
+    if (b && n > 0u) memset(b, 0, n);
+}
+static inline uint64_t mono_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000uLL + (uint64_t)ts.tv_nsec;
+}
+static inline void shell_die(LinuxShell *s) {
+    g_die_borrows = g_peer_borrows;
+    atomic_store_explicit(&s->dead, true, memory_order_release);
+}
+static int g_poll_calls;
+static int g_last_poll_timeout;
+static bool g_last_poll_had_display;
+static inline int ui_linux_poll_fds(
+    LinuxShell *s, uint64_t h, struct pollfd *display, int timeout
+) {
+    (void)s; (void)h;
+    g_poll_calls++;
+    g_last_poll_timeout = timeout;
+    g_last_poll_had_display = (display != NULL);
+    if (display) display->revents = 0;
+    return 0;
+}
+static inline int wl_display_prepare_read(struct wl_display *d) {
+    if (d->default_pending > 0) return -1;
+    d->prepared++;
+    return 0;
+}
+static inline void wl_display_cancel_read(struct wl_display *d) { d->prepared--; }
+static inline int wl_display_read_events(struct wl_display *d) {
+    d->prepared--;
+    d->read_calls++;
+    return 0;
+}
+static inline int wl_display_get_error(struct wl_display *d) { return d->err; }
+static inline int wl_display_get_fd(struct wl_display *d) { (void)d; return -1; }
+static inline int wl_display_flush(struct wl_display *d) { (void)d; return 1; }
+static inline struct wl_event_queue *wl_display_create_queue(struct wl_display *d) {
+    if (d->fail_create_queue || g_wl_nqueues >= 4u) return NULL;
+    struct wl_event_queue *q = &g_wl_queues[g_wl_nqueues++];
+    q->dpy = d;
+    return q;
+}
+static inline void wl_event_queue_destroy(struct wl_event_queue *q) {
+    q->destroyed = true;
+    q->destroy_seq = ++g_wl_destroy_seq;
+}
+static inline void wl_proxy_set_queue(struct wl_proxy *p, struct wl_event_queue *q) {
+    ((struct wl_data_source *)p)->queue = q;
+}
+static inline int wl_display_dispatch_pending(struct wl_display *d) {
+    int n = d->default_pending;
+    if (n > 0) {
+        d->default_dispatches += n;
+        d->default_pending = 0;
+    }
+    return n;
+}
+static inline int wl_display_dispatch_queue_pending(
+    struct wl_display *d, struct wl_event_queue *q
+) {
+    if (!q || q->destroyed || q->dpy != d || d->fail_q_dispatch) return -1;
+    q->dispatches++;
+    if (d->pending_cancel && d->pending_cancel->queue == q) {
+        struct wl_data_source *src = d->pending_cancel;
+        d->pending_cancel = NULL;
+        if (src->l && src->l->cancelled) src->l->cancelled(src->d, src);
+    }
+    return 0;
+}
+static inline int wl_display_roundtrip_queue(struct wl_display *d, struct wl_event_queue *q) {
+    d->roundtrips++;
+    d->last_rt_queue = q;
+    if (!q || q->destroyed || q->dpy != d) { d->err = EINVAL; return -1; }
+    q->roundtrips++;
+    g_rt_borrows = g_peer_borrows;
+    if (d->close_on_rt && g_borrowed_peer) {
+        d->close_on_rt = false;
+        atomic_store_explicit(&g_borrowed_peer->core.closing, true, memory_order_release);
+        g_deferred_close = g_borrowed_peer;
+    }
+    if (d->fail_rt) { d->err = EIO; return -1; }
+    if (d->pending_cancel && d->pending_cancel->queue == q) {
+        struct wl_data_source *src = d->pending_cancel;
+        d->pending_cancel = NULL;
+        if (src->l && src->l->cancelled) src->l->cancelled(src->d, src);
+    }
+    return 0;
+}
+static inline struct wl_data_source *wl_data_device_manager_create_data_source(
+    struct wl_data_device_manager *m
+) { (void)m; return g_wl_nsrcs < 8u ? &g_wl_srcs[g_wl_nsrcs++] : NULL; }
+static inline struct wl_data_device *wl_data_device_manager_get_data_device(
+    struct wl_data_device_manager *m, struct wl_seat *st
+) { (void)m; (void)st; return g_wl_ndevs < 4u ? &g_wl_devs[g_wl_ndevs++] : NULL; }
+static inline void wl_data_device_manager_destroy(struct wl_data_device_manager *m) { (void)m; }
+static inline void wl_data_device_add_listener(
+    struct wl_data_device *dv, const struct wl_data_device_listener *l, void *d
+) { dv->l = l; dv->d = d; }
+static inline void wl_data_device_set_selection(
+    struct wl_data_device *dv, struct wl_data_source *src, uint32_t ser
+) { (void)ser; dv->sel = src; }
+static inline void wl_data_device_release(struct wl_data_device *dv) { (void)dv; }
+static inline void wl_data_device_destroy(struct wl_data_device *dv) { (void)dv; }
+static inline void wl_data_source_add_listener(
+    struct wl_data_source *src, const struct wl_data_source_listener *l, void *d
+) { src->queued_before_listener = (src->queue != NULL); src->l = l; src->d = d; }
+static inline void wl_data_source_offer(struct wl_data_source *src, const char *m) {
+    if (src->nmimes < 8u) snprintf(src->mimes[src->nmimes++], 128u, "%s", m);
+}
+static inline void wl_data_source_destroy(struct wl_data_source *src) {
+    src->destroyed = true;
+    src->destroy_seq = ++g_wl_destroy_seq;
+}
+static inline void wl_data_offer_add_listener(
+    struct wl_data_offer *o, const struct wl_data_offer_listener *l, void *d
+) { o->l = l; o->d = d; }
+static inline void wl_data_offer_accept(struct wl_data_offer *o, uint32_t s, const char *m) {
+    (void)o; (void)s; (void)m;
+}
+static inline void wl_data_offer_destroy(struct wl_data_offer *o) { o->destroyed = true; }
+static inline void wl_data_offer_receive(struct wl_data_offer *o, const char *m, int32_t fd) {
+    (void)o; (void)m;
+    g_wl_recv_calls++;
+    if (g_wl_recv_payload) {
+        ssize_t wr = write(fd, g_wl_recv_payload, strlen(g_wl_recv_payload));
+        (void)wr;
+    }
+}
+static inline void pump_x11(LinuxShell *s) { (void)s; }
+static inline int xcb_connection_has_error(xcb_connection_t *c) { return c->err; }
+static inline int xcb_flush(xcb_connection_t *c) { return c->flush_rc; }
+static inline int xcb_get_file_descriptor(xcb_connection_t *c) { (void)c; return -1; }
+static inline xcb_void_cookie_t xcb_set_selection_owner(
+    xcb_connection_t *c, xcb_window_t owner, xcb_atom_t sel, xcb_timestamp_t t
+) { (void)c; (void)sel; (void)t; g_x11_owner = owner; return (xcb_void_cookie_t){ 1u }; }
+static inline xcb_get_selection_owner_cookie_t xcb_get_selection_owner(
+    xcb_connection_t *c, xcb_atom_t sel
+) { (void)sel; c->get_owner_calls++; return (xcb_get_selection_owner_cookie_t){ 1u }; }
+static inline xcb_get_selection_owner_reply_t *xcb_get_selection_owner_reply(
+    xcb_connection_t *c, xcb_get_selection_owner_cookie_t ck, xcb_generic_error_t **e
+) {
+    (void)ck; (void)e;
+    if (c->null_reply) { if (c->err_on_reply) c->err = 1; return NULL; }
+    xcb_get_selection_owner_reply_t *r = malloc(sizeof(*r));
+    if (!r) return NULL;
+    r->owner = g_x11_owner;
+    if (c->on_reply) { void (*fn)(void) = c->on_reply; c->on_reply = NULL; fn(); }
+    return r;
+}
+static inline xcb_void_cookie_t xcb_delete_property(
+    xcb_connection_t *c, xcb_window_t w, xcb_atom_t p
+) { (void)c; (void)w; (void)p; return (xcb_void_cookie_t){ 1u }; }
+static inline xcb_void_cookie_t xcb_convert_selection(
+    xcb_connection_t *c, xcb_window_t req, xcb_atom_t sel, xcb_atom_t tgt,
+    xcb_atom_t prop, xcb_timestamp_t t
+) {
+    (void)c; (void)req; (void)sel; (void)tgt; (void)prop; (void)t;
+    g_x11_convert_calls++;
+    return (xcb_void_cookie_t){ 1u };
+}
+"##
+
+priv fn assert_built(built: std.sys.Output) {
+    if built.status is .Code(0) { return }
+    assert built.stderr == ""
+    assert built.status is .Code(0)
+}

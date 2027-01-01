@@ -1,6 +1,6 @@
 # store
 
-Blood 0.0.23. Open files, save snapshots, journal edits, recover drafts, watch a path and merge text. No UI. The calling app owns scheduling and the choice of which version to keep.
+Blood 0.0.29. Open files, save snapshots, journal edits, recover drafts, watch a path and merge text. No UI. The calling app owns scheduling and the choice of which version to keep.
 
 ## Use
 

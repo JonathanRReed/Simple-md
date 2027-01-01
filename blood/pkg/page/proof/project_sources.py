@@ -110,3 +110,33 @@ export namespace Trip {
     assert "Original source" in a.text_content()
     assert a.xpath(".//pre/code[contains(., 'Map')]") and "Changed" not in a.text_content()
     print("The raw source remains unmodified and the transformation never runs")
+
+    (docs / "src/components/Fare.tsx").write_text(
+        'export function Fare({city}: {city:string}) { const text = `Ride to ${city}`; return <p>{text}</p> }')
+    (docs / "src/components/Intro.mdx").write_text("First **stop**.")
+    (docs / "src/other.txt").write_text("Literal <not-jsx>.")
+    a = render("site-imports", """import { Fare } from '~/components/Fare'
+import Intro from '@components/Intro.mdx'
+import Source from '!!raw-loader!@site/../examples/route.ts'
+import Text from '@site/src/other.txt'
+import Outside from '!!raw-loader!@site/../../outside.ts'
+import Alias from '!!raw-loader!@site/notes/link.ts'
+
+<Intro />
+
+<Fare city="York" />
+
+<Snippet source={Source} />
+
+<CollapsibleCode src={Source} showLines={[1,2]} />
+
+<Text />
+
+<Snippet source={Outside} />
+
+<Snippet source={Alias} />""")
+    assert "First stop." in a.text_content() and "Ride to York" in a.text_content(), a.text_content()
+    assert len(a.xpath(".//pre/code[contains(., 'Map')]")) == 2, a.text_content()
+    assert "Literal <not-jsx>." in a.text_content() and not a.xpath(".//not-jsx")
+    assert "Original source" in a.text_content()
+    print("Site aliases, named components, text and original source passed")

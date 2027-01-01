@@ -251,6 +251,11 @@ priv fn plain(at: page.Rect, clip: page.Rect, fill: u32, edge: u32, r: f32) -> p
     page.Quad { at, clip, fill, edge, line: if edge == 0 { 0.0 } else { 1.0 }, radii: [r, r, r, r] }
 }
 
+fn Pane.status_bar(p: Pane) -> bool {
+    let quiet = p.editor.status == "" || p.editor.status == "Saved" || p.editor.status == "Editing" || p.editor.status == "Writing recovery draft…"
+    !quiet || (p.editor.vim.enabled && p.editor.client!=0)
+}
+
 /// Draws the window. The page was settled before. `flags` are those of `present_frame`.
 pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.WindowHost, page.Shaper } {
     let all = box(0.0, 0.0, p.w, p.h)
@@ -420,14 +425,14 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
         let _ = p.stage.say("Undo",r.x+9.0,r.y+16.0,12.0,500,link,r,true)
         p.buttons.push(Press { at:box(r.x-p.left(),r.y,r.w,r.h),act:.Undo })
     }
-    let quiet = p.editor.status == "" || p.editor.status == "Saved" || p.editor.status == "Editing" || p.editor.status == "Writing recovery draft…"
-    if !quiet || (p.editor.vim.enabled && p.editor.client!=0) {
+    let status_shown = p.status_bar()
+    if status_shown {
         let bar = box(0.0, p.h - 24.0, p.w, 24.0)
         p.stage.quad(plain(bar, all, page.solid(p.theme.back, 255), 0, 0.0), true)
         let status = if p.editor.vim.enabled && p.editor.client!=0 { "${p.editor.modal_status()}    ${p.editor.status}" } else { p.editor.status.clone() }
         let _ = p.stage.say(status, 16.0, p.h - 8.0, 12.0, 400, muted, bar, true)
     }
-    if p.info_visible() && p.ready && p.summary.done && quiet && !p.editor.vim.enabled && chip == "" {
+    if p.info_visible() && p.ready && p.summary.done && !status_shown && !p.editor.vim.enabled && chip == "" {
         p.draw_info()
     }
     if p.ready && p.editor.client == 0 && (p.locked || p.following || p.paused_tail || p.page.changed is .Some(_)) {
@@ -522,7 +527,7 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
         let _ = p.stage.say("Find", 26.0, y + 19.0, 13.0, 400, page.solid(p.theme.muted, 255), inner, true)
         0.0
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
-    if p.find.focus && !p.find.field.selection.empty() {
+    if p.find.focus && !p.find.field.selection.is_empty() {
         p.stage.quad(plain(box(26.0,y+6.0,n,16.0),inner,page.solid(p.theme.link,60),0,0.0),true)
     } else if p.find.focus {
         let cx = if query == "" { 26.0 } else { 26.0 + std.num.min(n + 1.0, w - 22.0) }

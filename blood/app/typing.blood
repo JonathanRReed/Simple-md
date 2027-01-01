@@ -28,6 +28,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update, folds: [text
         waiting.place=moved_images(waiting.place,u.delta)
         p.editor.images=.Some(waiting)
     }
+    p.editor.fresh_row=.None
     p.editor.remap_pairs(u.delta,s.text())
     p.editor.vim.changed(u.delta)
     if p.editor.vim.enabled {
@@ -80,6 +81,13 @@ fn Pane.changed(mut p: Pane, s: session.Session, old: text.Content, u: session.U
     let _ = ui.MacTextHost.notify(p.host, 3)
 }
 
+priv fn Pane.fresh_row_at(p: Pane, s: session.Session) -> Option<text.Span> {
+    let .Some(r) = p.editor.fresh_row else { return .None }
+    if s.place.selection != text.Selection.caret(r.from + 2) || r.to > s.text().len() { return .None }
+    for b in s.text().bytes(r.from, r.to) { if b != 32 && b != 124 { return .None } }
+    .Some(r)
+}
+
 fn Pane.commit(mut p: Pane, mut s: session.Session, value: str, kind: text.Kind, now: u64)
     needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
     let old = s.snapshot()
@@ -89,6 +97,11 @@ fn Pane.commit(mut p: Pane, mut s: session.Session, value: str, kind: text.Kind,
         return
     }
     if kind==.Typing {
+        if value.starts_with("|") && p.fresh_row_at(s) is .Some(r) {
+            let end=r.from+value.len()
+            let _=p.execute_plan(mut s,single_edit(r.from,r.to,value.clone(),end,end),now)
+            return
+        }
         let (close,skip)=p.editor.pair_input(s,value)
         let at=s.place.selection.head
         if skip { return p.select(mut s,at+1,false) }
@@ -117,6 +130,7 @@ fn Pane.select(mut p: Pane, mut s: session.Session, at: u64, extend: bool) needs
     p.editor.correction=.None
     p.editor.others.clear()
     if p.preview_pick { p.page.picked=.None; p.preview_pick=false }
+    p.editor.fresh_row=.None
     s.end_step()
     s.place.selection = text.Selection { head: at, anchor: if extend { s.place.selection.anchor } else { at } }
     let c = ui.MacClient.take(p.editor.client)
@@ -406,7 +420,7 @@ fn adjacent(c: text.Content, at: u64, right: bool, word: bool) -> u64 {
     let a = c.line_start(line)
     let b = if line + 1 < c.line_count() { c.line_start(line + 1) } else { c.len() }
     let raw = c.bytes(a, b)
-    a + ui.edit_step(raw, 0, raw.len(), at - a, right, if word { .Word } else { .Grapheme })
+    a + ui.edit_step(raw, 0, raw.len(), at - a, right, if word { .DocumentWord } else { .Grapheme })
 }
 
 fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now: u64)
@@ -540,7 +554,25 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
         if page.grid_at(s.tree(),s.text(),std.num.min(sel.anchor,head)) is .Some(g) {
             if key==13 && shift { p.commit(mut s,"<br>",.Other,now); return }
             let tag = if key==13 { CELL_DOWN } else if shift { CELL_BACK } else { CELL_NEXT }
+            let last=g.row+1==g.rows.len()
+            if key==13 && sel.anchor==head {
+                let row:view page.GridRow=g.rows[g.row]
+                if last && g.row>1 && !row.cells.is_empty() && (for cell in row.cells { if cell.trim()!="" { break false } } else { true }) {
+                    let blank="${s.text().file().ending().text()}${row.prefix}"
+                    let at=row.start+blank.len()
+                    let _=p.execute_plan(mut s,single_edit(row.start,span.to,move blank,at,at),now)
+                    return
+                }
+                if head==span.to { g.col=0 }
+            }
+            let append=last || g.rows.len()==2
+            let fresh=append && ((tag==CELL_DOWN && g.col==0) || (tag==CELL_NEXT && (g.row==1 || g.col+1==g.width)))
+            let rev=s.rev()
             let _ = p.execute_plan(mut s,grid_plan(s.text(),move g,tag),now)
+            if fresh && rev!=s.rev() {
+                let pos=s.place.selection.head
+                p.editor.fresh_row=.Some(text.Span { from:pos-2,to:s.text().line_span(s.text().point_at(pos).line).to })
+            }
             return
         }
     }
@@ -692,6 +724,18 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
             continue
         }
         let folds=p.editor.source.fold_bytes(s.text())
+        if c.mark.at==ui.MAC_NONE && pending.len()==1 && a==b && a==s.place.selection.head && change.value.starts_with("|") && p.fresh_row_at(s) is .Some(r) {
+            let row_range=client_range(s.text(),text.Selection { anchor:r.from,head:r.to })
+            let units=ui.edit_utf16(change.value,0,change.value.len(),change.value.len()).to_u64()
+            let end=r.from+change.value.len()
+            let edit=text.Change { from:r.from,to:r.to,text:change.value.clone() }
+            let update=s.apply(.Edit { changes:[move edit],kind:.Other,after:.Some(text.Selection.caret(end)) },now) catch { _ => .None }
+            if update is .Some(u) {
+                assert c.external(ui.MacRange { at:row_range.at,len:row_range.len+units },change.value,client_range(s.text(),s.place.selection),0)
+                p.updated(s,u,folds)
+                continue
+            }
+        }
         if single && a==b && a==s.place.selection.head {
             let (close,skip)=p.editor.pair_input(s,change.value)
             if skip {
@@ -766,6 +810,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     }
     if c.mark.at == ui.MAC_NONE && c.selection != client_range(s.text(), s.place.selection) {
         p.editor.others.clear()
+        p.editor.fresh_row=.None
         if p.preview_pick { p.page.picked=.None; p.preview_pick=false }
         s.place.selection = text.Selection { anchor: s.text().from_utf16(c.selection.at), head: s.text().from_utf16(c.selection.at+c.selection.len) }
         s.end_step()
@@ -1320,6 +1365,7 @@ priv fn Pane.ranges(p: Pane,first: text.Selection) -> Vec<text.Selection> {
 }
 
 priv fn Pane.more_selections(mut p: Pane,mut s: session.Session,tag: i32,a: u64,b: u64) needs { ui.MacTextHost,page.Shaper } {
+    p.editor.fresh_row=.None
     let c = s.text()
     let from = a
     let last = b

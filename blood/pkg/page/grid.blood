@@ -106,7 +106,7 @@ priv fn code_ends(raw: str) -> Map<u64,u64> {
         i-=1
         if raw.byte(i)!=96 { continue }
         while i>0 && raw.byte(i-1)==96 { i-=1 }
-        if next.get_view(end-i) is .Some(close) { ends.insert(i,close.to_owned()) }
+        if next.get_view(end-i) is .Some(close) { ends.insert(i,close) }
         next.insert(end-i,end)
     }
     ends

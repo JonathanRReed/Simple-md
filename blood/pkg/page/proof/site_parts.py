@@ -127,3 +127,53 @@ After.""")
     assert len(blocks) == 1 and "const a = { run: send }" in blocks[0].text_content()
     assert "Keep this." in article.text_content() and "After." in article.text_content()
     print("Prose containing the word export left the next example intact.")
+
+    (root / "content/_partials/city.mdx").write_text("Take **{{ .train }}** to {{ .city }}.")
+    for n, props in enumerate(['{train:"Local",city:"York"}', '{train:"WRONG"}',
+                               '{train:"WRONG",city:load()}', '{train:"WRONG",...more}',
+                               '{train:"WRONG",city:"<Include src=bad />"}']):
+        note.write_text('<$Partial path="city.mdx" variables={' + props + '} />')
+        dest = root / f"variables{n}.html"
+        subprocess.run([sys.argv[1], "--headless-render", note, dest, "--html"], env=env, check=True, timeout=5)
+        a = html.parse(str(dest)).xpath("//article")[0]
+        for node in a.xpath(".//details"):
+            node.drop_tree()
+        words = a.text_content()
+        if n == 0:
+            assert "Take Local to York." in words and "unavailable" not in words, words
+            assert a.xpath(".//strong[text()='Local']")
+        else:
+            assert "substitutions unavailable" in words and "WRONG" not in words, words
+    print("Complete literal variables only, with Markdown preserved.")
+
+    # @components can be either conventional site directory. Never try
+    # the second one when the named file exists but was refused.
+    (root / "components").mkdir()
+    (root / "components/Ready.mdx").write_text("Take **the train**.")
+    (root / "components/Note.mdx").write_text("Wrong duplicate")
+    (root / "components/Link.mdx").write_text("Wrong fallback")
+    (root / "src/components/Link.mdx").symlink_to(root / "components/Ready.mdx")
+    (note.parent / "Empty.mdx").touch()
+    raw = """import Ready from '@components/Ready.mdx'
+import Note from '@components/Note.mdx'
+import Link from '@components/Link.mdx'
+import Escape from '@components/../components/Ready.mdx'
+import Empty from './Empty.mdx'
+
+<Ready />
+
+<Note />
+
+<Link />
+
+<Escape />
+
+<Empty />"""
+    note.write_text(raw)
+    dest = root / "component-parts.html"
+    subprocess.run([sys.argv[1], "--headless-render", note, dest, "--html"], env=env, check=True, timeout=5)
+    article = html.parse(str(dest)).xpath("//article")[0]
+    text = article.text_content()
+    assert text.count("Take the train.") == 1 and "Then home" in text, text
+    assert "Wrong" not in text and "Empty file" in text and "Missing Empty.mdx" not in text, text
+    print("Site component directories, refusals and empty Markdown passed.")

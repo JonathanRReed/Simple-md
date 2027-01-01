@@ -1,10 +1,13 @@
-/// Mac build of the retained UI toolkit. See PATCHES.md for the upstream pin.
+/// SimpleMD build of the retained UI toolkit. See PATCHES.md for the upstream pin.
 Package {
     name: "ui"
     caps: []
     test_caps: [.Env, .Fs, .Process, .Stdio]
     deps: [
         Dep { name: "abi", source: .Blood },
+        Dep { name: "color", source: .Blood },
+        Dep { name: "gpu", source: .Blood },
+        Dep { name: "motion", source: .Blood },
         Dep { name: "ui.authority" },
         Dep { name: "ui.doc" },
         Dep { name: "ui.handoff" },
@@ -28,8 +31,4 @@ Package {
             frameworks: ["AppKit", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "Carbon", "CoreVideo", "IOSurface"]
         }
     } }
-    batches: [
-        Batch { name: "ui", include: ["pkg/ui/*.blood"], exclude: ["pkg/ui/*_tests.blood"] }
-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/*_tests.blood"] }
-    ]
 }

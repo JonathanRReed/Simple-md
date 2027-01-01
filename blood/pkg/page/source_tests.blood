@@ -302,3 +302,77 @@ test "a jump to the end of Source fills the page with the lines above" {
         assert s.top == 800
     }
 }
+
+test "after every move in Source a row reaches the lower edge of the window" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "A line.\n".repeat(400)
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw, markdown.Options.github())
+        defer tree.close()
+        let theme = Theme.make(false, 1.0)
+        for margin in [0.0f32, 64.0] {
+            for line in 0..60u64 {
+                let s = Source.new()
+                defer s.clear()
+                s.layout(tree, doc.text(), theme, 300.0, 500.0, 0, true, margin)
+                s.layout(tree, doc.text(), theme, 300.0, 500.0, line*8, true, margin)
+                let at = s.rows[s.row(line*8) ?? { assert false; return }]
+                assert at.y >= 0.0 && at.y + s.pitch <= 500.0
+                assert s.rows[s.rows.len()-1].y + s.pitch >= 500.0 + SOURCE_FOOT
+            }
+        }
+    }
+}
+
+test "a 200 KB wrapped ASCII line does not pull the next line into view across the gap" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "${"a".repeat(200000)}\nSecond line\n"
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw, markdown.Options.github())
+        defer tree.close()
+        let theme = Theme.make(false, 0.7)
+        let s = Source.new()
+        defer s.clear()
+        for step in 0..60u64 {
+            s.top = step * 200
+            s.layout(tree, doc.text(), theme, 640.0, 700.0, s.top, false)
+            for r in s.rows { assert r.number == 0 }
+            assert s.rows[s.rows.len()-1].y + s.pitch >= 700.0 + SOURCE_FOOT
+        }
+        // Small windows, folds to the end, wrap off, and empty notes stay bounded and terminate.
+        let notes = "A line.\n".repeat(120)
+        let d2 = text.Document.open(std.bytes.of_str(notes), text.Options {})?
+        defer d2.close()
+        let t2 = markdown.parse(notes, markdown.Options.github())
+        defer t2.close()
+        for h in [16.0f32, 40.0, 80.0, 200.0] {
+            for margin in [0.0f32, 64.0] {
+                let s2 = Source.new()
+                defer s2.clear()
+                s2.folds = [text.Span { from: 25, to: 120 }]
+                for line in [0u64, 5, 20, 24] {
+                    s2.layout(t2, d2.text(), theme, 300.0, h, line*8, true, margin)
+                    assert s2.row(line*8) is .Some(_)
+                }
+                s2.folds.clear()
+                s2.wrap = false
+                s2.layout(t2, d2.text(), theme, 300.0, h, 40*8, true, margin)
+                assert s2.rows[s2.rows.len()-1].y + s2.pitch >= h + SOURCE_FOOT
+            }
+        }
+        let d0 = text.Document.open([], text.Options {})?
+        defer d0.close()
+        let t0 = markdown.parse("", markdown.Options.github())
+        defer t0.close()
+        let s0 = Source.new()
+        defer s0.clear()
+        s0.layout(t0, d0.text(), theme, 300.0, 16.0, 0, true, 64.0)
+        assert s0.rows.len() == 1 && s0.row(0) == .Some(0)
+    }
+}

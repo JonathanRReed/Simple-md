@@ -1,6 +1,6 @@
 # Native diagrams
 
-This package parses and lays out subsets of 35 Mermaid families in Blood 0.0.23.
+This package parses and lays out subsets of 35 Mermaid families in Blood 0.0.29.
 It uses Pele 1.8.0 as the reference. See [NOTICES](NOTICES) for the license.
 Blood's mermaid package supplies the scene types, text measurement interface,
 palette and headless SVG exporter. No parser or layout call goes to that package.
@@ -267,7 +267,7 @@ with `withheld`. A repeat is a replay.
 
 ## Reproducing the checks
 
-Run in this directory with Blood 0.0.23 and the shared old app installed.
+Run in this directory with Blood 0.0.29 and the shared old app installed.
 The two sources.py commands download the frozen upstream split from
 raw.githubusercontent.com. The original held files are now work data. The [fresh set](fresh.tsv) was scored once and is retired.
 The downloaded sources, executables and temporary outputs stay in `.run`.

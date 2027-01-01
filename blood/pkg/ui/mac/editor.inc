@@ -50,7 +50,7 @@ uint64_t blood_ui_editor_park(uint64_t host) {
         static uint64_t serial;
         uint64_t key = ++serial << 16;
         parked[@(key)] = v.buffer;
-        request = v.editorRequest;
+        if (v.editorRequest) request = v.editorRequest; // The same function for every tab.
         v.editorBox = 0;
         v.editorRequest = NULL;
         v.buffer = nil;
@@ -151,7 +151,7 @@ static NSRect editor_rect(UiMetalView *v, NSRange r, NSRangePointer actual, int 
 
 uint64_t blood_ui_editor_line(uint64_t host, uint64_t at) {
     NSString *s = editor_buffer(host);
-    NSUInteger end, contents;
+    NSUInteger end = 0, contents = 0;
     [s getLineStart:NULL end:&end contentsEnd:&contents forRange:NSMakeRange(at, 0)];
     return end > contents ? end : NSNotFound;
 }

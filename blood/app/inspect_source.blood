@@ -85,7 +85,7 @@ fn Pane.source_view_event(mut p: Pane,ev: ui.engine.HostEvent) needs { page.Shap
 fn Pane.draw_source_view(mut p: Pane) needs { page.Shaper } {
     let .Some(viewer)=p.source_view else { return }
     let left=p.left()
-    let clip=box(left,p.down(),p.column(),p.room()-24.0)
+    let clip=box(left,p.down(),p.column(),p.room())
     let pitch=p.editor.source.pitch
     for r in p.editor.source.rows {
         let y=p.down()+r.y

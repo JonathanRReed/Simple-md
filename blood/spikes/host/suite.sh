@@ -4,7 +4,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
-src=${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/blood-src
+cache=${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/pkgs/git
+rev=e81cbcb1b714fe58b5f7105029795fb684385674
+for src in "$cache"/*.git; do
+    if git --git-dir="$src" cat-file -e "$rev:pkg/ui" 2>/dev/null; then break; fi
+done
 mkdir -p spikes/host/build
 work=$(mktemp -d "$root/spikes/host/build/suite.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -14,7 +18,8 @@ cp workspace.blood "$work/"
 cp -R spikes/menus/{native,*.blood} "$work/spikes/host/menus/"
 sed 's/source: .Blood, //g; s/, allow_callbacks: .*]/ /' spikes/menus/package.blood > "$work/spikes/host/menus/package.blood"
 cd "$work"
-git -C "$src" archive f3fc22cb tools/ui-preview/build.sh pkg/ui/{examples,ios/BloodViewController.m,linux/{shaders.wgsl.inc,shaders_wgsl.h,shell_linux.c,text_linux.c,ui_linux.h,wayland_linux.c,wgpu_linux.c,x11_linux.c},win} | tar -xf -
+git --git-dir="$src" archive "$rev" tools/ui-preview/build.sh pkg/ui/{examples,android/host/native_activity.c,ios/Blood*,linux,win} | tar -xf -
+sed -i '' 's/name: "motion"/name: "motion", source: .Blood/' pkg/ui/examples/package.blood
 "$root/bloodw" pkg lock
 export BLOOD_JOBS=1 BLOOD_TEST_VM=1
 uptime

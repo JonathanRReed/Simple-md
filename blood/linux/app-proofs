@@ -41,7 +41,7 @@ night_motion panel_reveal night_navigation night_offer night_quick night_screen 
 night_spelling night_tabs night_tracks night_vim night_vim_keys volumes split_actions split_tabs
 unsaved_close stream_draft missing_reader only_copy written_back picture_flush typed_while_naming picture_new_note ways_out compare_answers share_first change_marks watch_once unwritten_draft recovered_keep outside_cursor save_meets_change edit_while_saved git_writing
 """.split()
-names.extend(["save_parity", "large_passage", "split_sidebar", "read_actions", "read_style", "source_colors"])
+names.extend(["home_grant", "save_parity", "large_passage", "split_sidebar", "read_actions", "read_style", "source_colors"])
 if sys.platform == "darwin":
     names.extend(["find_rounds", "profile_return", "settings_receiver", "tab_reload", "tab_rounds"])
 

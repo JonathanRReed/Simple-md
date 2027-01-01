@@ -2,7 +2,7 @@ namespace page
 
 // Accept one export with one markup return. No callbacks, expressions,
 // component evaluation, module lookup or recursive imports from its source.
-priv fn markup_body(raw: str,demo: bool) -> Option<(str,str,Vec<str>)> {
+priv fn markup_body(raw: str,demo: bool,symbol: str) -> Option<(str,str,Vec<str>)> {
     let d=std.bytes.of_str(raw)
     let i=0u64
     space(d,mut i)
@@ -17,10 +17,12 @@ priv fn markup_body(raw: str,demo: bool) -> Option<(str,str,Vec<str>)> {
     }
     if word(d,mut i)!="export" { return .None }
     let kind=word(d,mut i)
-    if kind=="default" { kind=word(d,mut i) }
+    let primary=kind=="default"
+    if primary { kind=word(d,mut i) }
     let arrow=kind=="const"
     if !arrow && kind!="function" { return .None }
     let name=word(d,mut i)
+    if symbol!="" && (primary || name!=symbol) { return .None }
     if arrow && (name=="" || !take_byte(d,mut i,61)) { return .None }
     if !take_byte(d,mut i,40) { return .None }
     let props=""
@@ -34,11 +36,47 @@ priv fn markup_body(raw: str,demo: bool) -> Option<(str,str,Vec<str>)> {
             if !take_byte(d,mut i,44) { return .None }
         }
     } else { props=word(d,mut i) }
+    if take_byte(d,mut i,58) {
+        if fields.is_empty() { return .None }
+        if take_byte(d,mut i,123) {
+            let seen: Set<str>=Set.new()
+            while !take_byte(d,mut i,125) {
+                let field=word(d,mut i)
+                if !fields.contains(field) || !seen.insert(field.clone()) || !take_byte(d,mut i,58) || word(d,mut i)!="string" { return .None }
+                if take_byte(d,mut i,125) { break }
+                if !take_byte(d,mut i,44) && !take_byte(d,mut i,59) { return .None }
+            }
+            if seen.len()!=fields.len() { return .None }
+        } else if word(d,mut i)=="" { return .None }
+    }
     if !take_byte(d,mut i,41) { return .None }
     if arrow && (!take_byte(d,mut i,61) || !take_byte(d,mut i,62)) { return .None }
     let block=take_byte(d,mut i,123)
     if !block && !arrow { return .None }
-    if block && word(d,mut i)!="return" { return .None }
+    let slot=""
+    let pattern=""
+    if block {
+        let token=word(d,mut i)
+        if token=="const" && !demo {
+            slot=word(d,mut i)
+            if slot=="" || fields.contains(slot) || slot==props || !take_byte(d,mut i,61) || !take_byte(d,mut i,96) { return .None }
+            let stop=std.bytes.find_byte(d,i,d.len(),96)
+            if stop==d.len() || stop-i>1024 { return .None }
+            let value=raw[i..stop]
+            let open=value.find("\u{24}{") ?? { return .None }
+            let close=value.find("}") ?? { return .None }
+            if close<=open+2 || value.contains("\\") || value.contains("<") || value.contains(">") { return .None }
+            let field=value[open+2..close]
+            let left=value[0..open]
+            let right=value[close+1..value.len()]
+            if field=="children" || !fields.contains(field) || left.contains("{") || right.contains("{") || right.contains("}") { return .None }
+            pattern="$left{$field}$right"
+            i=stop+1
+            let _=take_byte(d,mut i,59)
+            token=word(d,mut i)
+        }
+        if token!="return" { return .None }
+    }
     let parens=take_byte(d,mut i,40)
     space(d,mut i)
     let tail=raw[i..raw.len()].trim()
@@ -53,6 +91,13 @@ priv fn markup_body(raw: str,demo: bool) -> Option<(str,str,Vec<str>)> {
         tail=tail[0..tail.len()-1].trim()
     }
     if !tail.starts_with("<") || !tail.ends_with(">") { return .None }
+    if slot!="" {
+        let hole="{$slot}"
+        let at=tail.find(hole) ?? { return .None }
+        let rest=tail[at+hole.len()..tail.len()]
+        if rest.contains(hole) || at==0 || tail.byte(at-1)!='>' || !rest.starts_with("<") { return .None }
+        tail=tail.replace(hole,pattern)
+    }
     .Some((tail.clone(),move props,move fields))
 }
 
@@ -78,7 +123,7 @@ priv fn static_text(body: str,props: str,fields: Vec<str>,tag: Tag,demo: bool,pa
             }
             let allowed=match name {
                 "article" | "aside" | "section" | "div" | "span" | "header" | "footer" | "main" |
-                "p" | "strong" | "b" | "em" | "i" | "code" | "h1" | "h2" | "h3" | "h4" | "br" => true
+                "ul" | "li" | "ol" | "pre" | "p" | "strong" | "b" | "em" | "i" | "code" | "h1" | "h2" | "h3" | "h4" | "br" => true
                 _ => demo && name!="script" && name!="style" && name!="iframe" && name!="object" && name!="embed"
             }
             if !allowed { return .None }
@@ -137,7 +182,7 @@ pub fn Include.component(mut item: Include,raw: [u8],left: u64) -> u64 {
     if raw.len()>32768 || item.tag=="" || item.tag.contains("{") || !std.bytes.is_valid_utf8(raw) { return 0 }
     let demo=item.area=="demo" || item.area=="example"
     let source=std.text.from_utf8_lossy(raw).trim().clone()
-    let parsed=if item.file.ends_with(".astro") { astro_body(source) } else { markup_body(source,demo) }
+    let parsed=if item.file.ends_with(".astro") { astro_body(source) } else { markup_body(source,demo,item.symbol) }
     let (body,props,fields)=parsed ?? { return 0 }
     let (tag,n)=read_tag(std.bytes.of_str(item.tag))
     if n!=item.tag.len() { return 0 }
@@ -181,7 +226,8 @@ fn Components.request_template(mut c: Components,r: markdown.MdxRange,d: [u8],bo
     } else { return }
     if area!="component" && body!=r.end { return }
     c.by_template.insert(r.start,c.templates.len())
-    c.templates.push(Include { at:r.start,file,area:area.clone(),tag:std.text.from_utf8_lossy(d[r.start..body]),
+    let symbol=if c.exact.contains(r.name) { r.name.clone() } else { "" }
+    c.templates.push(Include { at:r.start,file,symbol,area:area.clone(),tag:std.text.from_utf8_lossy(d[r.start..body]),
         extent:r.end-r.start,close:if body==r.end { 0u64 } else { end } })
     if area!="component" {
         c.cuts.push(r.start)

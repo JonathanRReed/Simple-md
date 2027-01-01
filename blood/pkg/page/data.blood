@@ -51,9 +51,10 @@ priv fn quoted_data(d: [u8],mut i: u64) -> Option<str> {
     .None
 }
 
-priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64) -> bool {
+priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64,table: bool = false) -> bool {
     space(d,mut r.i)
-    if r.i>=d.len() || depth>8 || path.len()>192 || r.count>=1024 { return false }
+    let limit=if table { 10u64 } else { 8u64 }
+    if r.i>=d.len() || depth>limit || path.len()>192 || r.count>=1024 { return false }
     r.count+=1
     let b=d[r.i]
     if b=='{' || b=='[' {
@@ -71,11 +72,14 @@ priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64) -> bool 
                 } else { key=word(d,mut r.i) }
                 if key=="" || key.contains(".") || key.contains(":") || !seen.insert(key.clone()) || !take_byte(d,mut r.i,58) { return false }
             }
-            if !r.read(d,"$path.$key",depth+1) { return false }
+            if !r.read(d,"$path.$key",depth+1,table) { return false }
             n+=1
             if take_byte(d,mut r.i,close) { break }
             if !take_byte(d,mut r.i,44) { return false }
         }
+        // An empty object has no leaf, so a table could silently
+        // accept an unknown field. Reject it in the table reader.
+        if table && !array && n==0 { return false }
         if array { r.leaves.insert(":$path","$n") }
         return true
     }
@@ -92,9 +96,9 @@ priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64) -> bool 
     true
 }
 
-fn read_data(mut values: Map<str,str>,name: str,d: [u8]) {
+fn read_data(mut values: Map<str,str>,name: str,d: [u8],table: bool = false) {
     let r=DataReader {}
-    if !r.read(d,name,0) { return }
+    if !r.read(d,name,0,table) { return }
     space(d,mut r.i)
     if r.i!=d.len() { return }
     r.leaves.for_each { k,v => values.insert(k.clone(),v.clone()) }
@@ -219,4 +223,119 @@ fn language_choices(raw: str,form: str = "languages") -> Vec<Choice> {
         choices.push(Choice { label,href })
     }
     choices
+}
+
+// Only self-contained copy. A single title or label could describe an
+// unseen control. A text field, a title with a destination or description,
+// and the entries of a written list can stand on their own.
+priv fn display_words(value: str) -> bool {
+    if value.trim()=="" || value.len()>4096 || value.starts_with("#") || value.contains("\\") ||
+        value.contains("<") || value.contains(">") || value.contains("{") || value.contains("}") ||
+        value.starts_with("/") || value.starts_with("./") || value.starts_with("../") { return false }
+    for b in std.bytes.of_str(value) { if b<32 || b==127 { return false } }
+    if value.contains(" ") { return true }
+    if value.contains("/") || value.contains(":") || value=="true" || value=="false" || value=="null" { return false }
+    if value.byte(0)>='0' && value.byte(0)<='9' { return false }
+    !snippet_file(value) && !value.ends_with(".md") && !value.ends_with(".mdx") && !value.ends_with(".png")
+}
+
+priv fn display_entry(d: [u8],mut i: u64,row: bool) -> Option<Choice> {
+    let title=""
+    let description=""
+    let href=""
+    let icon=false
+    let text=false
+    while true {
+        space(d,mut i)
+        if i==d.len() || (row && d[i]=='}') { break }
+        let key=word(d,mut i)
+        if key=="" || !take_byte(d,mut i,if row { 58u8 } else { 61u8 }) { return .None }
+        space(d,mut i)
+        if i>=d.len() || (d[i]!=34 && d[i]!=39) { return .None }
+        let value=quoted_data(d,mut i) ?? { return .None }
+        if (key=="href" || key=="link" || key=="url") && href=="" {
+            if !literal_site(value) && !(value.starts_with("/") && relative_asset(value[1..value.len()])) { return .None }
+            href=value
+        } else if row && key=="icon" && !icon && display_words(value) { icon=true }
+        else if !display_words(value) { return .None }
+        else if (key=="title" || key=="label" || key=="text" || key=="heading") && title=="" {
+            title=value
+            text=key=="text"
+        } else if (key=="description" || key=="subtitle") && description=="" { description=value }
+        else { return .None }
+        if row {
+            if !take_byte(d,mut i,44) { break }
+        } else if i<d.len() && d[i]>32 { return .None }
+    }
+    if title=="" || (!row && !text && description=="" && href=="") { return .None }
+    if description!="" { title.push(" · $description") }
+    .Some(Choice { label:title,href })
+}
+
+fn written_choices(d: [u8]) -> Vec<Choice> {
+    if d.len()>16384 { return [] }
+    let i=0u64
+    let key=word(d,mut i)
+    if key!="items" && key!="beforeYouStart" && key!="links" {
+        i=0
+        let entry=display_entry(d,mut i,false) ?? { return [] }
+        return [move entry]
+    }
+    if !take_byte(d,mut i,61) || !take_byte(d,mut i,123) || !take_byte(d,mut i,91) { return [] }
+    let entries: Vec<Choice>=[]
+    while !take_byte(d,mut i,93) {
+        if entries.len()>=32 || !take_byte(d,mut i,123) { return [] }
+        let entry=display_entry(d,mut i,true) ?? { return [] }
+        if !take_byte(d,mut i,125) { return [] }
+        entries.push(move entry)
+        if take_byte(d,mut i,93) { break }
+        if !take_byte(d,mut i,44) { return [] }
+    }
+    if !take_byte(d,mut i,125) { return [] }
+    space(d,mut i)
+    if i!=d.len() { return [] }
+    entries
+}
+
+// Bind text only after the import walk. Never splice a value into Markdown,
+// a path, a code block or another import. Every placeholder must be a whole
+// MDX expression, and the entire object must consist of quoted values.
+pub fn Include.bind_partial(mut item: Include,mut read: Reading,tree: markdown.Tree,now: text.Content) {
+    if item.variables=="" || !tree.options.mdx || read.facts.components.problem!="" { return }
+    let data=std.bytes.of_str(item.variables)
+    let i=0u64
+    let fields: Map<str,str>=Map.new()
+    if !take_byte(data,mut i,123) { return }
+    while !take_byte(data,mut i,125) {
+        if i>=data.len() || fields.len()>=32 { return }
+        let key=if data[i]==34 || data[i]==39 { quoted_data(data,mut i) ?? { return } } else { word(data,mut i) }
+        if key=="" || fields.contains(key) || !take_byte(data,mut i,58) { return }
+        space(data,mut i)
+        if i>=data.len() || (data[i]!=34 && data[i]!=39) { return }
+        let value=quoted_data(data,mut i) ?? { return }
+        if !display_words(value) { return }
+        fields.insert(key,move value)
+        if take_byte(data,mut i,125) { break }
+        if !take_byte(data,mut i,44) { return }
+    }
+    space(data,mut i)
+    if i!=data.len() { return }
+    let d=now.bytes(0,now.len())
+    let bound: Map<str,str>=Map.new()
+    let next=std.bytes.find(d,0,d.len(),"{{")
+    let size=0u64
+    tree.tokens(0,tree.len) { t =>
+        if t.kind!=markdown.MDX_EXPRESSION || t.from!=next || t.to-t.from<6 || t.to-t.from>132 ||
+            !d[t.from..t.to].ends_with("}}") { return }
+        let key=std.text.from_utf8_lossy(d[t.from+2..t.to-2]).trim()
+        if !key.starts_with(".") { return }
+        let value=fields.get_view(key[1..key.len()]) ?? { return }
+        size+=value.len()
+        if size>131072 { return }
+        bound.insert(std.text.from_utf8_lossy(d[t.from+1..t.to-1]),value.to_owned())
+        next=std.bytes.find(d,t.to,d.len(),"{{")
+    }
+    if next!=d.len() || bound.is_empty() { return }
+    bound.for_each { key,value => read.facts.components.values.insert(key.clone(),value.clone()) }
+    item.applied=true
 }

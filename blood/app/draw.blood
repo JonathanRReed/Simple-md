@@ -48,7 +48,10 @@ pub fn Stage.words(mut s: Stage, w: page.Words, over: bool) {
     // The baseline offset travels in an unsigned 16-bit field in sixteenths of a point.
     let up = std.num.min(4095.0, std.f32.ceil(w.reach))
     let box = ui.Rect.new(w.x - 16.0, w.base - up, 100_000.0, up + w.reach)
-    s.runs.push(ui.engine.text_run(box, rect(w.clip), w.text, w.line, up, 255, if over { 128 } else { 0 }, 0, 0, 0, s.opacity.to_u8()))
+    // Blood 0.0.29 encodes ordinary font sizes in 64ths. Face 255 carries
+    // the same 16ths on all three hosts, including offsets above 1024 pt.
+    let size = up * 16.0 / ui.engine.RUN_SIZE_UNITS_PER_PT
+    s.runs.push(ui.engine.text_run(box, rect(w.clip), w.text, w.line, size, 255, if over { 128 } else { 0 }, 0, 0, 0, s.opacity.to_u8()))
 }
 
 /// An SF Symbol.
@@ -56,7 +59,9 @@ pub fn Stage.symbol(mut s: Stage, name: str, x: f32, y: f32, size: f32, rgba: u3
     if std.os.target_os()!=1u8 && s.reader_symbol(name,x,y,size,rgba,clip,over) { return }
     let off = s.names.len().to_u32()
     s.names.push_str(name)
-    s.icons.push(ui.engine.icon_symbol(ui.Rect.new(x, y, size, size), rect(clip), off, name.len().to_u32(), size, weight, over, (rgba >> 24).to_u8(), ((rgba >> 16) & 255).to_u8(), ((rgba >> 8) & 255).to_u8(), (s.fade(rgba) & 255).to_u8()))
+    // Match the previous SF Symbol point size without rounding its frame.
+    let points = std.f32.floor(size * 16.0 + 0.5) / 16.0
+    s.icons.push(ui.engine.icon_symbol(ui.Rect.new(x, y, size, size), rect(clip), off, name.len().to_u32(), points, weight, over, (rgba >> 24).to_u8(), ((rgba >> 16) & 255).to_u8(), ((rgba >> 8) & 255).to_u8(), (s.fade(rgba) & 255).to_u8()))
 }
 
 priv fn symbol_of(name: u32) -> str {

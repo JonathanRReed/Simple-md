@@ -338,9 +338,9 @@ static bool add_letter(GlyphInst g, unsigned texture, float z, unsigned cn) {
     blood_f32x4 clip = slot<cn ? bounds[slot].rect*z : (blood_f32x4){0};
     PaintItem *q = append_item(color?2:1,(blood_f32x4){g.pos[0],g.pos[1],g.size[0],g.size[1]},clip,g.color,1);
     if (!q) return false;
-    unsigned side = color ? COLOR_ATLAS_SIZE : ATLAS_SIZE;
+    unsigned side = color ? COLOR_ATLAS_MAX_SIZE : ATLAS_MAX_SIZE;
     q->pitch = color ? 4*side : side;
-    q->offset = (color ? ATLAS_SIZE*ATLAS_SIZE : 0) + (unsigned)(g.uv_pos[1]*side)*q->pitch
+    q->offset = (color ? ATLAS_MAX_SIZE*ATLAS_MAX_SIZE : 0) + (unsigned)(g.uv_pos[1]*side)*q->pitch
         + (unsigned)(g.uv_pos[0]*side)*(color ? 4 : 1);
     q->polarity = g.clip_ix>>30;
     unsigned index=texture & ~GLYPH_COLOR_BIT;
@@ -363,11 +363,14 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
     float z=m->scale;
     pw=roundf(m->width_pt*z); ph=roundf(m->height_pt*z);
     if (pw<=0 || ph<=0 || pw>16384 || ph>16384 || cn>MAX_CLIPS) return 0;
+    if (++m->glyph_frame_seq == 0) m->glyph_frame_seq = 1;
     if (atomic_exchange(&m->atlas_reset_bits,0) || m->atlas_overflowed) {
         m->atlas_overflowed=false;
         memset(m->glyph_map,0,sizeof(m->glyph_map));
-        m->shelf_x=m->shelf_y=m->color_shelf_x=m->color_shelf_y=1;
-        m->shelf_h=m->color_shelf_h=m->large_glyph_count=m->large_glyph_bytes=0;
+        atlas_packer_reset(&m->glyph_pack,1);
+        atlas_packer_reset(&m->color_pack,1);
+        m->glyph_map_has_entries=false;
+        m->large_glyph_count=m->large_glyph_bytes=0;
         clear_font_ids(m);
         txb_frame_cache_clear(m);
         atomic_store(&m->icon_atlas_full,true);

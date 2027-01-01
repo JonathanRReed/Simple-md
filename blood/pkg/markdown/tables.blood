@@ -153,6 +153,17 @@ priv fn write_row(mut p: Parser, d: [u8], known: [u64], from: u64, to: u64, head
             break
         }
         let (stop, odd) = read_cell_text(d, i, to)
+        // A TypeScript parameter union can split the type and discard
+        // the final description. Join only an overflowing MDX row with
+        // separators inside the penultimate function signature.
+        if p.o.mdx && !head && cell+2==columns && d[i]=='(' && stop<to &&
+            std.bytes.find_byte(d,i,stop,58)<stop && std.bytes.find_byte(d,i,stop,41)==stop {
+            let arrow=std.bytes.find(d,stop+1,to,") => ")
+            if arrow<to && count_cells(d,arrow,to)==2 {
+                stop=cell_stop(d,arrow,to)
+                odd=2
+            }
+        }
         let start = std.num.min(skip_space(d[0..stop], i, false), stop)
         let end = trim_end(d, start, stop, false)
         // The cells of the header say how columns are aligned, so they are always written in full.

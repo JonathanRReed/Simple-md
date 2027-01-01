@@ -546,6 +546,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         p.checking = n.part
         if n.problem is .Some(why) {
             if p.part && why != .Same {
+                p.set_status("",.Clear)
                 p.page.forget_all()
                 p.ready = false
                 p.identity = .None
@@ -1390,6 +1391,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let mode=if p.source_view.is_some() { 3u32 } else if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
             Mac.toolbar(p.host,mode,if edits { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }))
         }
+        // An empty page took the place of one that was drawn before the window showed.
+        if fresh && visible && !p.ready && p.checking && p.words.0 == "" { d.office.unshown[turn].2 = false }
         if !loading && visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)
             if p.ready && (p.editor.client==0 || p.editor.live || p.editor.split) {

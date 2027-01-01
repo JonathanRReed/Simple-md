@@ -75,6 +75,9 @@ pub fn Source.hit(s: Source, x: f32, y: f32) -> u64 needs { Shaper } {
     s.rows[s.rows.len()-1].hit(x)
 }
 
+/// The strip for the status line below the rows the caret can reach. A row goes on into it.
+pub const SOURCE_FOOT: f32 = 24.0
+
 priv fn source_color(t: Theme, kind: u32) -> u32 {
     match kind {
         markdown.CODE_TEXT | markdown.MATH_TEXT | markdown.INFO => t.string_ink
@@ -152,6 +155,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         if s.before_fold(cursor) != cursor { s.folds.clear() }
     }
     let at = s.before_fold(c.point_at(s.top).line)
+    let below=1+std.f32.ceil((t.top+SOURCE_FOOT)/s.pitch).to_u64()
     let extra=std.num.min((capacity-1)/2,std.f32.ceil(reveal_margin/s.pitch).to_u64())
     // A jump near the end needs a page of rows above it to fill the window.
     let line = at
@@ -164,7 +168,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         // row. Include a block on either side for vertical movement.
         if s.wrap && span.to - span.from > 8192 && c.sum().utf16() == c.len() && c.file().damaged_at is .None {
             let columns = std.num.max(1u64, (room / font.zero).to_u64())
-            let block = columns * std.num.max(capacity + 2, 1024 / columns)
+            let block = columns * std.num.max(capacity + below, 1024 / columns)
             let offset = std.num.clamp(s.top, span.from, span.to) - span.from
             let before = (offset / block).saturating_sub(1) * block
             span.from += before
@@ -209,7 +213,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
             s.rows.push(SourceRow { generation, advance:if plain { font.zero } else { 0.0 }, id, line: i.to_u32(), number: line, origin: span.from, from: a,
                 to: span.from + lines[i].to.to_u64(), x: left + lines[i].x, y: 0.0 })
         }
-        if line >= at && s.rows.len() > start + capacity + 1 { break }
+        if line >= at && s.rows.len() >= start + capacity + below { break }
         line = s.after_fold(line+1)
     }
     for entry in old { if entry.id != 0 { Shaper.drop(entry.id) } }
@@ -217,7 +221,14 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
     if reveal || extra>0 {
         if s.row(head) is .Some(i) {
             if i < start+extra { start = i.saturating_sub(extra) }
-            if i+extra >= start+capacity { start = i+extra+1-capacity }
+            if i+extra >= start+capacity {
+                start = i+extra+1-capacity
+                // Rows below the ones laid out so far come into view.
+                if line < c.line_count() && s.rows.len() < start+capacity+below {
+                    s.top = s.rows[start].from
+                    return s.layout(tree, c, t, width, height, head, reveal, reveal_margin, selection_start)
+                }
+            }
             if !s.wrap {
                 let x = s.rows[i].caret(head)
                 s.horizontal = std.num.max(0.0, std.num.clamp(s.horizontal, x - width + 18.0, x - left))

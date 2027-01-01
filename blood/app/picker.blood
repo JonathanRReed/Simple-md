@@ -424,7 +424,7 @@ fn Picker.first(p: Picker, rect: page.Rect) -> u64 {
 }
 
 fn Picker.accepts(p: Picker, code: u32) -> bool {
-    if !p.field.selection.empty() { return true }
+    if !p.field.selection.is_empty() { return true }
     if p.kind!=QUICK && p.kind!=PALETTE { return p.query.len()<256 }
     let units:u64=if code>65535 { 2 } else { 1 }
     for c in p.query.chars() { units+=if c.to_u64()>65535 { 2 } else { 1 } }
@@ -671,7 +671,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
     let all = box(0.0,top,w,h-top)
     let ink = page.solid(t.ink,255)
     let muted = page.solid(t.muted,255)
-    if p.docked { s.side_head(t,r,p.kind,p.focus,p.query,!p.field.selection.empty()) } else {
+    if p.docked { s.side_head(t,r,p.kind,p.focus,p.query,!p.field.selection.is_empty()) } else {
         s.quad(plain(all,all,if t.dark { 0x00000032 } else { 0x1c191514 },0,0.0),true)
         s.quad(plain(r,all,page.solid(t.back,255),page.solid(t.rule,255),PANEL),true)
         let label = if p.kind == CHECK_LINKS {
@@ -691,7 +691,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         }
         let width = s.say(q,r.x+48.0,r.y+34.0,FIELD,400,if p.query == "" { muted } else { ink },field,true)
         let dx = if p.query=="" { 0.0 } else { width }
-        if !p.field.selection.empty() && !p.scope_focus {
+        if !p.field.selection.is_empty() && !p.scope_focus {
             s.quad(plain(box(r.x+48.0,r.y+18.0,dx,20.0),field,page.solid(t.link,60),0,0.0),true)
         } else if !p.scope_focus {
             let caret_x = if p.query == "" { r.x + 47.0 } else { r.x + 49.0 + dx }
