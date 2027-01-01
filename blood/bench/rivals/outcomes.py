@@ -1,5 +1,7 @@
 """Outcomes shared by the local collector, receipt checks and tables."""
 
+from lib import VIEWS
+
 # Native recorder and process census failures. Input, safety gates and app
 # behavior (including changed windows and missing text) are not retries.
 TOOL_FAULTS = {
@@ -54,10 +56,10 @@ def ending(row):
 
 
 def blocks(end, kind, mode, app, part):
+    if end['safety']:
+        return VIEWS.get(end['app'],end['app']) == VIEWS.get(app,app)
     if end['app'] != app:
         return False
-    if end['safety']:
-        return True
     # Scrolling depends on opening the note once in the warm-up.
     return end['kind']==kind and (end['mode']==mode or part=='scroll' and end['mode']=='word')
 
@@ -95,14 +97,14 @@ def validate_cells(data, cells):
     for row in rows:
         n,k,a,m = key(row)
         cell = k,m,a
-        if cell not in cells or any(blocks(e,k,m,a,data['part']) for e in ends):
+        if cell not in cells or not 0<=n<=cells[cell] or any(blocks(e,k,m,a,data['part']) for e in ends):
             raise ValueError(f'Unexpected launch for {a} {k} {m}')
-        if any(n>=e['round'] and a==e['app'] for e in stops):
+        if any(n>=e['round'] and blocks(e,k,m,a,data['part']) for e in stops):
             raise ValueError(f'Launch after safety stop for {a}')
         seen.setdefault(cell,[]).append(n)
         tries = retries.pop(key(row),[])
         if fault(row):
-            if len(tries)!=3 or tries[-1]!=row:
+            if len(tries)!=3 or tries[-1]!=row or missing(data,k,m).get(a)!=PREFIX+fault(row):
                 raise ValueError(f'Unverified tool failure for {a}')
         elif len(tries)>2:
             raise ValueError(f'Too many attempts for {a}')

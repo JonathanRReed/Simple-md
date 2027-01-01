@@ -282,7 +282,7 @@ def collect(data, measure, checkpoint):
         apps = [a for a in data['apps'] if a not in data['left_out']]
         if is_diary:
             return (key for key in diary.plan(data['seed'],rounds.ROUNDS,data.get('rehearsal',False))
-                    if key[0] in numbers and not outcomes.stopped(data,key[1],key[3],key[2]))
+                    if key[0] in numbers and key[2] in apps and not outcomes.stopped(data,key[1],key[3],key[2]))
         return plan(apps,data['scroll'],data.get('part','all'),numbers,data['missing'],data)
 
     order = rounds.schedule(data,schedule,checkpoint)
@@ -464,6 +464,15 @@ def resume_cleanup(directory,home,data,copies):
         raise
 
 
+def apply_safety_stops(directory,data):
+    for name,prior in steps.verify(directory).items():
+        for end in prior.get('endings',[]):
+            if end['safety']:
+                for app in data['apps']:
+                    if outcomes.blocks(end,None,None,app,None):
+                        data['left_out'].setdefault(app,f"{name} {end['app']} {outcomes.describe(end)}")
+
+
 def run(directory, shipping, minutes, copies, only=(), previews=False, part='all'):
     lib.prepared(directory)
     deadline = time.monotonic() + minutes*60
@@ -547,6 +556,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         resume_cleanup(directory,Path.home(),data,copies)
     drop_partial(data)
     rounds.select_apps(data)
+    apply_safety_stops(directory,data)
     os.environ['LOCAL_MEASURE'] = 'quiet'
     home = Path.home()
     containers = {app: homes.protected(home,app,path) for app in homes.IDS

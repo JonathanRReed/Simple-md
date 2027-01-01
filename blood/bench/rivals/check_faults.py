@@ -1,6 +1,7 @@
 """Generated rows and temporary folders only."""
 from pathlib import Path
 import itertools
+import os
 import shutil
 import statistics
 import subprocess
@@ -177,6 +178,44 @@ class Faults(unittest.TestCase):
                     self.assertIn(homes.RECENT_ALL,d['not_put_back'])
                     self.assertEqual(withdraw.call_count,2 if unrelated else 1)
 
+    def test_late_preferences(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(local,'quiet',return_value=901), \
+                patch.object(local.time,'sleep'),patch.object(homes,'withdraw'):
+            root = Path(tmp).resolve()
+            home = root/'home'
+            prefs = home/'Library/Preferences/com.zettlr.app.plist'
+            prefs.parent.mkdir(parents=True)
+            prefs.write_text('original')
+            def inventory(h):
+                return {'zettlr':homes.snapshot(h,'zettlr')}
+            kept = homes.Kept(home,root/'copies/test')
+            local.save(root/'before.json',inventory(home))
+            local.save(root/'ready.json',{})
+            d = data()
+            guard = local.QuietGuard()
+            guard()
+            cutoff = guard.safe_until
+            d['pieces'] = [dict(launches={'zettlr':[[cutoff-1000,cutoff+local.LATE]]},containers={},
+                                backup='test',backup_hash=homes.verify(kept.folder/'hashes.json'))]
+            with self.assertRaises(SystemExit):
+                local.defer(root,d,guard)
+            prefs.write_text('late')
+            saved = (root/'local.json').read_bytes()
+            binding = local.load(root/'piece-active')
+            with patch.object(homes,'state',side_effect=inventory):
+                for _ in range(2):
+                    with self.assertRaisesRegex(SystemExit,'com.zettlr.app.plist'):
+                        local.resume_cleanup(root,home,local.load(root/'local.json'),root/'copies')
+                    self.assertEqual(prefs.read_text(),'late')
+                    self.assertEqual((root/'local.json').read_bytes(),saved)
+                    self.assertEqual(local.binding(root),binding)
+                prefs.write_text('original')
+                stamp = local.load(root/'before.json')['zettlr'][str(prefs)][2]
+                os.utime(prefs,ns=(stamp,stamp))
+                local.resume_cleanup(root,home,local.load(root/'local.json'),root/'copies')
+                self.assertFalse((root/'piece-active').exists())
+                self.assertFalse((root/'cleanup-review.json').exists())
+
     def test_focus_controls(self):
         d = data(True)
         d['calibrations'] = []
@@ -253,6 +292,25 @@ class Faults(unittest.TestCase):
             self.assertIn('word_ms',stats['five']['ours'])
             self.assertNotIn('memory_mb',stats['five']['ours'])
             self.assertIn('memory_mb',stats['small']['ours'])
+
+    def test_same_executable(self):
+        d = data(True)
+        def launch(a,k,m,after):
+            if a=='vscode' and m=='scroll':
+                return dict(outcome='dialog',why='opened a private file')
+            return value()
+        local.collect(d,launch,lambda:None)
+        stop = next(i for i,r in enumerate(d['runs']) if r['outcome']=='dialog')
+        self.assertFalse(any(r['app'].startswith('vscode') for r in d['runs'][stop+1:]))
+        steps.validate(d,'scroll',10,announce=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            local.save(root/'ready.json',dict(recipe='made up',commit='test'))
+            local.save(root/'scroll.json',d)
+            steps.mark(root,'scroll',10)
+            next_set = data(True)
+            local.apply_safety_stops(root,next_set)
+            self.assertEqual(set(next_set['left_out']),{'vscode','vscode-source'})
 
     def test_order_by_measurement(self):
         for scroll in (True,False):
@@ -399,7 +457,7 @@ class Faults(unittest.TestCase):
                         count = len(observations.get((a,k,m),{}))
                         if a==target and (k,m)==(kind,mode) and terminal:
                             self.assertEqual(count,max(0,at-1))
-                        elif a==target and safety:
+                        elif safety and a.removesuffix('-source')==target.removesuffix('-source'):
                             self.assertIn(count,(max(0,at-1),at))
                         else:
                             self.assertEqual(count,10,'unrelated result disappeared')
