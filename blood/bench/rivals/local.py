@@ -366,17 +366,21 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
     def measure(app, kind, mode, after):
         base = lib.VIEWS.get(app, app)
         interval = ()
+
+        def record(row):
+            nonlocal interval
+            if base in homes.IDS and 'app_start_ns' in row and 'app_end_ns' in row:
+                interval = [row['app_start_ns'], row['app_end_ns']]
+                launches.setdefault(base, []).append(interval)
+                data['attempted'] = sorted(set(data.get('attempted', [])) | {base})
+
         try:
             quiet(deadline)
             look = app != 'control' and mode == 'word' and not any(
                 r['app'] == app and r['kind'] == kind and r['mode'] == mode for r in data['runs'])
             launch = diary.launch if is_diary else rounds.launch
             row = launch(app, kind, mode, after, 'picture', texts[kind],
-                         guard=lambda: quiet(deadline), audit=look)
-            if base in homes.IDS and 'app_start_ns' in row and 'app_end_ns' in row:
-                interval = [row['app_start_ns'], row['app_end_ns']]
-                launches.setdefault(base, []).append(interval)
-                data['attempted'] = sorted(set(data.get('attempted', [])) | {base})
+                         guard=lambda: quiet(deadline), audit=look, on_exit=record)
             private = homes.private_files(row.pop('outside', []), Path.home(), directory)
             if private:  # Never print or store the names.
                 row = dict(outcome='dialog', why=f'opened {len(private)} files of this Mac')
@@ -412,15 +416,17 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
     finally:
         save(result, data)
         for app in launches:
+            if 'registered '+str(lib.bundle(app)) in before.get(app, {}):
+                continue
             if app == 'compare':
                 diary.withdraw(directory)
-            elif 'registered '+str(lib.bundle(app)) not in before.get(app, {}):
+            else:
                 homes.withdraw(Path(lib.bundle(app)))
         time.sleep(3)
         after = homes.state(home)
         homes.clean_piece(home, before, after, launches)
         current = compare(directory, before)
-        wrong = homes.unexplained(home, before, current, launches)
+        wrong = unexpected(before, current, launches)
         foreign = is_diary and not running(['release']) and homes.simplemd_trees(home) != owner
         if wrong or foreign or kept.wrong() or data.get('not_put_back'):
             data.update(outcome='not complete', summary={})
@@ -429,13 +435,8 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         active.unlink()
 
 
-def unexpected(before, after):
-    """New files of the apps are removed at the end. Anything that was there before must be the same."""
-    # The installed SimpleMD isn't started here, but its owner may use it between two pieces.
-    # A Finder preview must be gone again after every piece.
-    return [c for c in homes.differences(before, after)
-            if c[1] != 'release' and (c[0] != 'new' or c[2].startswith('plugin ')
-                                      or (c[1] == 'compare' and c[2].startswith('registered ')))]
+def unexpected(before, after, launches=None):
+    return homes.unexplained(Path.home(),before,after,launches or {})
 
 
 def compare(directory, before):

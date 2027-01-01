@@ -126,7 +126,7 @@ def check_control(row, draws):
         row['outcome'] = 'control lost at least 2% of pictures'
 
 
-def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
+def launch(app, kind, mode, after, reader, body, guard=None, audit=False, on_exit=None):
     args = [RUN+'/measure', '--word', WORD]
     if audit:
         args.append('--check-files')
@@ -170,6 +170,7 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
             guard()
         p = subprocess.Popen(args + ['--'] + target, stdout=subprocess.PIPE,
                              text=True, start_new_session=True, cwd=env(app)['HOME'])
+        output = None
         try:
             end = time.monotonic() + 130
             while True:
@@ -188,8 +189,12 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
             # Let the native tool close the app first. Reap its group if the tool hung or crashed.
             if p.poll() is None:
                 p.terminate()
+            if output is None:
                 try:
-                    p.wait(10)
+                    if on_exit:
+                        output = p.communicate(timeout=10)[0]
+                    else:
+                        p.wait(10)
                 except subprocess.TimeoutExpired:
                     pass
             try:
@@ -197,8 +202,17 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
             except ProcessLookupError:
                 pass
             p.wait()
+            if output and on_exit:
+                try:
+                    receipt = json.loads(output)
+                except ValueError:
+                    pass  # No authority to clean without a valid launch record.
+                else:
+                    on_exit(receipt)
             raise
         row = json.loads(output)
+        if on_exit:
+            on_exit(row)
         row.pop('program', None)
         if mode == 'calibrate' and 'start_ms' in row:
             draws = []

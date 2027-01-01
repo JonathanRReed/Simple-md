@@ -3,7 +3,6 @@ from pathlib import Path
 import hashlib
 import json
 import os
-import plistlib
 import stat
 import subprocess
 import tempfile
@@ -34,7 +33,7 @@ class Kept:
 
     def __init__(self, home, folder):
         folder.mkdir(mode=0o700, parents=True)
-        self.home, self.folder, self.hashes = home, folder, {}
+        self.home, self.folder, self.hashes = home.resolve(), folder, {}
         for name in sorted(changeable(home)):
             copy = folder/name
             copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -69,6 +68,7 @@ class Kept:
 
 def changeable(home):
     """Files that exist here and that the hosted check saw the apps change."""
+    home = home.resolve()
     names = {RECENT_ALL} | {n for a, ident in IDS.items() if a != 'release'
                             for n in (RECENT+ident.lower()+'.sfl4', f'Library/Preferences/{ident}.plist')}
     return {n for n in names if (home/n).resolve() == home/n and (home/n).is_file() and (home/n).stat().st_nlink == 1}
@@ -190,6 +190,11 @@ def state(home):
             if ident.lower() in line.lower() or SOURCE[app].lower() in line.lower():
                 result[app]['plugin '+line.strip()] = ['plugin']
     result['private'] = {n: tree(home/n) for n in ('.vscode', 'Library/Application Support/obsidian') if (home/n).is_dir()}
+    result['shared'] = {}
+    shared = home/RECENT_ALL
+    if shared.exists() or shared.is_symlink():
+        item = shared.lstat()
+        result['shared'][RECENT_ALL] = ['name',item.st_size,item.st_mtime_ns,item.st_ino]
     result['defaults'] = {}
     with tempfile.TemporaryDirectory() as folder:
         for ext in ('md', 'markdown', 'mdx'):
@@ -213,20 +218,6 @@ def withdraw(app):
     subprocess.run([REGISTER, '-u', app], capture_output=True, timeout=60)
 
 
-def forget_settings(home, app, before):
-    """Settings a run added. The settings service holds them too, and leaves an empty file when they are deleted."""
-    path = home/f'Library/Preferences/{IDS[app]}.plist'
-    if str(path) in before[app] or not path.is_file() or path.is_symlink():
-        return
-    subprocess.run(['defaults', 'delete', IDS[app]], capture_output=True, timeout=30)
-    for _ in range(20):
-        time.sleep(.2)
-        if not path.exists() or plistlib.loads(path.read_bytes()) == {}:
-            path.unlink(missing_ok=True)
-            return
-    print('Kept', path)
-
-
 def plain(item):
     # A file that was put back has another inode. Its size, time and hash count.
     return item[:3]+item[4:] if item and item[0] == 'file' else item
@@ -240,23 +231,32 @@ def differences(before, after):
                 yield ('new' if key not in old else 'missing' if key not in new else 'changed'), app, key
 
 
-def remove_new(home, app, before, after):
+def remove_new(home, app, before, after, intervals=()):
     # Only what a run added and nobody edited since. A newly arrived child prevents rmdir.
-    if app not in before or not after.get(app):
+    if not intervals or app not in before or not after.get(app) or app == 'release':
         return
     current = snapshot(home, app)
     # macOS protects sandbox containers. They stay and are named.
     allowed = [home/name for name in roots(app) if name not in PRIVATE and not name.startswith('Library/Containers/')]
-    for name, item in sorted(current.items(), key=lambda entry: -len(Path(entry[0]).parts)):
+    # Check timestamps before removing any children, since removal changes
+    # their parent's modification time. Recheck identity at deletion.
+    approved = {name for name,item in current.items() if name not in before[app]
+                and item[0] in ('file','dir') and after[app].get(name) == item
+                and created_during(Path(name), intervals)}
+    for name in sorted(approved, key=lambda n: -len(Path(n).parts)):
+        item = current[name]
         path = Path(name)
-        if name in before[app] or after[app].get(name) != item or not any(path == p or p in path.parents for p in allowed):
+        if not any(path == p or p in path.parents for p in allowed):
             continue
-        if path.parent.resolve() != path.parent or item[0] not in ('file', 'dir'):
+        if path.parent.resolve() != path.parent:
             continue
         try:
+            s = path.lstat()
+            if s.st_ino != item[3] or stat.S_ISLNK(s.st_mode):
+                continue
             if item[0] == 'dir':
                 path.rmdir()
-            elif path.lstat().st_ino == item[3] and verify(path) == item[4]:
+            elif s.st_nlink == 1 and s.st_mtime_ns == item[2] and verify(path) == item[4]:
                 path.unlink()
         except OSError:
             print('Kept', name)
@@ -282,12 +282,7 @@ def clean_piece(home, before, after, launches):
     for app, intervals in launches.items():
         if app not in before or app not in IDS or app == 'release':
             continue
-        # remove_new also checks the allowlist, links, baseline, inode and
-        # current digest. Never hand it an unverified name as a candidate.
-        approved = {name:item for name,item in after.get(app, {}).items()
-                    if name not in before[app] and item[0] in ('file','dir')
-                    and created_during(Path(name), intervals)}
-        remove_new(home, app, before, {app:approved})
+        remove_new(home,app,before,after,intervals)
 
 
 def unexplained(home, before, after, launches):

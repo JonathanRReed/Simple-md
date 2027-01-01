@@ -209,6 +209,13 @@ class Local(unittest.TestCase):
             proc.terminate.assert_called_once()
             self.assertLessEqual(proc.communicate.call_args.kwargs['timeout'], .7)
             self.assertIn('--scroll', start.call_args.args[0])
+            guard.side_effect = [None, local.Pause()]
+            received = []
+            proc.communicate.side_effect = [subprocess.TimeoutExpired('test', .55),
+                                            ('{"app_start_ns":100,"app_end_ns":300}',None)]
+            with self.assertRaises(local.Pause):
+                rounds.launch('ours', 'five', 'scroll', 80, 'picture', 'test', guard, on_exit=received.append)
+            self.assertEqual(received,[{'app_start_ns':100,'app_end_ns':300}])
             self.assertFalse(Path(lib.home('ours')).exists())
 
     def test_private(self):
@@ -230,19 +237,25 @@ class Local(unittest.TestCase):
             old, new = folder/'old', folder/'new'
             old.write_text('old')
             before = {'zed': homes.snapshot(home, 'zed')}
+            start = time.time_ns()
             new.write_text('new')
+            intervals = [(start,time.time_ns())]
             after = {'zed': homes.snapshot(home, 'zed')}
             homes.remove_new(home, 'zed', {}, after)
             self.assertTrue(new.exists())
             homes.remove_new(home, 'zed', before, after)
+            self.assertTrue(new.exists())
+            homes.remove_new(home, 'zed', before, after, intervals)
             self.assertTrue(old.exists())
             self.assertFalse(new.exists())
+            start = time.time_ns()
             new.write_text('new')
+            intervals = [(start,time.time_ns())]
             after = {'zed': homes.snapshot(home, 'zed')}
             old.write_text('later')
             late = folder/'later'
             late.write_text('late')
-            homes.remove_new(home, 'zed', {'zed': {}}, after)
+            homes.remove_new(home, 'zed', {'zed': {}}, after, intervals)
             self.assertTrue(old.exists() and late.exists())
             self.assertFalse(new.exists())
             self.assertTrue(folder.exists())
@@ -298,21 +311,28 @@ class Local(unittest.TestCase):
     def test_unexpected(self):
         before = {'obsidian': {'a': ['file', 1]}, 'release': {'b': ['file', 1]}}
         after = {'obsidian': {'a': ['file', 1], 'new': ['file', 1]}, 'release': {}}
-        self.assertEqual(local.unexpected(before, after), [])
+        self.assertCountEqual(local.unexpected(before, after),
+                              [('new','obsidian','new'),('missing','release','b')])
         for key, value in (('plugin +', ['plugin']), ('a', ['file', 2])):
             changed = dict(after, obsidian=dict(after['obsidian'], **{key: value}))
-            self.assertEqual(len(local.unexpected(before, changed)), 1)
+            extra = set(local.unexpected(before, changed))-set(local.unexpected(before,after))
+            self.assertEqual(extra,{('changed' if key=='a' else 'new','obsidian',key)})
 
     def test_settings(self):
         with tempfile.TemporaryDirectory() as d, patch.object(subprocess, 'run') as run:
-            path = Path(d, 'Library/Preferences/com.zettlr.app.plist')
+            home = Path(d).resolve()
+            path = home/'Library/Preferences/com.zettlr.app.plist'
             path.parent.mkdir(parents=True)
+            start = time.time_ns()
             path.write_bytes(plistlib.dumps({}))
-            homes.forget_settings(Path(d), 'zettlr', {'zettlr': {str(path): ['file']}})  # was there before
+            after = {'zettlr':homes.snapshot(home,'zettlr')}
+            launches = {'zettlr':[(start,time.time_ns())]}
+            homes.clean_piece(home,after,after,launches)
             self.assertTrue(path.exists())
             run.assert_not_called()
-            homes.forget_settings(Path(d), 'zettlr', {'zettlr': {}})
+            homes.clean_piece(home,{'zettlr':{}},after,launches)
             self.assertFalse(path.exists())
+            run.assert_not_called()  # Never delete an entire preferences domain.
 
     def test_withdraw(self):
         with tempfile.TemporaryDirectory() as d, patch.object(subprocess, 'run') as run:
