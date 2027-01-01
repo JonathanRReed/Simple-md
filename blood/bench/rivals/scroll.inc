@@ -86,11 +86,84 @@ static double hostMS(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHo
 }
 @end
 
-static void scrollNote(BOOL calibration, BOOL split, double after) {
+// Match the numbered sentences in the generated note. Source (including
+// blank lines and code fences) and preview use the same one-based positions.
+static NSDictionary<NSNumber *,NSNumber *> *paragraphIndex(NSString *body) {
+    NSMutableDictionary *lines = [NSMutableDictionary new];
+    __block NSInteger number = 0;
+    [body enumerateLinesUsingBlock:^(NSString *line, BOOL *stop) {
+        number++;
+        if (![line hasPrefix:@"Paragraph "]) return;
+        NSInteger ident = [line substringFromIndex:10].integerValue;
+        if (![line hasPrefix:[NSString stringWithFormat:@"Paragraph %ld is about ", (long)ident]]) return;
+        // A repeated anchor is ambiguous.
+        lines[@(ident)] = lines[@(ident)] ? @0 : @(number);
+    }];
+    return lines;
+}
+
+static NSArray<NSNumber *> *visibleLines(CGImageRef frame, BOOL split, NSDictionary *index) {
+    if (!frame) return @[];
+    VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.recognitionLanguages = @[@"en-US"];
+    request.minimumTextHeight = .008;
+    // The split view receives wheel events in its left pane. A change in
+    // the other pane cannot qualify it.
+    if (split) request.regionOfInterest = CGRectMake(0,0,.5,1);
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:frame options:@{}];
+    if (![handler performRequests:@[request] error:nil]) return @[];
+    NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:
+        @"\\bParagraph\\s+([0-9]+)\\s+is\\s+about\\b" options:NSRegularExpressionCaseInsensitive error:nil];
+    NSArray *ordered = [request.results sortedArrayUsingComparator:^NSComparisonResult(VNRecognizedTextObservation *a,
+                                                                                        VNRecognizedTextObservation *b) {
+        return [@(CGRectGetMidY(b.boundingBox)) compare:@(CGRectGetMidY(a.boundingBox))];
+    }];
+    // Confirm consecutive paragraph numbers in reading order. Ignore
+    // isolated OCR guesses, page numbers, line numbers and toolbar text.
+    NSMutableArray *lines = [NSMutableArray new];
+    NSInteger previous = -2;
+    for (VNRecognizedTextObservation *line in ordered) {
+        NSString *text = [line topCandidates:1].firstObject.string;
+        if (question(text)) finish(@"dialog", @"sign-in, licence or question");
+        NSTextCheckingResult *match = [pattern firstMatchInString:text options:0 range:NSMakeRange(0,text.length)];
+        if (!match) continue;
+        NSInteger ident = [text substringWithRange:[match rangeAtIndex:1]].integerValue;
+        if (![index[@(ident)] integerValue]) continue;
+        if (previous == ident-1) {
+            if (![lines.lastObject isEqual:index[@(previous)]]) [lines addObject:index[@(previous)]];
+            [lines addObject:index[@(ident)]];
+        }
+        previous = ident;
+    }
+    return lines;
+}
+
+static NSDictionary *scrollProof(NSArray<NSNumber *> *first, NSArray<NSNumber *> *last, NSArray *samples) {
+    if (first.count < 2 || last.count < 2) return nil;
+    NSInteger from = first.firstObject.integerValue, to = last.firstObject.integerValue;
+    if (to <= from || last.lastObject.integerValue <= first.lastObject.integerValue) return nil;
+    for (NSArray *sample in samples) {
+        if ([sample[1] boolValue] && ![sample[2] boolValue])
+            return @{@"scroll_from_line": @(from), @"scroll_to_line": @(to), @"scroll_distance_lines": @(to-from)};
+    }
+    return nil;
+}
+
+static void scrollNote(BOOL calibration, BOOL split, double after, NSString *body) {
     CGWindowID wanted = target;
     rest(MAX(now(), t0 + after) + 5000 - now());
     ensureEditor(wanted);
-    if (!calibration && !snapshot(NULL)) finish(@"scrolling note unavailable", nil);
+    NSDictionary *index = nil;
+    NSArray *first = nil;
+    if (!calibration) {
+        index = paragraphIndex(body);
+        CGImageRef initial = copyWindowPicture();
+        if (!initial) finish(@"not scrolled", @"no initial picture");
+        if (locate(initial, NULL)) first = visibleLines(initial, split, index);
+        CGImageRelease(initial);
+        if (!first.count) finish(@"not scrolled", @"initial note position unproven");
+    }
     SCWindow *window = appWindow();
     if (!window) finish(@"no window", nil);
     CGRect frame = window.frame;
@@ -112,6 +185,7 @@ static void scrollNote(BOOL calibration, BOOL split, double after) {
         if (!pictures.previous) pictures.failure = @"no initial scrolling picture";
         start = pictures.start = hostMS() + 50;
     });
+    if (!calibration && pictures.failure) finish(@"not scrolled", pictures.failure);
     // The wheel has its own thread: looking after the focus can take longer than one picture.
     NSMutableArray *events = [NSMutableArray new];
     __block NSString *missed = nil;
@@ -141,7 +215,22 @@ static void scrollNote(BOOL calibration, BOOL split, double after) {
     rest(100);
     ensureEditor(wanted);
     stopStream(stream, pictures, queue);
-    if (pictures.failure) finish(pictures.failure, nil);
+    if (pictures.failure) {
+        if (!calibration) finish(@"not scrolled", pictures.failure);
+        finish(pictures.failure, nil);
+    }
+    if (!calibration) {
+        ensureEditor(wanted);
+        if (!pictures.samples.count) finish(@"not scrolled", @"no pictures during wheel events");
+        CGImageRef final = copyWindowPicture();
+        if (!final) finish(@"not scrolled", @"no final picture");
+        NSArray *last = visibleLines(final, split, index);
+        CGImageRelease(final);
+        if (!last.count) finish(@"not scrolled", @"final note position unproven");
+        NSDictionary *proof = scrollProof(first, last, pictures.samples);
+        if (!proof) finish(@"not scrolled", @"no verified downward movement");
+        [out addEntriesFromDictionary:proof];
+    }
     [out addEntriesFromDictionary:pictures.result];
     out[@"wheel_ms"] = events;
     if (calibration) {

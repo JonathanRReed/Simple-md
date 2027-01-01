@@ -17,13 +17,36 @@ static NSString *standinText(NSString *kind, NSString *note) {
 #include <spawn.h>
 #include <sys/mman.h>
 
-static void mark(const char *event) {
+static double mark(const char *event) {
     double stamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1e6;
     NSString *path = [@(getenv("HOME")) stringByAppendingPathComponent:@"paint"];
     FILE *log = fopen(path.fileSystemRepresentation, "a");
     if (!log) exit(3);
-    fprintf(log, "%s %.3f\n", event, stamp);
+    fprintf(log, "%s %.17g\n", event, stamp);
     fclose(log);
+    return stamp;
+}
+
+// Metadata only. Keep the main run loop free to commit the initial drawing.
+static void whenVisible(CGWindowID wanted, int delay, dispatch_block_t paint) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 4*NSEC_PER_SEC;
+        while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < deadline) { @autoreleasepool {
+            NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
+                                                                         kCGWindowListExcludeDesktopElements, 0));
+            for (NSDictionary *w in list) {
+                if ([w[(id)kCGWindowNumber] unsignedIntValue] != wanted ||
+                    [w[(id)kCGWindowOwnerPID] intValue] != getpid() ||
+                    [w[(id)kCGWindowAlpha] doubleValue] < .1) continue;
+                double due = mark("onscreen") + delay;
+                int64_t remaining = llround(due*1e6) - (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, MAX(0,remaining)), dispatch_get_main_queue(), paint);
+                return;
+            }
+            usleep(500);
+        } }
+        exit(3);
+    });
 }
 
 @interface Paint : NSView
@@ -106,7 +129,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         NSWindow *w = window([kind isEqual:@"chrome"] ? @"Sunflower by the water" : @"note", view, 60);
         [w display];
         mark("window");
-        dispatch_after(dispatch_time(0, atoi(argv[2]) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        whenVisible((CGWindowID)w.windowNumber, atoi(argv[2]), ^{
             view.ready = YES;
             [view display];
             if ([kind isEqual:@"release"]) {

@@ -8,12 +8,54 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import check_recorder
+import report
 import lib
 import prepare
 import rounds
 
 
 class Inputs(unittest.TestCase):
+    def test_known_answers(self):
+        def sample(prior=314, latest=330, delay=200, first=143):
+            early = 90 if prior is None else prior
+            return dict(outcome='ok', delay_ms=delay, events_ms=dict(onscreen=100,paint=100+delay),
+                        screen_hz=60, word_ms=latest, earliest_ms=early, latest_ms=latest,
+                        word_step_ms=latest-early, last_no_window_ms=90, window_ms=105,
+                        first_picture_ms=first, first_gap_ms=first-90, previous_picture_ms=prior,
+                        word_delivery_ms=500)
+        for good in (sample(),sample(305,320),sample(None,150,50,150),sample(None,180,50,180)):
+            self.assertEqual(check_recorder.known_answer(good)['failures'],[])
+        for bad in (sample(330,360),sample(252,270),sample(334,338),sample(145,320),
+                    sample(None,310,200,310),sample(first=260),dict(sample(),last_no_window_ms=106)):
+            with self.subTest(row=bad):
+                self.assertTrue(check_recorder.known_answer(bad)['failures'])
+
+    def test_no_rounding_at_thresholds(self):
+        for key, ours, theirs in [('word_ms',200.49,249.51),('memory_mb',80.04,99.96)]:
+            self.assertEqual(report.verdict(key,report.spread([ours]),report.spread([theirs])),'tie')
+            self.assertEqual(report.verdict(key,report.spread([theirs]),report.spread([ours])),'tie')
+
+    def test_scroll_distance(self):
+        def compare(distance):
+            apps = ['ours','markedit']
+            stats = {a:dict(still_share=report.spread([.01 if a=='ours' else .20]),
+                            standstill_ms=report.spread([10 if a=='ours' else 100])) for a in apps}
+            rows = [dict(app=a,kind='five',mode='scroll',round=i,outcome='ok',scroll_from_line=5,
+                         scroll_to_line=5+n,scroll_distance_lines=n)
+                    for a,n in zip(apps,(100,distance)) for i in range(11)]
+            rows[0]['scroll_to_line'] = 6
+            data = dict(part='scroll',summary={'five':stats},apps=apps,left_out={},runs=rows,
+                        rounds=10,scroll=True,calibrated=True)
+            result = report.score([data])
+            return [r for r in result['verdicts'] if r['view']=='ours']
+        for n in (80,120):
+            self.assertEqual([r['verdict'] for r in compare(n)],['win','win'])
+        for n in (0,79,121):
+            rows = compare(n)
+            self.assertEqual([r['verdict'] for r in rows],['no result','no result'])
+            self.assertIn('distance',rows[0]['reason'])
+
     def test_host(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(SystemExit):
