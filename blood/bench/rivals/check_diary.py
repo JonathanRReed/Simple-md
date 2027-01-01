@@ -68,6 +68,7 @@ class Diary(unittest.TestCase):
         self.assertIn('Plant diary', report.diary_table(resumed))
         self.assertNotIn('Sunflower', report.diary_table(resumed))
         self.assertEqual({k for _, k, _, _ in local.plan(list(whole['apps']), False, 'open')}, {'small', 'five'})
+        self.assertIn('not complete', report.diary_table(dict(resumed, outcome='not complete')))
         resumed['runs'].pop(7)
         self.assertEqual(local.summarize(resumed), {})
         self.assertIn('not complete', report.diary_table(resumed))
@@ -115,7 +116,7 @@ class Diary(unittest.TestCase):
             mock(obj, 'RUN')
         mock(rounds, 'machine', return_value=dict(boot='session'))
         mock(local, 'running', return_value=[])
-        mock(local, 'quiet')
+        quiet = mock(local, 'quiet')
         mock(homes, 'state', return_value=dict(private={}))
         mock(homes, 'simplemd_trees', return_value={})
         kept = mock(homes, 'Kept')
@@ -179,6 +180,39 @@ class Diary(unittest.TestCase):
             self.assertIn('auto-update = false', (root/'compare/kept-diary/h/data/config').read_text())
             self.assertEqual(rounds.WORD, lib.WORD)
 
+            # The hosted rehearsal has no real app metadata. Stop during
+            # round four and let the runner recover its on-disk checkpoint.
+            start.reset_mock()
+            withdraw.reset_mock()
+            (root/'local.json').unlink()
+            mock(diary, 'hosted', return_value=True)
+            diary.configure()
+            check.side_effect = lambda app, *a: dict(identifier=homes.IDS[app], executable='standin',
+                                                      version='1', name=app)
+            with patch.object(subprocess, 'run'):
+                film = diary.prepare_set(root, rehearsal=True)
+            local.save(root/'ready.json', dict(commit='abc', recipe=local.recipe(), apps={}, diary=film))
+            def interrupt(deadline):
+                if start.call_count == 17 and len(local.load(root/'local.json')['runs']) == 17:
+                    raise local.Pause('Mac in use')
+            quiet.side_effect = interrupt
+            local.run(root, blood, 60, root/'copies', part='diary')
+            partial = local.load(root/'local.json')
+            self.assertEqual((partial['outcome'], partial['complete_through']), ('not complete', 3))
+            quiet.side_effect = None
+            local.run(root, blood, 60, root/'copies', part='diary')
+            resumed = local.load(root/'local.json')
+            self.assertTrue(diary.complete(resumed))
+            self.assertEqual(resumed['seed'], partial['seed'])
+            self.assertEqual(resumed['runs'][:17], partial['runs'])
+            self.assertEqual(start.call_count, 44)
+            self.assertIn('stand-ins only', report.diary_table(resumed))
+            for call in start.call_args_list:
+                args = call.args[0]
+                exe = Path(args[args.index('--')+1])
+                self.assertEqual(exe.name, 'standin')
+                self.assertIn(exe.relative_to(root).parts[0], diary.STANDINS)
+
     def test_night(self):
         # Run the actual shell gates. No real runner, registration service or
         # app is reachable from this temporary script folder.
@@ -211,7 +245,7 @@ if __name__ == '__main__':
             (root/'open-2.json').write_text('unchanged')
             def night(space):
                 env = dict(os.environ, PROJECT=str(root), PYTHONPATH=lib.HERE,
-                           PATH=str(root)+':'+os.environ['PATH'], ROUNDS='1', DIARY_ROUNDS='10',
+                           PATH=str(root)+':'+os.environ['PATH'], ROUNDS='1',
                            MINUTES='5', SPACE=str(space), ROOM='15', LOOK='1')
                 return subprocess.run(['/bin/bash', 'night.sh', root, 'unused', 'unused'], cwd=root,
                                       env=env, timeout=10, text=True, capture_output=True)

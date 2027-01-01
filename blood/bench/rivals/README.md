@@ -100,6 +100,10 @@ Run the state command once to save a baseline and again to list differences. The
 
 ## A night on a Mac in use
 
-`night.sh DIR APP CHECKED` runs everything that opens a window, one step after the other: two sets of openings and memory, the window checks of one version, then scrolling. It waits for 15 quiet minutes, stops at the first key, click or movement, and goes on where it was when it is called again. A set only counts when SimpleMD Blood is in every round. Typing isn't part of it.
+`night.sh DIR APP CHECKED` runs two sets of openings and memory, the film diary, the window checks of one version, then scrolling. It waits for 15 quiet minutes, stops at the first key, click or movement, and goes on where it was when called again. Typing stays out of this run.
 
-A push that changes only `REHEARSAL` runs the same script on one hosted Mac with one round per app, a few window checks and short calls, so stopping and going on is tried too. That run also makes the checked app copies for the real night.
+`local.py prepare` runs `~/.t3/projects/simplemd-film/app/notes/today/five-mb` to write `DIR/diary.md`. It checks the heading and the 5,000,000 bytes and records the SHA-256. It copies the film's isolated 0.5.0 from `~/.t3/projects/simple-md-blood/compare-3/copy/SimpleMD.app` to `DIR/compare/SimpleMD Compare.app`. The renamed Electron program uses `DIR/compare/profile/h/data`. Between starts its profile stays in `DIR/compare/kept-diary`. Updates, login items and system recents are off for this copy.
+
+The diary set draws the order of the two reading views for each round from a saved seed. Both apps must finish a warm-up and ten rounds. Vision looks for "Today". Run `python3 -B report.py DIR/diary.json` for the film table. The scorecard still uses "Sunflower".
+
+Run `python3 -B check_diary.py` for the windowless checks. On a disposable hosted Mac, `./rehearse --diary` runs the diary alone with two stand-ins and a generated note. A push that changes only `REHEARSAL` tries the whole night with short calls, ten rounds of the stand-ins and one round of the other apps.

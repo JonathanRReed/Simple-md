@@ -1,10 +1,10 @@
 #!/bin/bash
-# rehearse: night.sh on a hosted Mac, one round per app. The first calls are short, so going on after a stop is rehearsed too.
+# rehearse: night.sh on a hosted Mac, ten diary rounds, one round for the other notes. The first calls are short, so going on after a stop is rehearsed too.
 set -euo pipefail
 [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || { echo "Only on a hosted Mac" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd); blood=$(cd "$here/../.." && pwd)
 H=$HOME/.t3/projects/simple-md-blood; mkdir -p "$H/compare-3" "$H/before-rivals" "$HOME/.local/bin"
-clang -fobjc-arc -framework CoreGraphics -framework Foundation -framework IOKit "$here/quiet.m" -o "$H/compare-3/quiet"
+xcrun clang -fobjc-arc -framework CoreGraphics -framework Foundation -framework IOKit "$here/quiet.m" -o "$H/compare-3/quiet"
 # This Mac has no queue: run what comes after the two dashes.
 cat > "$HOME/.local/bin/mac-slot" <<'Q'
 #!/bin/bash
@@ -14,9 +14,29 @@ chmod +x "$HOME/.local/bin/mac-slot"
 git config --global --add safe.directory '*'
 D=/tmp/night
 unset COMPARE_DIR
-# The first start of our build registers it. Nothing else here opens .mdx, so it would become the default in the middle of a set.
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$blood/build/SimpleMD Blood.app"
-(cd "$here" && python3 -B local.py prepare "$D" --apart "$RUNNER_TEMP/apps")
+(cd "$here" && python3 -B check_diary.py)
+# With --diary, skip the build, the other apps and every real window check.
+if [ "${1:-}" = --diary ]; then
+    (cd "$here" && python3 -B - "$D" <<'PYTHON'
+import os, sys
+from pathlib import Path
+import diary, homes, local, prepare
+d = Path(sys.argv[1]).resolve()
+d.mkdir(mode=0o700)
+local.configure(d)
+local.save(d/'before.json', homes.state(Path.home()))
+prepare.compile_measure(local=True)
+local.save(d/'ready.json', dict(recipe=local.recipe(), commit=os.environ['GITHUB_SHA'], apps={},
+                               diary=diary.prepare_set(d, rehearsal=True)))
+PYTHON
+    )
+    mkdir "$D/steps"
+    touch "$D/steps/"{open-1,open-2,windows,scroll}
+else
+    # The first start of our build registers it. Nothing else here opens .mdx, so it would become the default in the middle of a set.
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$blood/build/SimpleMD Blood.app"
+    (cd "$here" && python3 -B local.py prepare "$D" --apart "$RUNNER_TEMP/apps" --diary-standins)
+fi
 export PERSON=1 ROUNDS=1 LOAD=12 CHECKS="window picker routes.py"
 for _ in $(seq 40); do "$H/compare-3/quiet" && break; sleep 30; done
 for minutes in 9 14 25 60 60; do
@@ -25,5 +45,11 @@ for minutes in 9 14 25 60 60; do
     if grep -q STOPPED "$D/night.log"; then exit 1; fi
 done
 grep -q 'NIGHT DONE' "$D/night.log"
-for step in open-1 open-2 windows; do [ -f "$D/steps/$step" ]; done
+python3 -B "$here/report.py" "$D/diary.json"
+python3 -B - "$D/diary.json" <<'PYTHON'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['rehearsal'] and len(d['runs']) == 44 and set(d['apps']) == {'standin-text', 'standin-leaf'}
+PYTHON
+for step in open-1 open-2 diary windows; do [ -f "$D/steps/$step" ]; done
 if grep FAIL "$D/night.log"; then exit 1; fi

@@ -192,6 +192,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
     checkPictures(contents(argv[1]));
     checkTyping(contents(argv[2]));
+    word = @"Today";
+    checkPictures(@"# Today\n\nStay in **one piece**.");
+    assert(!hasWord(@"# Sunflower by the water"));
     for (int misses = 0; misses <= 12; misses++) {
         ScrollPictures *scroll = [ScrollPictures new];
         NSMutableData *ink = [NSMutableData dataWithLength:5000];

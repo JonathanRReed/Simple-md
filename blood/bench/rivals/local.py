@@ -180,6 +180,8 @@ def collect(data, measure, checkpoint):
         if is_diary and (data['left_out'] or data['missing'][kind]):
             return
     data['complete_through'] = rounds.ROUNDS
+    if is_diary and diary.all_runs(data):
+        data['outcome'] = 'ok'
 
 
 def summarize(data):
@@ -231,6 +233,8 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
     apps = ready['apps']
     is_diary = part == 'diary'
     if is_diary:
+        if rounds.ROUNDS != 10:
+            raise SystemExit('The diary needs ten rounds')
         film = ready['diary']
         text, diary_digest = diary.read(directory/'diary.md', film['sha256'])
         if any(before['private'][k] != v for k, v in homes.simplemd_trees(Path.home()).items()):
@@ -354,10 +358,8 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
             save(result, data)
         collect(data, measure, lambda: save(result, data))
         data['summary'] = summarize(data)
-        if is_diary:
-            if not data['summary']:
-                raise SystemExit('Diary set not complete')
-            data['outcome'] = 'ok'
+        if is_diary and not data['summary']:
+            raise SystemExit('Diary set not complete')
     except Pause as e:
         print('Paused,', e)
     finally:
@@ -369,8 +371,12 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
                 homes.withdraw(Path(lib.bundle(app)))
         # The service behind the recent lists may write once more after the last app is gone.
         time.sleep(3)
-        kept.restore()
-        compare(directory, before)
+        _, left = kept.restore()
+        current = compare(directory, before)
+        if is_diary and (left or unexpected(before, current)):
+            data.update(outcome='not complete', summary={})
+            save(result, data)
+            raise SystemExit('Diary set not complete. Review the home folder changes.')
 
 
 def unexpected(before, after):
@@ -390,6 +396,7 @@ def compare(directory, before):
         print(*change)
     if not changes:
         print('Home folder state unchanged')
+    return current
 
 
 def clean(directory):
@@ -409,7 +416,10 @@ def clean(directory):
         if app in started:
             homes.forget_settings(Path.home(), app, before)
             homes.remove_new(Path.home(), app, before, after)
-    compare(directory, before)
+    current = compare(directory, before)
+    if data.get('part') == 'diary' and unexpected(before, current):
+        data.update(outcome='not complete', summary={})
+        save(directory/'local.json', data)
 
 
 def main():

@@ -53,7 +53,7 @@ def checked(path):
                          'a179bc3ffc9e5ad444b4b20b0e5bce5dbcab69f1a489a38e9f83c6ae6dc55f23')
     asar = prepare.verify(path/'Contents/Resources/app.asar',
                           '6bc2408405bf80d39bcd53502acee4327f827921189fd3ddd93d7422ceca0000')
-    return dict(info, sha256=exe, asar_sha256=asar, source='isolated film copy')
+    return dict(info, name='SimpleMD', sha256=exe, asar_sha256=asar, source='isolated film copy')
 
 
 def withdraw(directory):
@@ -170,8 +170,12 @@ def plan(seed, count, rehearsal=False):
 
 
 def complete(data):
+    return data.get('outcome') == 'ok' and all_runs(data)
+
+
+def all_runs(data):
     rehearsal = data.get('rehearsal', False)
-    if (data.get('part') != 'diary' or data['complete_through'] != data['rounds']
+    if (data.get('part') != 'diary' or data['rounds'] != 10 or data['complete_through'] != data['rounds']
             or set(data['apps']) != set(STANDINS if rehearsal else APPS)
             or data['left_out'] or data['missing']['diary']):
         return False
