@@ -78,6 +78,21 @@ class Diary(unittest.TestCase):
         self.assertEqual(local.summarize(resumed), {})
         self.assertIn('not complete', report.diary_table(resumed))
 
+    def test_diary_tool_failure(self):
+        data = measurements()
+        def fail(app,*args):
+            if app=='ours':
+                return dict(outcome='recorder did not start')
+            return sample(app,*args)
+        local.collect(data,fail,lambda:None)
+        self.assertEqual(len(data['failed_tries']),3)
+        self.assertEqual(sum(r['app']=='compare' for r in data['runs']),22)
+        steps.validate(data,'diary',10)
+        self.assertIn('no result',report.diary_table(data))
+        data['failed_tries'].clear()
+        with self.assertRaises(ValueError):
+            steps.validate(data,'diary',10)
+
     def test_one_failed(self):
         data = measurements()
         def missing(*args):
@@ -402,7 +417,7 @@ if __name__ == '__main__':
                 data = dict(part=part, apps=apps, runs=[], left_out={}, missing={'small':{},'five':{}},
                             skipped={'scroll':{},'typing':{}}, scroll=part=='scroll', calibrated=True, rounds=1)
                 with patch.object(rounds,'ROUNDS',1):
-                    local.collect(data,lambda *args:dict(outcome='ok',word_ms=1,scroll_distance_lines=10),lambda:None)
+                    local.collect(data,lambda *args:dict(outcome='ok',word_ms=1,scroll_from_line=3,scroll_to_line=13,scroll_distance_lines=10),lambda:None)
                 local.save(root/(step+'.json'),data)
                 steps.mark(root,step)
             (root/'before.json').write_text('{}')

@@ -13,6 +13,7 @@ import lib
 import local
 import prepare
 import rounds
+import report
 import steps
 
 
@@ -53,7 +54,7 @@ class Local(unittest.TestCase):
                     if mode==launch and number==1 and not any(r['round'] for r in d['runs']):
                         self.assertEqual(local.load(path)['order'],d['order'])
                         self.assertEqual(d['order'][-1][0],10)
-                    return dict(outcome='ok',word_ms=20,scroll_distance_lines=5)
+                    return dict(outcome='ok',word_ms=20,scroll_from_line=3,scroll_to_line=8,scroll_distance_lines=5)
                 def stop(*args):
                     if sum(r['round']==6 for r in d['runs']) == 3:
                         raise local.Pause()
@@ -81,13 +82,101 @@ class Local(unittest.TestCase):
                 else:
                     self.assertNotIn('small',d['positions'])
 
+    def test_scroll_pieces(self):
+        apps = ['ours','ours-source','vscode','vscode-source','markedit','zettlr','obsidian','macdown']
+        d = dict(part='scroll',apps={a:{'name':a} for a in apps},runs=[],left_out={},missing={'small':{},'five':{}},
+                 skipped={'scroll':{},'typing':{}},scroll=True,calibrations=[],rounds=10)
+        pieces = [dict(outcome='ok',screen_hz=120,hz=120,refreshes=600,still_share=0,draw_misses=0,capture_misses=0)]
+        pieces += [dict(outcome='recorder missed at least 2%')]*3 + pieces
+        failures = ['capture failed']
+        def measure(app,kind,mode,after):
+            if mode=='calibrate':
+                return pieces.pop(0)
+            if len(d['calibrations'])==1 and d.get('complete_through')==2:
+                raise local.Pause()
+            if app=='ours' and d.get('complete_through')==1 and failures:
+                return dict(outcome='not scrolled',why=failures.pop())
+            if app=='ours-source' and d.get('complete_through')==3:
+                return dict(outcome='not scrolled',why='no verified downward movement')
+            return dict(outcome='ok',word_ms=1,scroll_from_line=3,scroll_to_line=13,scroll_distance_lines=10,
+                        still_share=.02,standstill_ms=12,empty_share=0)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(local.time,'sleep'):
+            path = Path(tmp)/'local.json'
+            def save():
+                local.save(path,d)
+            with self.assertRaises(local.Pause):
+                local.collect(d,measure,save)
+            d = local.load(path)
+            prior = list(d['runs'])
+            self.assertEqual(len(prior),32)
+            local.collect(d,measure,save)
+            d = local.load(path)
+            self.assertEqual((d['complete_through'],d['runs'],d['scroll'],d['calibrated']),(2,prior,True,False))
+            local.collect(d,measure,save)
+            self.assertEqual(d['runs'][:32],prior)
+            self.assertEqual([r['round'] for r in d['failed_tries']],[2])
+            self.assertEqual(d['skipped']['scroll'],{'ours-source':'no verified downward movement'})
+            steps.validate(d,'scroll',10)
+            self.assertEqual(len(d['calibrations']),5)
+            d['summary'] = local.summarize(d)
+            scores = report.score([d])['verdicts']
+            self.assertEqual({r['verdict'] for r in scores if r['view']=='ours-source'},{'no result'})
+            self.assertEqual({r['verdict'] for r in scores if r['view']=='ours'},{'tie'})
+
+    def test_calibration_after_warmup(self):
+        d = dict(part='scroll',apps=lib.APPS,runs=[],left_out={},missing={'small':{},'five':{}},
+                 skipped={'scroll':{},'typing':{}},scroll=True,calibrations=[],rounds=10)
+        def measure(app,kind,mode,after):
+            if mode=='calibrate':
+                if d['calibrations']:
+                    return dict(outcome='recorder missed at least 2%')
+                return dict(outcome='ok',screen_hz=120,hz=120,refreshes=600,still_share=0,draw_misses=0,capture_misses=0)
+            if d.get('complete_through')==0:
+                raise local.Pause()
+            return dict(outcome='ok',word_ms=1,scroll_from_line=3,scroll_to_line=13,scroll_distance_lines=10)
+        with self.assertRaises(local.Pause):
+            local.collect(d,measure,lambda:None)
+        with patch.object(local.time,'sleep'):
+            local.collect(d,measure,lambda:None)
+        self.assertFalse(d['scroll'])
+        self.assertEqual(d['complete_through'],10)
+        self.assertTrue(all(r['round']==0 for r in d['runs']))
+        steps.validate(d,'scroll',10,announce=False)
+
+    def test_tool_faults(self):
+        for app in ('ours','ours-source','macdown'):
+            for attempts in (1,2,3):
+                with self.subTest(app=app,attempts=attempts):
+                    d = dict(part='open',apps=['ours','ours-source','macdown'],rounds=10,runs=[],left_out={},
+                             missing={'small':{},'five':{}},skipped={'typing':{},'scroll':{}},scroll=False)
+                    errors = ['incomplete process list']*attempts
+                    def measure(a,kind,mode,after):
+                        if a==app and mode=='memory' and errors:
+                            return dict(outcome=errors.pop())
+                        return dict(outcome='ok',word_ms=1)
+                    local.collect(d,measure,lambda:None)
+                    self.assertEqual(len(d.get('failed_tries',[])),attempts)
+                    self.assertEqual(app in d['left_out'],attempts==3)
+                    steps.validate(d,'open-2',10)
+                    if attempts==3:
+                        self.assertIn('tool',d['left_out'][app])
+                        self.assertIn('incomplete process list',d['left_out'][app])
+                        before = list(d['runs'])
+                        d['runs'].remove(next(r for r in before if r['app']==app))
+                        with self.assertRaises(ValueError):
+                            steps.validate(d,'open-2',10)
+                        d['runs'] = before
+                        d['failed_tries'].pop()
+                        with self.assertRaises(ValueError):
+                            steps.validate(d,'open-2',10)
+
     def test_scroll_proof(self):
         apps = ['ours','ours-source','vscode','vscode-source','markedit','zettlr','obsidian','macdown']
         def collect(fail):
             def measure(app,kind,mode,after):
                 if app==fail and mode=='scroll':
                     return dict(outcome='not scrolled',why='same line')
-                return dict(outcome='ok',word_ms=1,scroll_distance_lines=10,
+                return dict(outcome='ok',word_ms=1,scroll_from_line=3,scroll_to_line=13,scroll_distance_lines=10,
                             still_share=.1,standstill_ms=1,empty_share=0)
             d = dict(part='scroll', apps=apps, runs=[], left_out={}, missing={'small':{},'five':{}},
                      skipped={'scroll':{},'typing':{}}, scroll=True, calibrated=True, rounds=10)
@@ -104,13 +193,27 @@ class Local(unittest.TestCase):
             with self.assertRaises(ValueError):
                 steps.validate(d,'scroll',10)
         for app in ('ours','ours-source'):
-            with self.subTest(app=app), self.assertRaisesRegex(ValueError, app):
-                collect(app)
+            with self.subTest(app=app):
+                d = collect(app)
+                steps.validate(d,'scroll',10)
+                self.assertEqual(local.summarize(d)['five'][app],{})
+                self.assertEqual(d['skipped']['scroll'][app],'same line')
+                d['skipped']['scroll'].clear()
+                with self.assertRaises(ValueError):
+                    steps.validate(d,'scroll',10)
         failed = dict(runs=[dict(app='ours',mode='scroll',kind='five',round=1,
                                  outcome='not scrolled',why='same line')],
                       complete_through=0,skipped={'scroll':{'ours':'same line'}},missing={'five':{}})
-        with self.assertRaisesRegex(ValueError,'ours'):
-            local.drop_partial(failed)
+        local.drop_partial(failed)
+        self.assertEqual(failed['skipped']['scroll'],{})
+        self.assertEqual(failed['stopped_rounds'][0][0]['why'],'same line')
+        for field,value in [('scroll_from_line',0),('scroll_to_line',14),('scroll_from_line',None)]:
+            with self.subTest(field=field):
+                d = collect(None)
+                row = next(r for r in d['runs'] if r['mode']=='scroll')
+                row[field] = value
+                with self.assertRaises(ValueError):
+                    steps.validate(d,'scroll',10)
         for distance in (None,0,-2):
             with self.subTest(distance=distance):
                 d = collect(None)

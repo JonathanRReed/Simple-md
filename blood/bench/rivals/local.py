@@ -14,6 +14,7 @@ import time
 import diary
 import homes
 import lib
+import outcomes
 import prepare
 import report as tables
 import rounds
@@ -204,17 +205,19 @@ def plan(apps, scroll, part='all', numbers=None, missing=None):
 
 def drop_partial(data):
     """A round that was stopped doesn't count, for any app. It stays in the file, and is measured again from its start."""
-    for row in data['runs']:
-        if row['outcome'] == 'not scrolled' and row['app'].startswith('ours'):
-            raise ValueError(f"{row['app']} not scrolled: {row.get('why')}")
     through = data.get('complete_through', -1)
+    tries = data.get('failed_tries', [])
+    stopped = [r for r in tries if r['round'] > through]
+    if stopped:
+        data.setdefault('stopped_tries', []).append(stopped)
+        tries[:] = [r for r in tries if r['round'] <= through]
     partial = [r for r in data['runs'] if r['round'] > through]
     if not partial:
         return
     data.setdefault('stopped_rounds', []).append(partial)
     data['runs'][:] = [r for r in data['runs'] if r['round'] <= through]
     for r in partial:
-        if r['outcome'] == 'dialog' or r.get('covered'):
+        if outcomes.fault(r) or r['outcome'] == 'dialog' or r.get('covered'):
             data['left_out'].pop(r['app'], None)
         elif r['outcome'] != 'ok':
             data['skipped'].get(r['mode'], data['missing'][r['kind']]).pop(r['app'], None)
@@ -236,6 +239,8 @@ def calibrate(data, measure, checkpoint):
             checkpoint()
             return
         checkpoint()
+    if data.get('complete_through', -1) > 0:
+        return  # Keep counted rounds. The next piece starts with a fresh control.
     data['scroll'] = False
     data['skipped']['scroll'] = dict.fromkeys(data['apps'], 'recorder check failed')
     checkpoint()
@@ -262,6 +267,8 @@ def collect(data, measure, checkpoint):
         order = rounds.schedule(data, schedule, checkpoint)
     if data['scroll'] and 'calibrations' in data:
         calibrate(data, measure, checkpoint)
+        if data['scroll'] and not data['calibrated']:
+            return
     if not data['scroll'] and data.get('part') == 'scroll':
         data['complete_through'] = rounds.ROUNDS
         checkpoint()
@@ -275,16 +282,21 @@ def collect(data, measure, checkpoint):
                 data['complete_through'] = number
                 checkpoint()
             continue
-        row = measure(app, kind, mode, times.get((kind, app), 0))
-        # A notification can take the focus for a moment. Try the letters twice more, and keep what failed.
-        for _ in range(2):
-            if mode != 'typing' or row['outcome'] in ('ok', 'dialog'):
-                break
-            data.setdefault('failed_tries', []).append(dict(row, round=number, app=app))
+        for attempt in range(3):
             row = measure(app, kind, mode, times.get((kind, app), 0))
-        row.update(round=number, app=app, kind=kind, mode=mode)
+            row.update(round=number, app=app, kind=kind, mode=mode)
+            failure = outcomes.fault(row)
+            # Keep the existing typing retries for a momentary loss of focus.
+            retry_typing = mode == 'typing' and row['outcome'] not in ('ok','dialog') and attempt < 2
+            if not failure and not retry_typing:
+                break
+            data.setdefault('failed_tries', []).append(dict(row))
+            if attempt < 2:
+                checkpoint()
         runs.append(row)
-        if row['outcome'] == 'dialog' or row.get('covered'):
+        if failure:
+            data['left_out'][app] = outcomes.PREFIX+failure
+        elif row['outcome'] == 'dialog' or row.get('covered'):
             data['left_out'][app] = row.get('why', 'window covered or dialog')
         elif row['outcome'] != 'ok':
             skip = data['skipped'].get(mode, data['missing'][kind])
@@ -293,9 +305,7 @@ def collect(data, measure, checkpoint):
             times[kind, app] = row['word_ms']
         data['complete_through'] = number if last else number-1
         checkpoint()
-        if row['outcome'] == 'not scrolled' and app.startswith('ours'):
-            raise ValueError(f"{app} not scrolled: {row.get('why')}")
-        if is_diary and (data['left_out'] or data['missing'][kind]):
+        if is_diary and (data['missing'][kind] or set(data['left_out'])-outcomes.exclusions(data).keys()):
             return
     data['complete_through'] = rounds.ROUNDS
     if not is_diary:
@@ -482,7 +492,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         quiet(deadline)
         if subprocess.check_output([directory/'measure', '--reader'], text=True).strip() != 'picture':
             raise Pause('window capture unavailable')
-        if is_diary and (data['left_out'] or data['missing']['diary']):
+        if is_diary and (data['missing']['diary'] or set(data['left_out'])-outcomes.exclusions(data).keys()):
             raise SystemExit('Diary set not complete')
         if data['complete_through'] == rounds.ROUNDS:
             if is_diary and not diary.complete(data):

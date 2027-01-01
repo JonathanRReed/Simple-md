@@ -6,6 +6,7 @@ from statistics import median
 import sys
 
 import diary
+import outcomes
 import steps
 from lib import APPS, KINDS
 from rounds import LETTERS, ROUNDS
@@ -153,9 +154,7 @@ def scroll_distances(data):
         rows = [r for r in data['runs'] if r['app']==app and r['kind']=='five'
                 and r['mode']=='scroll' and r['round']]
         complete = sorted(r['round'] for r in rows) == list(range(1,data.get('rounds',10)+1))
-        if complete and rows and all(r['outcome']=='ok' and r.get('scroll_from_line',0)>0
-                                     and r.get(DISTANCE,0)>0 and r.get('scroll_to_line') ==
-                                     r['scroll_from_line']+r[DISTANCE] for r in rows):
+        if complete and rows and all(r['outcome']=='ok' and outcomes.moved(r) for r in rows):
             stats[DISTANCE] = spread([r[DISTANCE] for r in rows])
         else:
             for key in (*SCROLL,DISTANCE,'empty_share'):
@@ -400,6 +399,9 @@ def diary_table(data):
     if not data.get('rehearsal'):
         lines.insert(-1, 'SimpleMD 0.5.0 runs as Electron with updates, login items and system recents off.')
     for app, info in data['apps'].items():
+        if app in data['left_out']:
+            lines.append(f"{info['name']}\t{info['version']}\tno result\t{data['left_out'][app]}")
+            continue
         stats = summary(data, 'diary', app)
         values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) for k in ('word_ms', 'memory_mb')]
         lines.append('\t'.join([info['name'], info['version'], *values,*details(stats)]))

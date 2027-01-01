@@ -8,6 +8,7 @@ import subprocess
 
 import homes
 import lib
+import outcomes
 import prepare
 import rounds
 
@@ -179,8 +180,21 @@ def all_runs(data):
     rehearsal = data.get('rehearsal', False)
     if (data.get('part') != 'diary' or data['rounds'] != 10 or data['complete_through'] != data['rounds']
             or set(data['apps']) != set(STANDINS if rehearsal else APPS)
-            or data['left_out'] or data['missing']['diary']):
+            or data['missing']['diary']):
         return False
-    keys = [(r['round'], r['kind'], r['app'], r['mode']) for r in data['runs']]
-    return (keys == list(plan(data['seed'], data['rounds'], rehearsal))
-            and all(r['outcome'] == 'ok' and not r.get('covered') for r in data['runs']))
+    try:
+        failed = outcomes.exclusions(data)
+    except ValueError:
+        return False
+    if set(data['left_out']) != set(failed):
+        return False
+    expected = []
+    done = set()
+    for key in plan(data['seed'], data['rounds'], rehearsal):
+        app = key[2]
+        if app not in done:
+            expected.append(key)
+        if key == failed.get(app):
+            done.add(app)
+    return (done == set(failed) and [outcomes.key(r) for r in data['runs']] == expected
+            and all(outcomes.fault(r) or (r['outcome']=='ok' and not r.get('covered')) for r in data['runs']))
