@@ -391,6 +391,12 @@ fn fence_filename(info: str) -> str {
     while i<d.len() {
         while i<d.len() && d[i]<=32 { i+=1 }
         if i>=d.len() { break }
+        // The line range may touch the next option, as in {2-4}title=.
+        if d[i]=='{' && i+1<d.len() && d[i+1]>='0' && d[i+1]<='9' {
+            let j=i+2
+            while j<d.len() && ((d[j]>='0' && d[j]<='9') || d[j]==',' || d[j]=='-') { j+=1 }
+            if j<d.len() && d[j]=='}' { i=j+1; continue }
+        }
         let colon=d[i]==':'
         let bracket=d[i]=='['
         let start=i
@@ -422,7 +428,19 @@ fn fence_filename(info: str) -> str {
         let a=i
         if quoted {
             i=std.bytes.find_byte(d,i,d.len(),if b=='[' { 93u8 } else { b })
-            if i==d.len() { break }
+            if i==d.len() {
+                // Recover only a lone filename when the final quote is missing.
+                if name && !bracket && filename=="" && i>a && i-a<=128 {
+                    let file=info[a..i]
+                    let safe=file.contains(".") && !file.starts_with(".") && !file.ends_with(".")
+                    for ch in d[a..i] {
+                        if (ch<'a' || ch>'z') && (ch<'A' || ch>'Z') && (ch<'0' || ch>'9') &&
+                            ch!='_' && ch!='-' && ch!='.' { safe=false; break }
+                    }
+                    if safe { filename=file.clone() }
+                }
+                break
+            }
         } else { while i<d.len() && d[i]>32 { i+=1 } }
         let value=std.text.from_utf8_lossy(d[a..i])
         if quoted { i+=1 }

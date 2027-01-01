@@ -241,3 +241,22 @@ test "MDX branch caption retains every alternative and the sense of an exclusion
     assert s.contains("react-router") && s.contains("tanstack-start") && s.contains("waku")
     assert s.contains("Except next, astro") && s.contains("First") && s.contains("Second")
 }
+
+test "MDX authored summaries and quoted badge versions stay visible" {
+    for expanded in [false,true] {
+        let s=page_words("<Details summary='Using the app'>\n\nSettings.\n\n</Details>\n\n<Badges version={'0.8.x'}>\n\n## The web\n\n</Badges>",expanded)?
+        assert s.contains("Using the app") && s.contains("0.8.x") && s.contains("The web")
+        if expanded { assert s.contains("Settings.") }
+        let computed=page_words("<VersionBadge version={read()} />",expanded)?
+        assert !computed.contains("read()")
+    }
+}
+
+test "MDX fence titles after ranges keep the name without exposing switches" {
+    assert fence_filename("yaml {2-4}title=\"router.config.yaml\"")=="router.config.yaml"
+    assert fence_filename("yaml {1,3-5}filename='config.yml'")=="config.yml"
+    assert fence_filename("json title=\"package.json")=="package.json"
+    for meta in ["json title=\"a.json wrap","js {value}title='not-a-title'","tsx ts2js","mdx 'title=\"matched text\"'","js {3}live","json title=\"a.js{b}"] {
+        assert fence_filename(meta)==""
+    }
+}
