@@ -246,8 +246,9 @@ def load(path): return json.loads(path.read_text())
 if __name__ == '__main__':
     root = Path(sys.argv[2])
     if sys.argv[1] == 'run':
-        assert sys.argv[sys.argv.index('--part')+1] == 'diary'
-        assert sys.argv[sys.argv.index('--rounds')+1] == '10'
+        part = sys.argv[sys.argv.index('--part')+1]
+        assert part in ('diary','scroll')
+        assert sys.argv[sys.argv.index('--rounds')+1] == ('10' if part == 'diary' else '1')
         (root/'local.json').write_bytes((root/'fixture').read_bytes())
         (root/'after.json').write_text('{}')
 """)
@@ -279,6 +280,13 @@ if __name__ == '__main__':
             self.assertTrue((root/'steps/diary').exists())
             self.assertEqual(local.load(root/'diary.json'), data)
             self.assertEqual((root/'open-2.json').read_text(), 'unchanged')
+            (root/'steps/scroll').unlink()
+            local.save(root/'fixture', dict(part='scroll', complete_through=1, scroll=False, runs=[],
+                                            left_out={}, missing={}, skipped={'scroll':{'ours':'recorder check failed'}}))
+            failure = night(16)
+            self.assertIn('recorder check failed, nobody was scrolled', failure.stdout)
+            self.assertNotIn('our own app is missing', failure.stdout)
+            self.assertIn('ours', failure.stdout)
 
     def test_metadata(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(homes, 'verify', side_effect=AssertionError):

@@ -110,6 +110,20 @@ def collect(data, apps, measure, offset, trial=False, deadline=None, checkpoint=
                 checkpoint()
 
 
+def check_control(row, draws):
+    # Compare frame numbers, not callback counts. Draws right at either edge
+    # may be recorded just outside the scoring window. Use the drained stream.
+    if 'start_ms' not in row:
+        return
+    start = row['start_ms']
+    painted = {serial for serial, t in draws if start <= t < start+5000}
+    captured = set(row['frame_ids'])
+    row.update(draws=draws, draw_misses=max(0, 600-len(painted)),
+               capture_misses=len(painted-captured), missing_ids=sorted(painted-captured))
+    if row['outcome'] == 'ok' and row['draw_misses'] + row['capture_misses'] >= 12:
+        row['outcome'] = 'control lost at least 2% of pictures'
+
+
 def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
     args = [RUN+'/measure', '--word', WORD]
     if audit:
@@ -119,7 +133,8 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
         if app == 'macdown':
             args.append('--split')
     if mode == 'calibrate':
-        args.append('--calibrate')
+        trace = Path(RUN, app, 'profile', 'draws.log')
+        args += ['--calibrate', '--log', str(trace)]
     if reader == 'unavailable':
         return dict(outcome='window text unavailable')
     if reader == 'picture' and mode != 'memory':
@@ -183,6 +198,13 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
             raise
         row = json.loads(output)
         row.pop('program', None)
+        if mode == 'calibrate' and 'start_ms' in row:
+            draws = []
+            for line in trace.read_text(errors='replace').splitlines():
+                fields = line.split()
+                if len(fields) == 3 and fields[0] == 'draw':
+                    draws.append((int(fields[1]), float(fields[2])))
+            check_control(row, draws)
         if not audit:
             row.pop('outside', None)
         return row
