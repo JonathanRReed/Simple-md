@@ -30,7 +30,7 @@ Half a pizza.
 Nobody knows where the other half went.
 """
 WIDE, HIGH = 1920, 1200
-SWP_NOSENDCHANGING, PW_RENDERFULLCONTENT = 0x400, 2
+SWP_NOSENDCHANGING, PW_RENDERFULLCONTENT, SPI_SETLOGICALDPIOVERRIDE = 0x400, 2, 0x9f
 
 
 def found(pid):
@@ -62,6 +62,9 @@ def whole(window):
     return image.crop((left-x, top-y, edge-x, foot-y))
 
 
+# Windows' own scaling, so the title bar and the menus grow with the page. Steps above the recommended size.
+ctypes.windll.user32.SystemParametersInfoW(SPI_SETLOGICALDPIOVERRIDE, 4, None, 1)
+time.sleep(3)
 for look in ("light", "dark"):
     root = Path(tempfile.mkdtemp())
     home = root/"home"
@@ -69,7 +72,7 @@ for look in ("light", "dark"):
     (home/"config").write_text(f"appearance={look}\nui-motion=off\n")
     note = root/"Today.md"
     note.write_bytes(NOTE.encode())
-    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_SCALE="1.5")
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home))
     proc = subprocess.Popen([exe, note], env=env)
     try:
         window = found(proc.pid)
@@ -82,7 +85,7 @@ for look in ("light", "dark"):
                                 ui.con.SWP_NOZORDER | SWP_NOSENDCHANGING)
             time.sleep(1)
         time.sleep(2)
-        print(look, ui.title(window), ui.size(window), frame(window), flush=True)
+        print(look, ui.title(window), ui.size(window), frame(window), ctypes.windll.user32.GetDpiForWindow(ui.HWND(window)), flush=True)
         whole(window).save(out/f"{look}.png")
     finally:
         proc.kill()
