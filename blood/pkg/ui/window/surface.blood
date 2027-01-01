@@ -6,25 +6,25 @@ namespace ui.engine
 /// One declared `Kind.Surface` leaf recorded in `Decl.surfaces` so phase 3 collects placements in
 /// `O(surfaces)` without scanning trees that host no native subviews.
 @derive(Eq, Copy)
-pub struct SurfaceAt { node: u32, slot_id: u32 }
+pub struct SurfaceAt { pub node: u32, pub slot_id: u32 }
 
 /// Resolved placement of a `View.surface` slot for the committed frame, in window points.
 /// `clip` is `ui.Rect.zero()` when unclipped, or `empty_clip()` when clipped out; `visible` is
 /// `true` only when the node has positive finite opacity, positive size, and a non-empty clip.
 @derive(Eq, Copy)
 pub struct SurfacePlacement {
-    slot_id: u32
-    rect: ui.Rect
-    radii: ui.CornerRadii
-    clip: ui.Rect
-    visible: bool
-    overlay: bool
+    pub slot_id: u32
+    pub rect: ui.Rect
+    pub radii: ui.CornerRadii
+    pub clip: ui.Rect
+    pub visible: bool
+    pub overlay: bool
 }
 
 /// One local-space `TriInst` attached to `node` in `Decl.tris`, with an optional local `clip`
 /// rect (`ui.Rect.zero()` when unclipped).
 @derive(Copy)
-pub struct TriAt { node: u32, tri: ui.engine.TriInst, clip: ui.Rect }
+pub struct TriAt { pub node: u32, pub tri: ui.engine.TriInst, pub clip: ui.Rect }
 
 /// Threshold (in points) above which a `SurfacePlacement` rect, radius, or clip edge change
 /// triggers synchronous compositor transaction lockstep (`ui.PRESENT_SYNC_TX`).
@@ -160,15 +160,9 @@ priv fn emit_tri_at(decl: ui.engine.Decl, ta: ui.engine.TriAt, mut cache: TriCli
         } else {
             (shown.clip[node], base_r)
         }
-        let (eff, eff_r) = if ui.engine.is_no_clip(ta.clip) {
-            (node_clip, node_r)
-        } else {
-            ui.engine.clip_rounded_to(
-                node_clip, node_r,
-                ta.clip.scaled_xy(shown.scale_at(node), shown.scale_y_at(node)).offset(at.x, at.y),
-                [0.0, 0.0, 0.0, 0.0],
-            )
-        }
+        let (eff, eff_r) = clip_local_scaled(
+            node_clip, node_r, ta.clip, at, shown.scale_at(node), shown.scale_y_at(node),
+        )
         cache.valid = true
         cache.has_slot = false
         cache.node = ta.node
@@ -177,7 +171,7 @@ priv fn emit_tri_at(decl: ui.engine.Decl, ta: ui.engine.TriAt, mut cache: TriCli
         cache.eff_r = eff_r
         cache.clip_ix = ui.engine.NO_CLIP
     }
-    let tri = ui.canvas.tri_scaled(ta.tri, shown.scale_at(node), shown.scale_y_at(node))
+    let tri = scale_tri(ta.tri, shown.scale_at(node), shown.scale_y_at(node))
     if !ui.canvas.tri_in_clip(tri, at.x, at.y, cache.eff) { return }
     let clip_ix: u32 = if cache.has_slot {
         cache.clip_ix

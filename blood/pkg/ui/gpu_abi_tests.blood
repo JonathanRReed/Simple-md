@@ -45,7 +45,7 @@ priv fn check_srgb_lut_zero_alloc() needs { std.r#test.Asserts } {
     for i: u64 in 0..256 {
         let v: u8 = i.to_u8()
         let want: f32 = srgb_u8_to_linear_ref(v)
-        let got: f32 = ui.srgb_u8_to_linear(v)
+        let got: f32 = color.from_srgb_u8(v)
         assert got.to_bits() == want.to_bits()
         assert ui.linear_to_srgb_u8(got) == v
         let r: u8 = v
@@ -70,8 +70,8 @@ priv fn check_srgb_lut_zero_alloc() needs { std.r#test.Asserts } {
     assert masked.g.to_bits() == plain.g.to_bits()
     assert masked.b.to_bits() == plain.b.to_bits()
     assert masked.a.to_bits() == plain.a.to_bits()
-    assert ui.srgb_u8_to_linear(0u8).to_bits() == 0u32
-    assert ui.srgb_u8_to_linear(255u8).to_bits() == 0x3f80_0000u32
+    assert color.from_srgb_u8(0u8).to_bits() == 0u32
+    assert color.from_srgb_u8(255u8).to_bits() == 0x3f80_0000u32
 }
 
 @budget(max_heap_allocs: 0)
@@ -156,7 +156,7 @@ test "C23 embeds the shader sources byte-for-byte with one trailing NUL" {
 pub enum SheetMsg { Toggle, Create }
 
 @derive(Copy)
-pub struct ModalApp { open: bool = false }
+pub struct ModalApp { pub open: bool = false }
 
 priv fn modal_app_draw(s: ModalApp, mut v: ui.View<SheetMsg>) {
     let root_st = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg) })
@@ -318,21 +318,51 @@ priv fn txc_milli(pt: f32) -> u16 {
     ui.engine.text_run(ui.Rect.zero(), ui.Rect.zero(), 0u32, 0u32, pt, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8).size_milli
 }
 
-test "txc size_pt_to_milli keeps exact 1/16 pt precision with no bucketing" {
-    assert txc_milli(20.3) == 325u16
-    assert txc_milli(13.0) == 208u16
-    assert txc_milli(0.01) == 1u16
-    assert txc_milli(4095.9375) == 65535u16
+@budget(max_heap_allocs: 0)
+priv fn decode_run_sizes_no_alloc(tr: ui.engine.TextRun, ic: ui.engine.IconRun) -> (f32, f32) {
+    (tr.size_pt(), ic.size_pt())
+}
+
+test "txc size_pt_to_milli keeps exact 1/64 pt precision with no bucketing" {
+    assert txc_milli(20.3) == 1299u16
+    assert txc_milli(20.2) == 1293u16
+    assert txc_milli(15.6) == 998u16
+    assert txc_milli(13.0) == 832u16
+    assert txc_milli(0.005) == 1u16
+    assert txc_milli(1023.984375) == 65535u16
     let zero: f32 = 0.0
     let nan: f32 = zero / zero
+    let ninf: f32 = -1.0 / zero
     assert txc_milli(nan) == 0u16
+    assert txc_milli(ninf) == 0u16
     assert txc_milli(-1.0) == 0u16
     assert txc_milli(0.0) == 0u16
-    assert ui.engine.icon_run(ui.Rect.zero(), ui.Rect.zero(), 0u32, 0u32, 20.3, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8).size_milli == 325u16
+    assert ui.engine.icon_run(ui.Rect.zero(), ui.Rect.zero(), 0u32, 0u32, 20.3, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8).size_milli == 1299u16
+    assert ui.engine.RUN_SIZE_UNITS_PER_PT == 64.0
+    let z = ui.Rect.zero()
+    let pinf: f32 = 1.0 / zero
+    let tr_13 = ui.engine.text_run(z, z, 0u32, 0u32, 13.0, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+    let tr_min = ui.engine.text_run(z, z, 0u32, 0u32, 0.005, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+    let tr_max = ui.engine.text_run(z, z, 0u32, 0u32, pinf, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+    let tr_nan = ui.engine.text_run(z, z, 0u32, 0u32, nan, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+    let tr_loc = ui.engine.text_run(z, z, 2u32, 2u32, 0.0, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+    assert tr_13.size_pt() == 13.0
+    assert tr_min.size_pt() == 0.015625
+    assert tr_max.size_pt() == 1023.984375
+    assert tr_nan.size_pt() == 0.0
+    assert tr_loc.size_pt() == 0.0
+    let ic_0 = ui.engine.icon_run(z, z, 0u32, 0u32, 0.0, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+    let ic_q = ui.engine.icon_run(z, z, 0u32, 0u32, 20.3, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+    let ic_max = ui.engine.icon_run(z, z, 0u32, 0u32, 1023.984375, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+    assert ic_0.size_pt() == 0.0
+    assert ic_q.size_pt() == 1299.0 / 64.0
+    assert ic_max.size_pt() == 1023.984375
+    let (tr_sz, ic_sz) = decode_run_sizes_no_alloc(tr_13, ic_q)
+    assert tr_sz == 13.0 && ic_sz == 1299.0 / 64.0
 }
 
 @derive(Copy)
-pub struct FrostApp { glass: ui.Glass = ui.Glass.Flat, frost: f32 = 0.0, overlay: bool = true }
+pub struct FrostApp { pub glass: ui.Glass = ui.Glass.Flat, pub frost: f32 = 0.0, pub overlay: bool = true }
 
 priv fn frost_app_draw(s: FrostApp, mut v: ui.View<SheetMsg>) {
     v.stack("root", ui.Box {}, |mut v| {
@@ -364,11 +394,15 @@ test "a glass box encodes QUAD_GLASS or QUAD_GLASS_PILL with its rim light where
     let g = only_quad(FrostApp { glass: ui.Glass.Surface, overlay: false }) ?? ui.engine.quad(ui.Rect.zero(), ui.Rect.zero(), 9u32, 0u32, 0.0, 0.0, ui.Color.clear(), ui.Color.clear(), 0.0, 0.0, 0.0, 0.0)
     assert g.kind == ui.engine.QUAD_GLASS && (g.flags & ui.engine.QUAD_FROST) == 0u32
     let rim = ui.GlassRim {}
+    assert rim.width == 0.5
+    assert rim.glow_spread == 4.0
+    assert rim.glow == 0.0
+    assert rim.wash == 0.0
     let b = std.simd.f16x4.to_array(g.border)
     let sh = std.simd.f16x4.to_array(g.shadow)
     assert b[0u64].to_f32() == rim.width && b[1u64].to_f32() == rim.glow_spread && (b[2u64].to_f32() - rim.glow).abs() < 0.001
     assert (sh[0u64].to_f32() - rim.sheen).abs() < 0.001 && (sh[1u64].to_f32() - rim.corner).abs() < 0.001 && (sh[2u64].to_f32() - rim.wash).abs() < 0.001
-    assert std.simd.f16x4.to_array(g.second_ink)[3u64].to_f32() > 0.1
+    assert (std.simd.f16x4.to_array(g.second_ink)[3u64].to_f32() - 0.06).abs() < 0.001
     let pill = only_quad(FrostApp { glass: ui.Glass.Pill, frost: 0.5 }) ?? g
     assert pill.kind == ui.engine.QUAD_GLASS_PILL && (pill.flags & ui.engine.QUAD_FROST) == ui.engine.QUAD_FROST
     assert (std.simd.f16x4.to_array(pill.border)[3u64].to_f32() - 0.5).abs() < 0.001
@@ -405,9 +439,10 @@ test "an external slot is 1 through MAX_EXTERNAL, its image id sets IMAGE_EXTERN
     assert im.image == ui.IMAGE_EXTERNAL | 3u32
 }
 
-test "txc exact sizes saturate at 65535 past 4095.9375 pt and never wrap to a 0-point face" {
-    assert txc_milli(4095.9375) == 65535u16
-    assert txc_milli(4096.0) == 65535u16
+test "txc exact sizes saturate at 65535 past 1023.984375 pt and never wrap to a 0-point face" {
+    assert txc_milli(1023.984375) == 65535u16
+    assert txc_milli(1023.98) == 65535u16
+    assert txc_milli(1024.0) == 65535u16
     assert txc_milli(9999.0) == 65535u16
     let zero: f32 = 0.0
     let pinf: f32 = 1.0 / zero
@@ -428,7 +463,7 @@ test "IconRun derives one 48-byte 16-aligned layout for C and Metal, and builds 
     assert a1 == a0 && fb.icons.len() == 4u64
     assert fb.icons[0u64].kind == (ui.engine.ICON_SYMBOL | ui.engine.ICON_OVERLAY)
     assert fb.icons[0u64].weight == (2u8 | ui.engine.ICON_MULTICOLOR)
-    assert fb.icons[0u64].size_milli == 288u16
+    assert fb.icons[0u64].size_milli == 1152u16
     assert fb.icons[1u64].kind == ui.engine.ICON_FILE && fb.icons[1u64].rgba[3u64] == 200u8
     assert fb.icons[2u64].kind == ui.engine.ICON_EMOJI && fb.icons[2u64].byte_len == 4u32
     assert fb.icons[3u64].kind == ui.engine.ICON_PREWARM && fb.icons[3u64].size_milli == 0u16
@@ -468,14 +503,14 @@ test "TriInst is 64 B 16-aligned, QUAD_GLOW/CAP_DASH/NO_CLIP match shaders, and 
     assert mh.contains("static_assert(sizeof(TriInst) == 64, \"TriInst: size\");")
 }
 
-test "linear_to_srgb_u8 round-trips srgb_u8_to_linear across 0..255 and FACE_LIGHT/FACE_TABULAR_MONO/QUAD_GRADIENT constants match C/Metal/WGSL" {
+test "linear_to_srgb_u8 round-trips color.from_srgb_u8 and GPU ABI constants match C/Metal/WGSL" {
     assert ui.engine.QUAD_GLASS_SURFACE == 2u32 && ui.engine.QUAD_GRADIENT == 5u32
     assert ui.FACE_LIGHT == 5u8 && ui.FACE_TABULAR_MONO == 6u8
     assert ui.WINDOW_HEADLESS_DAEMON == 256u64 && ui.PRESENT_OFFSCREEN == 8u64
     let a0 = std.perf.heap_allocs()
     for v: u64 in 0..256 {
         let b: u8 = v.to_u8()
-        assert ui.linear_to_srgb_u8(ui.srgb_u8_to_linear(b)) == b
+        assert ui.linear_to_srgb_u8(color.from_srgb_u8(b)) == b
     }
     let gq = ui.engine.gradient_quad(
         ui.Rect.new(10.0, 20.0, 120.0, 16.0),
@@ -690,20 +725,27 @@ test "encode_gpu carries more than 1024 distinct canvas clips and never reindexe
 test "RUN_TRIM_CAP and RUN_BANDED stay disjoint from other TextRun.align bits" {
     assert ui.engine.RUN_TRIM_CAP == 4u8
     assert ui.engine.RUN_BANDED == 8u8
-    let others: u8 = 3u8 | ui.engine.RUN_BANDED | ui.engine.RUN_ON_LIGHT | ui.engine.RUN_ON_DARK | ui.engine.RUN_CLIP_INDEX | 128u8
+    assert ui.engine.RUN_OVERLAY == 128u8
+    let others: u8 = 3u8 | ui.engine.RUN_BANDED | ui.engine.RUN_ON_LIGHT
+        | ui.engine.RUN_ON_DARK | ui.engine.RUN_CLIP_INDEX | ui.engine.RUN_OVERLAY
     assert (ui.engine.RUN_TRIM_CAP & others) == 0u8
-    assert (ui.engine.RUN_BANDED & (3u8 | ui.engine.RUN_TRIM_CAP | ui.engine.RUN_ON_LIGHT | ui.engine.RUN_ON_DARK | ui.engine.RUN_CLIP_INDEX | 128u8)) == 0u8
+    let non_banded: u8 = 3u8 | ui.engine.RUN_TRIM_CAP | ui.engine.RUN_ON_LIGHT
+        | ui.engine.RUN_ON_DARK | ui.engine.RUN_CLIP_INDEX | ui.engine.RUN_OVERLAY
+    assert (ui.engine.RUN_BANDED & non_banded) == 0u8
+    let non_overlay: u8 = 3u8 | ui.engine.RUN_TRIM_CAP | ui.engine.RUN_BANDED
+        | ui.engine.RUN_ON_LIGHT | ui.engine.RUN_ON_DARK | ui.engine.RUN_CLIP_INDEX
+    assert (ui.engine.RUN_OVERLAY & non_overlay) == 0u8
     let st_default = ui.Style {}
     let st_cap = ui.Style { text_trim: ui.TextTrim.Cap }
     assert st_default.text_trim == ui.TextTrim.None && st_cap.text_trim == ui.TextTrim.Cap
 }
 
 @derive(Eq, Show, Copy)
-enum TrimMsg { Noop, Edit }
+priv enum TrimMsg { Noop, Edit }
 
-fn trim_edit(move _c: ui.FieldChange) -> TrimMsg { TrimMsg.Edit }
+priv fn trim_edit(move _c: ui.FieldChange) -> TrimMsg { TrimMsg.Edit }
 
-struct TrimApp {
+priv struct TrimApp {
     f: ui.TextField
 }
 
@@ -717,7 +759,7 @@ priv fn trim_app_draw(s: TrimApp, mut v: ui.View<TrimMsg>) {
         v.text_field("single", "S", s.f, ui.FieldSpec { w: .Fixed(120.0), h: .Fixed(28.0), style: cap_st }, trim_edit)
         v.button_box("multi", "hello multiline", .Fixed(120.0), .Fixed(60.0), cap_st, TrimMsg.Noop)
         let mi = v.decl.len() - 1
-        // Multiline editors leave `decl.msg` unset (matching `View.editor_in` / `is_multiline_field`).
+        // Multiline editors leave `decl.msg` unset (matching `View.editor` / `is_multiline_field`).
         v.decl.msg[mi] = Option<u32>.None
         v.decl.marks.push(ui.engine.Mark { node: mi.to_u32(), multiline_field: true, flags: 0u8, value_at: 0u32, value_len: 0u32 })
         v.row("brow", ui.Box { h: .Hug, gap: 4.0, align: ui.Align.Baseline }, |mut v| {
@@ -825,10 +867,17 @@ test "checks has_clip_radii matches max_clip_radius threshold and NaN semantics"
     assert !ui.has_clip_radii([0.01, 0.0, 0.0, 0.0]) && !(ui.max_clip_radius([0.01, 0.0, 0.0, 0.0]) > 0.01)
     assert ui.has_clip_radii([0.011, 0.0, 0.0, 0.0]) && ui.max_clip_radius([0.011, 0.0, 0.0, 0.0]) > 0.01
     assert !ui.has_clip_radii([-4.0, 0.0, 0.0, 0.0]) && !(ui.max_clip_radius([-4.0, 0.0, 0.0, 0.0]) > 0.01)
-    assert ui.has_clip_radii([nan, 2.0, 0.0, 0.0]) && ui.max_clip_radius([nan, 2.0, 0.0, 0.0]) > 0.01
-    assert !ui.has_clip_radii([2.0, nan, 0.0, 0.0]) && !(ui.max_clip_radius([2.0, nan, 0.0, 0.0]) > 0.01)
-    assert !ui.has_clip_radii([2.0, 0.0, 0.0, nan]) && !(ui.max_clip_radius([2.0, 0.0, 0.0, nan]) > 0.01)
-    assert !ui.has_clip_radii([nan, nan, nan, nan]) && !(ui.max_clip_radius([nan, nan, nan, nan]) > 0.01)
+    assert ui.has_clip_radii([nan, 2.0, 0.0, 0.0])
+    assert ui.max_clip_radius([2.0, nan, 0.0, 0.0]) == 2.0
+    assert ui.has_clip_radii([2.0, nan, 0.0, 0.0])
+    assert ui.max_clip_radius([2.0, 0.0, 0.0, nan]) == 2.0
+    assert ui.has_clip_radii([2.0, 0.0, 0.0, nan])
+    assert ui.max_clip_radius([0.0, 0.0, nan, 3.0]) == 3.0
+    assert ui.max_clip_radius([nan, nan, nan, nan]) == 0.0
+    assert !ui.has_clip_radii([nan, nan, nan, nan])
+    assert ui.max_clip_radius([std.f32.INFINITY, std.f32.NEG_INFINITY, -4.0, -0.0]).to_bits() == 0
+    assert ui.max_clip_radius([75_000.0, 0.0, 0.0, 0.0]) == 75_000.0
+    assert ui.max_clip_radius([1.0e35, 0.0, 0.0, 0.0]) == ui.MAX_LAYOUT_F32
 }
 
 test "scales stroke ink through scale_alpha and clamps out-of-range and NaN alpha" {
@@ -904,13 +953,14 @@ test "skips glyph_layers for IconKind.Prewarm while keeping it for drawn icons" 
 }
 
 priv fn srgb_u8_to_linear_ref(v: u8) -> f32 {
-    let s: f32 = v.to_f32() / 255.0
-    if s <= 0.04045 { s / 12.92 } else {
-        std.f32.pow((s + 0.055) / 1.055, 2.4)
+    let s: f64 = v.to_f64() / 255.0
+    let lin: f64 = if s <= 0.04045 { s / 12.92 } else {
+        std.f64.pow((s + 0.055) / 1.055, 2.4)
     }
+    lin.to_f32()
 }
 
-test "srgb_u8_to_linear LUT, Color.srgb, and Color.from_rgb match std.f32.pow bit-for-bit across 0..255" {
+test "Color.srgb and Color.from_rgb match color.from_srgb_u8 across 0..255" {
     check_srgb_lut_zero_alloc()
 }
 
@@ -935,30 +985,6 @@ test "Color.over_srgb and Color.mix_srgb blend in encoded sRGB with zero heap al
 test "Color.with_alpha and Color.scale_alpha preserve RGB and clamp factor with zero heap allocations" {
     let c = ui.Color.from_rgb(0x336699u32, 0.5)
     check_color_alpha_helpers_zero_alloc(c)
-}
-
-@budget(max_heap_allocs: 0)
-priv fn check_packed_linear_premul_zero_alloc() needs { std.r#test.Asserts } {
-    assert ui.Color.from_packed_linear_premul(0u32) == ui.Color.clear()
-    assert ui.Color.from_packed_linear_premul(0xFF80_4000u32) == ui.Color.clear()
-    let white = ui.Color.from_packed_linear_premul(0xFFFF_FFFFu32)
-    assert white.r == 1.0 && white.g == 1.0 && white.b == 1.0 && white.a == 1.0
-    // Clamps malformed premultiplied channel above alpha byte to 1.0.
-    let clamped = ui.Color.from_packed_linear_premul(0xFF80_4080u32)
-    assert clamped.r == 1.0 && clamped.g == 1.0 && clamped.b == 0.5
-    // Half-alpha straight linear white (0x80, 0x80, 0x80, 0x80) un-premultiplies to 1.0.
-    let half = ui.Color.from_packed_linear_premul(0x8080_8080u32)
-    assert half.r == 1.0 && half.g == 1.0 && half.b == 1.0
-}
-
-test "Color.from_packed_linear_premul unpacks baked ThemeTable words with zero heap allocations" {
-    check_packed_linear_premul_zero_alloc()
-    let packed = ui.tokens.pack_linear_premul_rgba8(0xFF80_00FFu32)
-    let got = ui.Color.from_packed_linear_premul(packed)
-    assert got.r == 1.0 && got.b == 0.0 && got.a == 1.0
-    let want_g = ui.srgb_u8_to_linear(0x80u8)
-    let diff = if got.g >= want_g { got.g - want_g } else { want_g - got.g }
-    assert diff < 0.005
 }
 
 /// `ui_clips.h` repeats these by hand for the native hosts, so clang reads the header and compares.
@@ -1011,6 +1037,216 @@ test "the numbers ui_clips.h repeats are the ones Blood uses" {
     }
 }
 
+test "ui_clips.h shared text pitch, baseline, and vclip helpers" {
+    let source: str = r##"#include <math.h>
+#include <string.h>
+#include "pkg/ui/ui_clips.h"
+
+static TextRun mk_run(float y, float h, uint32_t pt, bool untrimmed, uint8_t extra) {
+    TextRun tr;
+    memset(&tr, 0, sizeof(tr));
+    tr.rect = (blood_f32x4){ 0.0f, y, 200.0f, h };
+    tr.align = (uint8_t)(UI_RUN_CLIP_INDEX | UI_RUN_BANDED | extra);
+    uint32_t st = ((pt * 16u) << 19u) | (untrimmed ? 0x80000000u : 0u);
+    uint32_t lanes[4] = { UI_NO_CLIP, st, 0u, 0u };
+    memcpy(&tr.clip, lanes, sizeof(lanes));
+    return tr;
+}
+
+static UiVclipPlan mk_plan(float y, float h, bool has_p, float py, float ph) {
+    UiVclipPlan p;
+    memset(&p, 0, sizeof(p));
+    p.defer = true; p.sc = 1.0f; p.zoom_y = 1.0f;
+    p.box_y = y; p.box_h = h; p.cx = 0.0f; p.cy = y; p.cw = 200.0f; p.ch = h;
+    if (has_p) {
+        p.has_clip = true; p.parent_y = py; p.parent_h = ph;
+        float y0 = fmaxf(y, py), y1 = fminf(y + h, py + ph);
+        p.cy = y0; p.ch = fmaxf(0.0f, y1 - y0);
+    }
+    return p;
+}
+
+int main(void) {
+    // 1. ui_norm_line_metrics clamps negative descent and short line height.
+    float nat = 0.0f, base = 0.0f;
+    ui_norm_line_metrics(16.0f, -2.0f, 10.0f, &nat, &base);
+    if (nat != 16.0f || base != 16.0f) return 1;
+    ui_norm_line_metrics(14.0f, 4.0f, 20.0f, &nat, &base);
+    if (nat != 20.0f || base != 15.0f) return 2;
+
+    // 2. ui_single_line_baseline: default, trimmed, untrimmed, trim-cap (cap > 0 and cap == 0).
+    TextRun r0 = mk_run(10.0f, 32.0f, 0u, false, 0u);
+    TextRun rt = mk_run(10.0f, 32.0f, 80u, false, 0u);
+    TextRun ru = mk_run(10.0f, 32.0f, 80u, true, 0u);
+    TextRun rc = mk_run(10.0f, 32.0f, 80u, true, UI_RUN_TRIM_CAP);
+    float b0 = ui_single_line_baseline(&r0, 1.0f, 14.0f, 4.0f, 20.0f, 10.0f);
+    float bt = ui_single_line_baseline(&rt, 1.0f, 14.0f, 4.0f, 20.0f, 10.0f);
+    float bu = ui_single_line_baseline(&ru, 1.0f, 14.0f, 4.0f, 20.0f, 10.0f);
+    float want_dy = ui_line_inset(80.0f, nat, base) - (80.0f - nat) * 0.5f;
+    if (b0 != 31.0f || bt != b0 || fabsf((bu - b0) - want_dy) > 1e-4f || want_dy < 10.0f) return 3;
+    if (ui_single_line_baseline(&rc, 1.0f, 14.0f, 4.0f, 20.0f, 12.0f) != 32.0f) return 4;
+    if (ui_single_line_baseline(&rc, 1.0f, 14.0f, 4.0f, 20.0f, 0.0f) != bu) return 5;
+    if (ui_single_line_baseline(&ru, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f) != 26.0f) return 6;
+    if (ui_single_line_baseline(&ru, 1.0f, 14.0f, 4.0f, INFINITY, 0.0f) != b0) return 7;
+
+    // 3. ui_align_offset, ui_clip_rect_valid, ui_make_run_clip, ui_run_has_fade_y.
+    if (ui_align_offset(1u, 100.0f, 40.0f) != 30.0f) return 8;
+    if (ui_align_offset(2u, 100.0f, -5.0f) != 100.0f) return 9;
+    if (ui_align_offset(1u, 100.0f, NAN) != 0.0f || ui_align_offset(2u, 10.0f, 10.0f) != 0.0f)
+        return 10;
+    ClipRect ref = { .rect = (blood_f32x4){ 0.0f, 0.0f, 100.0f, 50.0f },
+                     .radii = (blood_f32x4){ 12.0f, 0.0f, 0.0f, 0.0f } };
+    if (!ui_clip_rect_valid(ui_make_run_clip(true, ref, 0.0f, 0.0f, 80.0f, 40.0f))) return 11;
+    if (ui_clip_rect_valid(ui_make_run_clip(false, ref, 0.0f, 0.0f, 1e9f, 10.0f))) return 12;
+    if (ui_clip_rect_valid(ui_make_run_clip(false, ref, 0.0f, 0.0f, NAN, 10.0f))) return 13;
+    if (ui_clip_rect_valid(ui_make_run_clip(false, ref, 0.0f, 0.0f, 10.0f, 0.0f))) return 14;
+    r0.fade_y = 8.0f;
+    if (!ui_run_has_fade_y(&r0, true, true, ref) || ui_run_has_fade_y(&r0, true, false, ref))
+        return 15;
+    r0.fade_y = NAN;
+    if (ui_run_has_fade_y(&r0, true, true, ref)) return 16;
+
+    // 4. ui_vclip_plan / apply_count / make_clip / finish.
+    UiVclipPlan p = mk_plan(10.0f, 40.0f, false, 0.0f, 0.0f);
+    p.sc = 0.0f;
+    if (ui_vclip_plan(&p, &ru, false, false, 80.0f, 14.0f, 4.0f, 20.0f, 0.0f) != UI_VCLIP_DROP)
+        return 17;
+    // Single-line trim-cap with cap > 0 does not widen; cap == 0 widens into [44.5, 84.5].
+    TextRun sl = mk_run(34.0f, 10.0f, 80u, true, UI_RUN_TRIM_CAP);
+    p = mk_plan(34.0f, 10.0f, true, 44.5f, 40.0f);
+    if (ui_vclip_plan(&p, &sl, false, true, 80.0f, 14.0f, 4.0f, 20.0f, 10.0f) != UI_VCLIP_DROP)
+        return 18;
+    p = mk_plan(34.0f, 10.0f, true, 44.5f, 40.0f);
+    if (ui_vclip_plan(&p, &sl, false, true, 80.0f, 14.0f, 4.0f, 20.0f, 0.0f) != UI_VCLIP_READY)
+        return 19;
+    // Single-line tight parent float rounding stays within parent_y + parent_h.
+    TextRun sr = mk_run(0.9f, 30.0f, 30u, true, 0u);
+    p = mk_plan(0.9f, 30.0f, true, 0.1f, 3.2f);
+    if (ui_vclip_plan(&p, &sr, false, false, 30.0f, 14.0f, 4.0f, 20.0f, 0.0f) != UI_VCLIP_READY)
+        return 20;
+    if (!(p.cy >= 0.1f && p.cy + p.ch <= 0.1f + 3.2f)) return 21;
+    // Wrapped: ml < 1 drops; disjoint upper bound drops; bottom overhang requests COUNT.
+    TextRun wr = mk_run(10.0f, 40.0f, 10u, true, 0u);
+    p = mk_plan(10.0f, 40.0f, false, 0.0f, 0.0f);
+    if (ui_vclip_plan(&p, &wr, true, false, 80.0f, 14.0f, 4.0f, 20.0f, 0.0f) != UI_VCLIP_DROP)
+        return 22;
+    p = mk_plan(10.0f, 40.0f, true, 120.0f, 30.0f);
+    if (ui_vclip_plan(&p, &wr, true, false, 10.0f, 14.0f, 4.0f, 20.0f, 0.0f) != UI_VCLIP_DROP)
+        return 23;
+    p = mk_plan(10.0f, 40.0f, true, 50.5f, 30.0f);
+    if (ui_vclip_plan(&p, &wr, true, false, 10.0f, 14.0f, 4.0f, 20.0f, 0.0f) != UI_VCLIP_COUNT)
+        return 24;
+    UiVclipPlan p1 = p;
+    if (ui_vclip_apply_count(&p1, 0u) || ui_vclip_apply_count(&p1, 1u)) return 25;
+    if (!ui_vclip_apply_count(&p, 4u)) return 26;
+    // Wrapped single-pass: drawn=4 widens clip, drawn=0 or !emitted rolls back, fade keeps parent.
+    p = mk_plan(10.0f, 40.0f, true, 0.0f, 200.0f);
+    if (ui_vclip_plan(&p, &wr, true, false, 10.0f, 14.0f, 4.0f, 20.0f, 0.0f) != UI_VCLIP_READY ||
+        !p.single_pass) return 27;
+    ClipRect wc;
+    if (!ui_vclip_make_clip(&p, &wc)) return 28;
+    UiVclipPlan p_no = p, p_z = p, p_fade = p;
+    if (ui_vclip_finish(&p_no, false, 4u, &wc) || ui_vclip_finish(&p_z, true, 0u, &wc)) return 29;
+    if (!ui_vclip_finish(&p, true, 4u, &wc)) return 30;
+    if (fabsf(wc.rect[1] - 7.5f) > 1e-4f || fabsf((wc.rect[1] + wc.rect[3]) - 57.5f) > 1e-4f)
+        return 31;
+    p_fade.has_fade_y = true;
+    if (!ui_vclip_make_clip(&p_fade, &wc) || !ui_vclip_finish(&p_fade, true, 4u, &wc)) return 32;
+    if (wc.rect[1] != 0.0f || wc.rect[3] != 200.0f) return 33;
+    // Oversized cw forces COUNT and fails deferred make_clip; non-deferred empty emit stays kept.
+    p = mk_plan(10.0f, 40.0f, false, 0.0f, 0.0f);
+    p.cw = 1e9f;
+    if (ui_vclip_plan(&p, &wr, true, false, 10.0f, 14.0f, 4.0f, 20.0f, 0.0f) != UI_VCLIP_COUNT)
+        return 34;
+    if (ui_vclip_make_clip(&p, &wc)) return 35;
+    p.defer = false;
+    if (!ui_vclip_finish(&p, false, 0u, &wc)) return 36;
+    // 5. ui_vclip_cover_snap: expands only crossed edges up to snap offset, respects parent & fade.
+    p = mk_plan(10.5f, 13.0f, false, 0.0f, 0.0f);
+    p.defer = false;
+    (void)ui_vclip_make_clip(&p, &wc);
+    // Glyph strictly inside [10.5, 23.5] leaves clip unchanged even with +0.5 px snap.
+    ui_vclip_cover_snap(&p, 0.0f, 0.5f, 14.0f, 21.0f, &wc);
+    if (wc.rect[1] != 10.5f || wc.rect[3] != 13.0f) return 37;
+    // Glyph [23, 24) (center 23.5) crosses 23.5 after +0.5 px snap -> widens to [10.5, 24.0).
+    ui_vclip_cover_snap(&p, 0.0f, 0.5f, 23.0f, 24.0f, &wc);
+    if (wc.rect[1] != 10.5f || fabsf((wc.rect[1] + wc.rect[3]) - 24.0f) > 1e-6f) return 38;
+    // Overhang past the snap offset is clamped to box + snap (not full glyph quad).
+    p = mk_plan(10.5f, 18.0f, false, 0.0f, 0.0f);
+    p.defer = false;
+    (void)ui_vclip_make_clip(&p, &wc);
+    ui_vclip_cover_snap(&p, -0.4f, 0.5f, 9.0f, 30.0f, &wc);
+    if (fabsf(wc.rect[1] - 10.1f) > 1e-5f || fabsf((wc.rect[1] + wc.rect[3]) - 29.0f) > 1e-5f)
+        return 39;
+    // Fractional scale (1.25x): 10.0..22.0 pt = 12.5..27.5 px, +0.5 px -> 22.4 pt (28.0 px).
+    p = mk_plan(10.0f, 12.0f, false, 0.0f, 0.0f);
+    p.defer = false; p.sc = 1.25f;
+    (void)ui_vclip_make_clip(&p, &wc);
+    ui_vclip_cover_snap(&p, 0.0f, 0.5f, 27.0f, 28.0f, &wc);
+    if (wc.rect[1] != 10.0f || fabsf((wc.rect[1] + wc.rect[3]) - 22.4f) > 1e-5f) return 40;
+    // Tight parent clip (including rounded ref_clip) is never exceeded; fade_y stays stationary.
+    p = mk_plan(10.5f, 13.0f, true, 10.0f, 13.7f);
+    p.defer = false; p.has_ref = true;
+    p.ref_clip = (ClipRect){ .rect = (blood_f32x4){ 0.0f, 10.0f, 200.0f, 13.7f },
+                             .radii = (blood_f32x4){ 0.0f, 0.0f, 8.0f, 8.0f } };
+    (void)ui_vclip_make_clip(&p, &wc);
+    ui_vclip_cover_snap(&p, 0.0f, 0.5f, 23.0f, 24.0f, &wc);
+    if (!(wc.rect[1] == 10.5f && wc.rect[1] + wc.rect[3] <= 10.0f + 13.7f &&
+          fabsf((wc.rect[1] + wc.rect[3]) - 23.7f) <= 1e-5f && wc.radii[2] > 7.9f)) return 41;
+    p = mk_plan(10.5f, 13.0f, true, 5.0f, 40.0f);
+    p.defer = false; p.has_fade_y = true;
+    (void)ui_vclip_make_clip(&p, &wc);
+    ui_vclip_cover_snap(&p, -0.5f, 0.5f, 9.0f, 25.0f, &wc);
+    if (wc.rect[1] != 5.0f || wc.rect[3] != 40.0f) return 42;
+    // Invalid scale / non-finite bounds / empty glyph span / oversized result are no-ops.
+    p = mk_plan(10.5f, 13.0f, false, 0.0f, 0.0f);
+    p.defer = false;
+    (void)ui_vclip_make_clip(&p, &wc);
+    p.sc = 0.0f;
+    ui_vclip_cover_snap(&p, 0.0f, 0.5f, 23.0f, 24.0f, &wc);
+    p.sc = 1.0f;
+    ui_vclip_cover_snap(&p, 0.0f, NAN, 23.0f, 24.0f, &wc);
+    ui_vclip_cover_snap(&p, 0.0f, 0.5f, INFINITY, -INFINITY, &wc);
+    ui_vclip_cover_snap(&p, 0.0f, 0.5f, 24.0f, 24.0f, &wc);
+    if (wc.rect[1] != 10.5f || wc.rect[3] != 13.0f) return 43;
+    p = mk_plan(0.0f, 999999936.0f, false, 0.0f, 0.0f);
+    p.defer = false;
+    (void)ui_vclip_make_clip(&p, &wc);
+    ui_vclip_cover_snap(&p, 0.0f, 128.0f, 0.0f, 1000000128.0f, &wc);
+    if (wc.rect[3] != 999999936.0f) return 44;
+    // single_pass with drawn == 1 commits the drawn=1 span [7.5, 50.0] before snap expansion.
+    p = mk_plan(10.0f, 40.0f, true, 0.0f, 200.0f);
+    if (ui_vclip_plan(&p, &wr, true, false, 10.0f, 14.0f, 4.0f, 20.0f, 0.0f) != UI_VCLIP_READY ||
+        !p.single_pass || !ui_vclip_make_clip(&p, &wc) || !ui_vclip_finish(&p, true, 1u, &wc))
+        return 45;
+    ui_vclip_cover_snap(&p, -0.5f, 0.0f, 7.0f, 20.0f, &wc);
+    if (fabsf(wc.rect[1] - 7.0f) > 1e-4f || fabsf((wc.rect[1] + wc.rect[3]) - 50.0f) > 1e-4f)
+        return 46;
+    return 0;
+}
+"##
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.test.TempDir.with_prefix("ui_clips_vclip")?
+        defer std.test.TempDir.close_quiet(move td)
+        let os = std.os.target_os()
+        let path: str = td.join("ui_clips_vclip.c")?
+        let bin: str = td.join(if os == 2 { "ui_clips_vclip.exe" } else { "ui_clips_vclip" })?
+        std.sys.write_text(path, source)?
+        let cc = if os == 0 { "clang-23" } else if os == 1 { "xcrun" } else { "clang" }
+        let cmd = std.sys.command(cc)
+        if os == 1 { std.sys.arg(mut cmd, "clang") }
+        let flags = [
+            "-std=c11", "-Wall", "-Wextra", "-Wshadow", "-Werror", "-Wstrict-prototypes",
+            "-I.", path, "-o", bin.clone(),
+        ]
+        for a in flags { std.sys.arg(mut cmd, a) }
+        if os == 0 { std.sys.arg(mut cmd, "-lm") }
+        let built = std.sys.Process.run_status(cmd)?
+        std.test.assert_msg(built.status is .Code(0), built.stderr)
+        let ran = std.sys.Process.run_status(std.sys.command(bin))?
+        std.test.assert_msg(ran.status is .Code(0), ran.stderr)
+    }
+}
 test "overlay band flags stay disjoint and survive with_clip_ix" {
     assert ui.engine.QUAD_OVERLAY_BAND_SHIFT == 8u32
     assert ui.engine.QUAD_OVERLAY_BAND_MASK == 0xFF00u32
@@ -1051,7 +1287,7 @@ priv fn band_of(flags: u32) -> u32 {
     (flags & ui.engine.QUAD_OVERLAY_BAND_MASK) >> ui.engine.QUAD_OVERLAY_BAND_SHIFT
 }
 
-struct OvBandApp {
+priv struct OvBandApp {
     mode: u64 = 0u64
 }
 
@@ -1544,7 +1780,7 @@ priv struct TallFieldApp {
 priv fn tall_field_draw(s: TallFieldApp, mut v: ui.View<TallFieldMsg>) {
     let fh: f32 = if s.tall { 80.0 } else { 34.0 }
     let frac_font = ui.Font.sized(13.03, ui.FACE_REGULAR)
-    let sel = ui.FieldSelection { anchor: 0u64, caret: 0u64 }
+    let sel = ui.doc.Selection { anchor: 0u64, caret: 0u64 }
     let half_st = v.style(ui.Style { scale: 0.5, anchor_x: 0.0, anchor_y: 0.0 })
     let dbl_st = v.style(ui.Style {
         scale: 2.0
@@ -1635,12 +1871,14 @@ priv fn assert_centered_single_line_run(
     scale_y: f32,
 ) {
     let rc = std.simd.f32x4.to_array(r.rect)
-    let dec_pt = r.size_milli.to_f32() / 16.0
+    let sh = std.simd.f32x2.to_array(r.shift)
+    let dec_pt = r.size_milli.to_f32() / 64.0
     let nat_h = rc[3u64] / scale_y
     assert (r.align & ui.engine.RUN_TRIM_CAP) == 0u8
     assert !ui.engine.text_run_is_wrapped(r.align, raw_pt, nat_h)
     assert !ui.engine.text_run_is_wrapped(r.align, dec_pt, nat_h)
-    let run_mid = rc[1u64] + rc[3u64] * 0.5
+    if scale_y == 1.0 { assert sh[1u64] == 0.0 }
+    let run_mid = rc[1u64] + sh[1u64] + rc[3u64] * 0.5
     let tr_mid = tr.y + tr.h * 0.5
     assert (run_mid - tr_mid).abs() < 0.001
     let clip = run_clip_rect_of(fb, r)
@@ -1722,11 +1960,11 @@ test "tall single-line field stays centered, unwrapped, and baseline-aligned" {
     // Non-field tall text and multiline fields keep the wrapped path.
     let .Some(plain) = find_run_by_text(bytes, runs, "PlainTall") else { assert false; return }
     let plain_rc = std.simd.f32x4.to_array(plain.rect)
-    let plain_pt = plain.size_milli.to_f32() / 16.0
+    let plain_pt = plain.size_milli.to_f32() / 64.0
     assert ui.engine.text_run_is_wrapped(plain.align, plain_pt, plain_rc[3u64])
     let .Some(multi) = find_run_by_text(bytes, runs, "MultiTall") else { assert false; return }
     let multi_rc = std.simd.f32x4.to_array(multi.rect)
-    let multi_pt = multi.size_milli.to_f32() / 16.0
+    let multi_pt = multi.size_milli.to_f32() / 64.0
     assert ui.engine.text_run_is_wrapped(multi.align, multi_pt, multi_rc[3u64])
 
     // Capture ghost rects before exit, then verify single-line (1x/0.5x/2x) and multiline ghosts.
@@ -1768,7 +2006,7 @@ test "tall single-line field stays centered, unwrapped, and baseline-aligned" {
 
     let .Some(gml) = find_run_by_text(gbuf, gruns, "GhostMulti") else { assert false; return }
     let gml_rc = std.simd.f32x4.to_array(gml.rect)
-    let gml_pt = gml.size_milli.to_f32() / 16.0
+    let gml_pt = gml.size_milli.to_f32() / 64.0
     assert ui.engine.text_run_is_wrapped(gml.align, gml_pt, gml_rc[3u64])
 }
 
@@ -1788,8 +2026,8 @@ test "single_line_field_text_band guards non-finite inputs, quantization, and sc
     assert !std.f32.is_finite(single_line_field_text_band(nan_h, 13.0, 1.0, 1.0).h)
     // Overflowing max_h leaves the rect untouched instead of producing NaN/Inf.
     assert single_line_field_text_band(sample, 13.0, 1.0, 1.0e38) == sample
-    // 13.03 pt rounds down to 13.0 pt in 1/16 pt size_milli; band stays <= 26.0 pt (< 13.0 * 2.2).
-    let qband = single_line_field_text_band(sample, 13.03, 1.0, 1.0)
+    // 13.007 pt rounds down to 13.0 pt in 1/64 pt size_milli; band stays <= 26.0 pt (< 13.0 * 2.2).
+    let qband = single_line_field_text_band(sample, 13.007, 1.0, 1.0)
     assert (qband.h - 26.0).abs() < 0.001 && (qband.y - 37.0).abs() < 0.001
     // Effective vertical scale matches ui_run_scale_y (zoom_y -> zoom -> 1.0).
     let half = single_line_field_text_band(sample, 13.0, 0.5, 0.0)
@@ -1798,5 +2036,449 @@ test "single_line_field_text_band guards non-finite inputs, quantization, and sc
     assert (dbl.h - 52.0).abs() < 0.001 && (dbl.y - 24.0).abs() < 0.001
     let fallback = single_line_field_text_band(sample, 13.0, nan, inf)
     assert (fallback.h - 26.0).abs() < 0.001 && (fallback.y - 37.0).abs() < 0.001
+}
+
+priv fn card_focus_draw(with_tail: bool, mut v: ui.View<u64>) {
+    v.col("root", ui.Box { w: .Fixed(200.0), h: .Fixed(200.0) }) { mut v =>
+        v.col("outer", ui.Box { w: .Fixed(160.0), h: .Fixed(160.0) }) { mut v =>
+            v.col("card", ui.Box { w: .Fixed(80.0), h: .Fixed(80.0) }) { mut _v => }
+        }
+        if with_tail {
+            v.col("tail", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0) }) { mut _v => }
+        }
+    }
+}
+
+priv fn ml_scale_draw(_s: u64, mut v: ui.View<u64>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let zero = v.style(ui.Style { pad: ui.Insets.all(0.0) })
+    let pad = ui.Insets { top: 20.0 }
+    let bx = ui.Box { w: .Fixed(240.0), h: .Fixed(120.0), style: clip, pad }
+    v.col("root", bx) { mut v =>
+        v.platform_field("f", "Msg", "abc", ui.doc.Selection { anchor: 0, caret: 0 }, 0u64, true,
+            ui.FieldSpec { h: .Fixed { pt: 60.0 }, style: zero, top_inset: 16.0, scroll_y: 20.0 })
+    }
+}
+
+priv fn stretch_clip_draw(_s: u64, mut v: ui.View<u64>) {
+    let pad = ui.Insets { left: 10.0, top: 20.0 }
+    v.col("root", ui.Box { w: .Fixed(200.0), h: .Fixed(200.0), pad }) { mut v =>
+        v.text("hi", "Hi", ui.StyleId.none())
+    }
+}
+
+priv fn count_stretch_markers(fb: FrameBuffers) -> (u64, bool) {
+    let n = 0u64
+    let clipped = false
+    for q in fb.quads {
+        if q.kind == 0x53545200u32 {
+            n += 1u64
+            clipped = (q.flags & QUAD_CLIP_INDEX) != 0u32
+        }
+    }
+    (n, clipped)
+}
+
+test "encode_gpu orders card focus layers, scales multiline slides, and guards stretch clips" {
+    // Inner focus layer stays in the card band; outer enclosing layer flushes after rotation_end
+    // on both the mid-frame (with_tail = true) and tail (rotation_end == shown.id.len()) paths.
+    for with_tail in [true, false] {
+        let w = ui.Scene.open<u64>(16, 200.0, 200.0)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(with_tail, mut sh, ui.OutlineText {}, card_focus_draw)
+        assert card_push(mut w.slab.shown, ui.engine.CardSlot { from: 2u64, to: 3u64 })
+        w.slab.shown.style[2u64].rotation = 0.25
+        w.slab.shown.focus_state_layer = true
+        w.slab.shown.focus_anchor = 1u32
+        w.slab.shown.focus_layer_alpha = 1.0
+        w.slab.shown.focus_fade_anchor = 2u32
+        w.slab.shown.focus_fade_alpha = 1.0
+        sh.core.fb.ensure_for(w.slab.v.decl, w.slab.shown)
+        encode_gpu(w.slab.v.decl, w.slab.shown, .Dark, mut sh.core.fb)
+        let (first, last, inner_b, outer_b) = (999u32, 0u32, 999u32, 999u32)
+        for q in sh.core.fb.quads {
+            let b = (q.flags & QUAD_DRAW_BAND_MASK) >> QUAD_DRAW_BAND_SHIFT
+            let rw = std.simd.f32x4.to_array(q.rect)[2u64]
+            if q.kind == 0x524f5400u32 {
+                first = b
+                last = std.simd.f32x4.to_array(q.clip)[3u64].to_u32()
+            } else if rw == 80.0 {
+                inner_b = b
+            } else if rw == 160.0 {
+                outer_b = b
+            }
+        }
+        assert first < 999u32
+        assert inner_b >= first
+        assert inner_b <= last
+        assert outer_b > last
+        assert outer_b < 999u32
+    }
+
+    // Multiline field top_inset and scroll_y height expansion scale with zoom_y.
+    let mw = ui.Scene.open<u64>(16, 400.0, 400.0)
+    let msh = ui.Window.headless(.Dark)
+    for zy in [0.5f32, 1.0f32, 2.0f32] {
+        let _ = mw.eph.set_scale_xy(ui.key("root"), 1.0, zy, 0.0, 0.0)
+        let _ = mw.step_with(0u64, mut msh, ui.OutlineText {}, ml_scale_draw)
+        assert msh.core.fb.runs.len() == 1u64
+        let run = msh.core.fb.runs[0u64]
+        let rc = std.simd.f32x4.to_array(run.rect)
+        let rs = std.simd.f32x2.to_array(run.shift)
+        let raw_c = std.simd.f32x4.to_array(run.clip)
+        let cr = if (run.align & RUN_CLIP_INDEX) != 0u8 {
+            std.simd.f32x4.to_array(msh.core.fb.clips[raw_c[0u64].to_bits().to_u64()].rect)
+        } else {
+            raw_c
+        }
+        assert (rc[3u64] - 80.0 * zy).abs() < 0.001
+        assert (rs[1u64] + 20.0 * zy).abs() < 0.001
+        assert (cr[1u64] - 4.0 * zy).abs() < 0.001
+        assert (cr[3u64] - 76.0 * zy).abs() < 0.001
+    }
+    // A collapsed vertical scale (zoom_y == 0.0) stays zero rather than inheriting zoom (2.0).
+    let _ = mw.eph.set_scale_xy(ui.key("root"), 1.0, 1.0, 0.0, 0.0)
+    let _ = mw.eph.set_scale_xy(ui.key("root").child("f"), 2.0, 0.0, 0.0, 0.0)
+    let _ = mw.step_with(0u64, mut msh, ui.OutlineText {}, ml_scale_draw)
+    assert msh.core.fb.runs.len() == 1u64
+    let zrun = msh.core.fb.runs[0u64]
+    let zraw = std.simd.f32x4.to_array(zrun.clip)
+    let zcr = if (zrun.align & RUN_CLIP_INDEX) != 0u8 {
+        std.simd.f32x4.to_array(msh.core.fb.clips[zraw[0u64].to_bits().to_u64()].rect)
+    } else {
+        zraw
+    }
+    assert std.simd.f32x4.to_array(zrun.rect)[3u64] == 0.0
+    assert std.simd.f32x2.to_array(zrun.shift)[1u64] == 0.0
+    assert zcr == [-1.0, -1.0, 0.0, 0.0]
+
+    // Stretch marker is omitted (without shifting runs) on invalid stretch_clip or MAX_CLIPS full.
+    let sw = ui.Scene.open<u64>(16, 200.0, 200.0)
+    let ssh = ui.Window.headless(.Dark)
+    let _ = sw.step_with(0u64, mut ssh, ui.OutlineText {}, stretch_clip_draw)
+    let sub = ui.Rect.new(10.0, 25.0, 100.0, 60.0)
+    assert card_push(mut sw.slab.shown, ui.engine.CardSlot {
+        from: 1u64
+        to: 2u64
+        stretch_y: 0.1
+        stretch_rect: ui.Rect.new(10.0, 20.0, 100.0, 80.0)
+        stretch_clip: sub
+    })
+    ssh.core.fb.ensure_for(sw.slab.v.decl, sw.slab.shown)
+    encode_gpu(sw.slab.v.decl, sw.slab.shown, .Dark, mut ssh.core.fb)
+    assert count_stretch_markers(ssh.core.fb) == (1u64, true)
+    assert std.simd.f32x2.to_array(ssh.core.fb.runs[0u64].shift) == [10.0, 20.0]
+    for bad in [ui.Rect.new(10.0, 20.0, 0.0, 80.0), ui.Rect.new(std.f32.NAN, 20.0, 100.0, 80.0)] {
+        sw.slab.shown.card_slots[0u64].stretch_clip = bad
+        encode_gpu(sw.slab.v.decl, sw.slab.shown, .Dark, mut ssh.core.fb)
+        assert count_stretch_markers(ssh.core.fb) == (0u64, false)
+        assert std.simd.f32x2.to_array(ssh.core.fb.runs[0u64].shift) == [0.0, 0.0]
+    }
+    sw.slab.shown.card_slots[0u64].stretch_clip = sub
+    for k in 0u64..MAX_CLIPS {
+        sw.slab.shown.clips.push(ui.Rect.new(k.to_f32(), 0.0, 1.0, 1.0))
+    }
+    ssh.core.fb.ensure_for(sw.slab.v.decl, sw.slab.shown)
+    encode_gpu(sw.slab.v.decl, sw.slab.shown, .Dark, mut ssh.core.fb)
+    assert count_stretch_markers(ssh.core.fb) == (0u64, false)
+    assert std.simd.f32x2.to_array(ssh.core.fb.runs[0u64].shift) == [0.0, 0.0]
+}
+
+priv fn f16x4_f32(v: simd<f16, 4>) -> [f32; 4] {
+    let a = std.simd.f16x4.to_array(v)
+    [a[0u64].to_f32(), a[1u64].to_f32(), a[2u64].to_f32(), a[3u64].to_f32()]
+}
+
+test "premul avoids Inf-times-zero NaN and quad constructors clamp f16 corner radii" {
+    let inf = std.f32.INFINITY
+    let ninf = std.f32.NEG_INFINITY
+    let nan = std.f32.NAN
+    let zero4 = [0.0f32, 0.0, 0.0, 0.0]
+    let wild = ui.Color { r: inf, g: ninf, b: nan, a: 0.0 }
+    assert f16x4_f32(premul(wild, 1.0)) == zero4
+    assert f16x4_f32(premul(ui.Color { a: 1.0, ..wild }, 0.0)) == zero4
+    assert f16x4_f32(premul(ui.Color { r: 1.0, g: 0.0, b: 0.0, a: inf }, 0.0)) == zero4
+    assert f16x4_f32(premul(ui.Color { r: inf, g: 1.0, b: 0.0, a: 1.0e-30 }, 1.0e-30)) == zero4
+    assert f16x4_f32(premul(ui.Color { r: 1.0, g: 1.0, b: 1.0, a: -0.5 }, -0.5)) == zero4
+    assert f16x4_f32(premul(ui.Color { r: 1.0, g: 1.0, b: 1.0, a: nan }, 1.0)) == zero4
+    let inf_a = f16x4_f32(premul(ui.Color { r: 0.0, g: -0.0, b: 1.0, a: inf }, 1.0))
+    assert inf_a[0u64].to_bits() == 0u32
+    assert inf_a[1u64].to_bits() == 0u32
+    assert inf_a[2u64] == inf
+    assert inf_a[3u64] == inf
+    let hdr = f16x4_f32(premul(ui.Color { r: 10.0, g: 0.5, b: 0.0, a: 0.25 }, 1.0))
+    assert hdr == [2.5f32, 0.125, 0.0, 0.25]
+
+    let rc = ui.Rect.new(0.0, 0.0, 40.0, 40.0)
+    let clr = ui.Color.clear()
+    let cap = ui.PAINT_HALF_MAX
+    let q_big = quad(rc, ui.Rect.zero(), QUAD_RECT, 0u32, 1.0e5, 0.0, clr, clr, 0.0, 0.0, 0.0, 1.0)
+    assert f16x4_f32(q_big.radii) == [cap, cap, cap, cap]
+    let q_bad = quad(rc, ui.Rect.zero(), QUAD_RECT, 0u32, inf, 0.0, clr, clr, 0.0, 0.0, 0.0, 1.0)
+    assert f16x4_f32(q_bad.radii) == zero4
+    let gl = glass_quad(rc, ui.Rect.zero(), QUAD_GLASS, 0u32, 1.0e35, clr, clr, ui.GlassRim {}, 1.0)
+    assert f16x4_f32(gl.radii) == [cap, cap, cap, cap]
+    let gr = gradient_quad(rc, ui.Rect.zero(), 0u32, nan, clr, clr, false, 0.0, 0.0, 1.0)
+    assert f16x4_f32(gr.radii) == zero4
+    let wr = q_big.with_radii(-2.0, nan, inf, 99_999.0)
+    assert f16x4_f32(wr.radii) == [0.0f32, 0.0, 0.0, cap]
+}
+
+test "Color alpha helpers and quad f16 lanes avoid Inf-times-zero NaN and overflow" {
+    let inf = std.f32.INFINITY
+    let ninf = std.f32.NEG_INFINITY
+    let nan = std.f32.NAN
+    let cap = ui.PAINT_HALF_MAX
+    let clr = ui.Color.clear()
+    let c_half = ui.Color { a: 0.5, ..clr }
+    let c_inf = ui.Color { a: inf, ..clr }
+    let c_ninf = ui.Color { a: ninf, ..clr }
+    assert ui.Color.mix_srgb(c_half, c_inf, 0.0).a == 0.5
+    assert ui.Color.mix_srgb(c_half, c_inf, nan).a == 0.5
+    assert ui.Color.mix_srgb(c_ninf, c_half, 1.0).a == 0.5
+    assert ui.Color.mix_srgb(clr, c_half, 0.5).a == 0.25
+    assert c_inf.scale_alpha(0.0).a == 0.0
+    assert c_ninf.scale_alpha(-1.0).a == 0.0
+    assert ui.Color { a: nan, ..clr }.scale_alpha(nan).a == 0.0
+    assert c_half.scale_alpha(0.5).a == 0.25
+
+    let rc = ui.Rect.new(0.0, 0.0, 40.0, 40.0)
+    let z = ui.Rect.zero()
+    let q0 = quad(rc, z, QUAD_RECT, 0u32, 0.0, 0.0, clr, clr, 1.0e5, -1.0e5, inf, 0.0)
+    assert f16x4_f32(q0.shadow) == [cap, -cap, 0.0, 0.0]
+    let q1 = quad(rc, z, QUAD_RECT, 0u32, 0.0, 0.0, clr, clr, inf, nan, 0.0, inf)
+    assert f16x4_f32(q1.shadow) == [0.0f32, 0.0, 0.0, 0.0]
+    let q2 = quad(rc, z, QUAD_RECT, 0u32, 0.0, 0.0, clr, clr, -2.0, -0.0, -0.5, -0.5)
+    assert f16x4_f32(q2.shadow) == [0.0f32, 0.0, 0.0, 0.0]
+    assert f16x4_f32(q2.shadow)[1u64].to_bits() == 0u32
+    let q3 = quad(rc, z, QUAD_RECT, 0u32, 0.0, 0.0, clr, clr, 4.0, 1.0e5, inf, 1.0)
+    assert f16x4_f32(q3.shadow) == [4.0f32, cap, 0.0, 0.0]
+    let q4 = quad(rc, z, QUAD_RECT, 0u32, 0.0, 0.0, clr, clr, 4.0, 2.0, 0.5, 0.5)
+    assert f16x4_f32(q4.shadow) == [4.0f32, 2.0, 0.0, 0.25]
+    let q5 = quad(rc, z, QUAD_RECT, 0u32, 0.0, 0.0, clr, clr, 4.0, 0.0, 1.0e30, 1.0e10)
+    assert f16x4_f32(q5.shadow) == [4.0f32, 0.0, 0.0, 1.0]
+
+    let rim = ui.GlassRim {
+        width: 1.0, glow_spread: 1.0e5, glow: inf, prism: 1.0e5,
+        sheen: -1.0e5, corner: nan, wash: 1.0e30,
+    }
+    let gl0 = glass_quad(rc, z, QUAD_GLASS, 0u32, 0.0, clr, clr, rim, 0.0)
+    assert f16x4_f32(gl0.border) == [1.0f32, cap, 0.0, 0.0]
+    assert f16x4_f32(gl0.shadow) == [-cap, 0.0, 0.0, 0.0]
+    let gl1 = glass_quad(rc, z, QUAD_GLASS, 0u32, 0.0, clr, clr, rim, 1.0e10)
+    assert f16x4_f32(gl1.border) == [1.0f32, cap, 0.0, cap]
+    assert f16x4_f32(gl1.shadow) == [-cap, 0.0, cap, 0.0]
+
+    let gr0 = gradient_quad(rc, z, 0u32, 0.0, clr, clr, true, 1.0, inf, 0.0)
+    assert f16x4_f32(gr0.shadow) == [1.0f32, 0.0, 0.0, 0.0]
+    let gr1 = gradient_quad(rc, z, 0u32, 0.0, clr, clr, false, 1.0, 0.0, inf)
+    assert f16x4_f32(gr1.shadow) == [0.0f32, 0.0, 0.0, 0.0]
+    let gr2 = gradient_quad(rc, z, 0u32, 0.0, clr, clr, false, 1.0, 1.0e5, 1.0)
+    assert f16x4_f32(gr2.shadow) == [0.0f32, 1.0, 0.0, 0.0]
+    let gr3 = gradient_quad(rc, z, 0u32, 0.0, clr, clr, false, 1.0, inf, 1.0)
+    assert f16x4_f32(gr3.shadow) == [0.0f32, 0.0, 0.0, 0.0]
+}
+
+test "encode shadow visibility, reach, and gradient parity match quad f16 normalization" {
+    let nan = std.f32.NAN
+    let inf = std.f32.INFINITY
+    let cap = ui.PAINT_HALF_MAX
+    let at = ui.Rect.new(0.0, 0.0, 80.0, 40.0)
+    let clip = ui.Rect.new(0.0, 0.0, 100.0, 100.0)
+    let grad = ui.Gradient { from: ui.Color.clear(), to: ui.Color.clear() }
+
+    // shadow_dy: NaN normalizes to 0.0, matching quad() for reach, band bump, cull, and gradient.
+    let st_nan = ui.Style { shadow_blur: 10.0, shadow_dy: nan, shadow_alpha: 0.5 }
+    let st_zero = ui.Style { shadow_dy: 0.0, ..st_nan }
+    let r_nan = surface_reach(st_nan, at, 1.0, .Off, .Present)
+    assert r_nan == surface_reach(st_zero, at, 1.0, .Off, .Present)
+    assert r_nan.bottom() == 67.0
+    assert touches_clip(ui.Rect.new(0.0, -10.0, 80.0, 8.0), clip, quad_reach(st_nan, false))
+    let bands = DrawBands {}
+    let glyph_rc = ui.Rect.new(10.0, 45.0, 40.0, 20.0)
+    assert band_place_rect(mut bands, false, RANK_GLYPH, glyph_rc, clip) == 0u32
+    assert quad_band_flags(mut bands, false, r_nan, clip, true) == quad_flags_for_band(1u32, false)
+    let st_nan_g = ui.Style { gradient: .Some(grad), ..st_nan }
+    assert needs_companion_shadow(st_nan_g, 1.0)
+
+    // Finite f16-overflowing blur/dy and large finite alpha match their clamped quad() lanes.
+    let st_big = ui.Style { shadow_blur: 70_000.0, shadow_dy: -70_000.0, shadow_alpha: 0.5 }
+    let st_cap = ui.Style { shadow_blur: cap, shadow_dy: -cap, shadow_alpha: 0.5 }
+    assert surface_reach(st_big, at, 1.0, .Off, .Present)
+        == surface_reach(st_cap, at, 1.0, .Off, .Present)
+    assert surface_reach(st_zero, at, 1.0e5, .Off, .Present) == r_nan
+    assert std.f32.is_finite(quad_reach(st_big, false))
+    assert needs_companion_shadow(ui.Style { gradient: .Some(grad), ..st_big }, 1.0)
+
+    // Non-finite blur, shadow_alpha, or alpha yield no shadow, matching quad().
+    assert !has_visible_shadow(ui.Style { shadow_blur: inf, ..st_zero }, 1.0)
+    assert !has_visible_shadow(ui.Style { shadow_alpha: inf, ..st_zero }, 1.0)
+    assert surface_reach(st_zero, at, inf, .Off, .Present) == at
+
+    // emit_surface keeps an off-clip shadow_dy: NaN gradient and emits its companion shadow quad.
+    let shown = Shown.new(2u64)
+    shown.style.push(st_nan_g)
+    let fb = FrameBuffers.new()
+    let b2 = DrawBands {}
+    let off = ui.Rect.new(0.0, -10.0, 80.0, 8.0)
+    assert emit_surface(shown, .Dark, 0u64, false, false, off, clip, [0.0; 4], 1.0, mut b2, mut fb)
+    assert fb.quads.len() == 2u64
+    assert fb.quads[0u64].kind == QUAD_RECT
+    assert f16x4_f32(fb.quads[0u64].shadow) == [10.0f32, 0.0, 0.0, 0.5]
+    assert fb.quads[1u64].kind == QUAD_GRADIENT
+}
+
+test "glass surfaces emit a companion clear-fill shadow quad and match flat shadow reach" {
+    let at = ui.Rect.new(10.0, 20.0, 80.0, 40.0)
+    let clip = ui.Rect.new(0.0, 0.0, 200.0, 200.0)
+    let clip_r = [6.0f32, 6.0, 6.0, 6.0]
+    let rim = ui.GlassRim { width: 1.0, sheen: 0.5, corner: 0.25, wash: 0.125 }
+    let flat_st = ui.Style { shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.5 }
+    let surf_st = ui.Style {
+        glass: .Surface
+        glass_rim: .Some(rim)
+        bg: .Some(ui.Color { r: 0.25, g: 0.5, b: 0.75, a: 0.5 })
+        corners: .Squircle
+        radii: .Some(ui.CornerRadii.new(8.0, 12.0, 16.0, 20.0))
+        overlay: true
+        frost: 0.75
+        ..flat_st
+    }
+    let pill_st = ui.Style { glass: .Pill, radius: 16.0, shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 2.0 }
+    let rim_only_st = ui.Style { glass_rim: .Some(rim), ..flat_st }
+    let grad = ui.Gradient { from: ui.Color.clear(), to: ui.Color.clear() }
+    let grad_glass_st = ui.Style { glass: .Surface, gradient: .Some(grad), ..flat_st }
+    let vib_glass_st = ui.Style { glass: .Surface, vibrancy: true, ..flat_st }
+    let no_blur_st = ui.Style { glass: .Surface, shadow_blur: 0.0, shadow_alpha: 0.5 }
+    let tiny_blur_st = ui.Style { glass: .Surface, shadow_blur: 0.005, shadow_alpha: 0.5 }
+    let tiny_alpha_st = ui.Style { glass: .Surface, shadow_blur: 10.0, shadow_alpha: 0.01 }
+
+    // Predicate and surface_reach parity with flat rects.
+    let flat_r = surface_reach(flat_st, at, 0.5, .Off, .Present)
+    assert flat_r != at
+    assert needs_companion_shadow(surf_st, 1.0)
+    assert needs_companion_shadow(pill_st, 1.0)
+    assert needs_companion_shadow(rim_only_st, 1.0)
+    assert needs_companion_shadow(grad_glass_st, 1.0)
+    assert !needs_companion_shadow(flat_st, 1.0)
+    assert !needs_companion_shadow(vib_glass_st, 1.0)
+    assert !needs_companion_shadow(no_blur_st, 1.0)
+    assert !needs_companion_shadow(tiny_blur_st, 1.0)
+    assert needs_companion_shadow(tiny_alpha_st, 1.0)
+    assert !needs_companion_shadow(tiny_alpha_st, 0.05)
+    assert surface_reach(surf_st, at, 0.5, .Off, .Present) == flat_r
+    assert surface_reach(rim_only_st, at, 0.5, .Off, .Present) == flat_r
+    assert surface_reach(vib_glass_st, at, 1.0, .Off, .Present) == at
+    assert surface_reach(tiny_alpha_st, at, 0.05, .Off, .Present) == at
+
+    // Frosted overlay .Surface with squircle, asymmetric radii, rounded clip, and shadow-only band bump.
+    let shown = Shown.new(8u64)
+    shown.style.push(surf_st)
+    shown.style.push(pill_st)
+    shown.style.push(rim_only_st)
+    shown.style.push(grad_glass_st)
+    shown.style.push(vib_glass_st)
+    shown.style.push(no_blur_st)
+    shown.style.push(tiny_blur_st)
+    shown.style.push(tiny_alpha_st)
+
+    let fb = FrameBuffers.new()
+    let bands = DrawBands {}
+    let glyph_rc = ui.Rect.new(20.0, 70.0, 40.0, 12.0)
+    assert band_place_rect(mut bands, true, RANK_GLYPH, glyph_rc, clip) == 0u32
+    assert emit_surface(shown, .Dark, 0u64, false, false, at, clip, clip_r, 0.5, mut bands, mut fb)
+    assert fb.quads.len() == 2u64
+    let sq = fb.quads[0u64]
+    let gq = fb.quads[1u64]
+    assert sq.kind == QUAD_RECT
+    assert gq.kind == QUAD_GLASS
+    assert f16x4_f32(sq.fill) == [0.0f32, 0.0, 0.0, 0.0]
+    assert f16x4_f32(sq.second_ink) == [0.0f32, 0.0, 0.0, 0.0]
+    assert f16x4_f32(sq.border)[0u64] == 0.0
+    assert f16x4_f32(sq.shadow) == [14.0f32, 4.0, 0.0, 0.25]
+    assert f16x4_f32(gq.shadow) == [0.5f32, 0.25, 0.0625, 0.0]
+    assert f16x4_f32(sq.radii) == [8.0f32, 12.0, 16.0, 20.0]
+    assert f16x4_f32(gq.radii) == [8.0f32, 12.0, 16.0, 20.0]
+    assert (sq.flags & QUAD_FROST) == 0u32
+    assert (gq.flags & QUAD_FROST) == QUAD_FROST
+    assert (sq.flags | QUAD_FROST) == gq.flags
+    assert (sq.flags & QUAD_SQUIRCLE) == QUAD_SQUIRCLE
+    assert (sq.flags & QUAD_OVERLAY) == QUAD_OVERLAY
+    assert (sq.flags & QUAD_CLIP_INDEX) == QUAD_CLIP_INDEX
+    assert ((sq.flags & QUAD_OVERLAY_BAND_MASK) >> QUAD_OVERLAY_BAND_SHIFT) == 1u32
+    assert fb.clips.len() == 1u64
+
+    // .Pill clamps shadow_alpha > 1.0 before scaling by alpha and emits [QUAD_RECT, QUAD_GLASS_PILL].
+    fb.quads.clear()
+    let b_pill = DrawBands {}
+    assert emit_surface(shown, .Dark, 1u64, false, false, at, clip, [0.0; 4], 0.5, mut b_pill, mut fb)
+    assert fb.quads.len() == 2u64
+    assert fb.quads[0u64].kind == QUAD_RECT
+    assert f16x4_f32(fb.quads[0u64].shadow) == [12.0f32, 4.0, 0.0, 0.5]
+    assert fb.quads[1u64].kind == QUAD_GLASS_PILL
+
+    // Flat glass with glass_rim: .Some(_) also emits a companion shadow, even when body is just off-clip.
+    fb.quads.clear()
+    let b_rim = DrawBands {}
+    let off = ui.Rect.new(0.0, -10.0, 80.0, 8.0)
+    assert emit_surface(shown, .Dark, 2u64, false, false, off, clip, [0.0; 4], 1.0, mut b_rim, mut fb)
+    assert fb.quads.len() == 2u64
+    assert fb.quads[0u64].kind == QUAD_RECT
+    assert f16x4_f32(fb.quads[0u64].shadow) == [14.0f32, 4.0, 0.0, 0.5]
+    assert fb.quads[1u64].kind == QUAD_GLASS
+    assert f16x4_f32(fb.quads[1u64].shadow) == [0.5f32, 0.25, 0.125, 0.0]
+
+    // Gradient + glass emits a single companion shadow quad, not two.
+    fb.quads.clear()
+    let b_gg = DrawBands {}
+    assert emit_surface(shown, .Dark, 3u64, false, false, at, clip, [0.0; 4], 1.0, mut b_gg, mut fb)
+    assert fb.quads.len() == 2u64
+    assert fb.quads[0u64].kind == QUAD_RECT && fb.quads[1u64].kind == QUAD_GRADIENT
+
+    // Vibrancy takes precedence and emits no companion shadow.
+    fb.quads.clear()
+    let b_vib = DrawBands {}
+    assert emit_surface(shown, .Dark, 4u64, false, false, at, clip, [0.0; 4], 1.0, mut b_vib, mut fb)
+    assert fb.quads.len() == 1u64 && fb.quads[0u64].kind == QUAD_VIBRANCY
+
+    // Zero, sub-threshold, and faded-out shadows emit only the glass quad.
+    for (ix, a) in [(5u64, 1.0f32), (6u64, 1.0f32), (7u64, 0.05f32), (0u64, 0.0f32)] {
+        fb.quads.clear()
+        let b_sub = DrawBands {}
+        assert emit_surface(shown, .Dark, ix, false, false, at, clip, [0.0; 4], a, mut b_sub, mut fb)
+        assert fb.quads.len() == 1u64 && fb.quads[0u64].kind == QUAD_GLASS
+    }
+}
+
+@derive(Copy)
+priv struct GlassShadowBatchApp {}
+
+priv fn glass_shadow_batch_draw(_s: GlassShadowBatchApp, mut v: ui.View<u64>) {
+    let root_st = v.style(ui.Style { clip_children: true, radius: 10.0 })
+    let surf_st = v.style(ui.Style { glass: .Surface, radius: 6.0, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.5 })
+    let pill_st = v.style(ui.Style { glass: .Pill, radius: 8.0, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.5 })
+    let rim_st = v.style(ui.Style { glass_rim: .Some(ui.GlassRim {}), radius: 6.0, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.5 })
+    v.col("root", ui.Box { style: root_st, w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 500.0 }, gap: 2.0 }, |mut v| {
+        for i in 0u64..24u64 {
+            let st = if i % 3u64 == 0u64 { surf_st } else if i % 3u64 == 1u64 { pill_st } else { rim_st }
+            v.col_ix(i, ui.Box { style: st, w: .Fixed { pt: 80.0 }, h: .Fixed { pt: 16.0 } }, |mut _v| {})
+        }
+    })
+}
+
+test "FrameBuffers.ensure_for reserves glass companion shadow quads so encode_gpu stays allocation-free" {
+    let w = ui.Scene.open<u64>(32, 200.0, 600.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(GlassShadowBatchApp {}, mut sh, ui.OutlineText {}, glass_shadow_batch_draw)
+    let fb = FrameBuffers.empty()
+    fb.ensure_for(w.slab.v.decl, w.slab.shown)
+    let before = std.perf.heap_allocs()
+    for _i in 0..4 {
+        encode_gpu(w.slab.v.decl, w.slab.shown, .Dark, mut fb)
+        assert fb.quads.len() == 48u64
+        assert fb.clips.len() == 1u64
+    }
+    assert std.perf.heap_allocs() == before
 }
 

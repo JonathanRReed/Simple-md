@@ -1,0 +1,288 @@
+/// UAX #29 extended grapheme-cluster parity (`ui.next_utf8_cluster` vs `std.text.next_grapheme`),
+/// malformed UTF-8 resilience, zero-allocation budget, and end-to-end `View.field` Indic/Khmer/ZWJ
+/// caret & Backspace/Delete behavior.
+namespace ui.grapheme_cluster_tests
+
+priv fn assert_parity(s: str) needs { std.test.Asserts } {
+    let view: [u8] = s
+    let a0 = std.perf.heap_allocs()
+    let at: u64 = 0u64
+    while at < s.len {
+        let want = std.text.next_grapheme(s, at)
+        let got = ui.next_utf8_cluster(view, at, s.len)
+        assert got == want
+        at = want
+    }
+    assert ui.next_utf8_cluster(view, s.len, s.len) == s.len
+    assert std.perf.heap_allocs() == a0
+}
+
+/// Forces `txa_next_cluster` onto its > 23-byte slow path (via a 24-byte `a` + 12 combining marks
+/// prefix or a 25-byte family prefix) so `txa_gc` and `txa_joins` are differentially verified
+/// against `std.text.next_grapheme` across every UAX #29 class.
+priv fn assert_slow_path_parity(suffix: str) needs { std.test.Asserts } {
+    // Prefix: 1 + 12*2 = 25 bytes (single cluster of 'a' + 12 combining marks, > 23B SSO window).
+    let long_comb = "a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}\u{0308}\u{0309}\u{030A}\u{030B}\u{030C}"
+    assert_parity("${long_comb}${suffix}")
+    // Prefix ending in Devanagari Consonant + Virama after 24 bytes of combining marks: forces
+    // GB9c InCB=Consonant / InCB=Extend / InCB=Linker through the slow path.
+    let long_indic = "\u{0915}\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}\u{0308}\u{0309}\u{030A}\u{030B}\u{094D}"
+    assert_parity("${long_indic}${suffix}")
+}
+
+test "ui.next_utf8_cluster matches std.text.next_grapheme with 0 heap allocs across Indic, Khmer, Emoji, Hangul, and >23B clusters" {
+    for s in [
+        // Devanagari spacing marks (SpacingMark class 10)
+        "\u{0915}\u{093E}", // का
+        "\u{0915}\u{093F}", // कि
+        "\u{0915}\u{0940}", // की
+        "\u{0915}\u{094B}", // को
+        "\u{0915}\u{094C}", // कौ
+        "\u{0915}\u{0902}", // कं
+        "\u{0915}\u{0903}", // कः
+        // Devanagari GB9c Indic conjuncts (Consonant + Linker + Consonant, plus InCB=Extend/ZWJ)
+        "\u{0915}\u{094D}\u{0937}",                                 // क्ष
+        "\u{0915}\u{094D}\u{0930}",                                 // क्र
+        "\u{0938}\u{094D}\u{0924}\u{094D}\u{0930}\u{0940}",         // स्त्री
+        "\u{0915}\u{093C}\u{094D}\u{0937}",                         // क़्ष (Nukta before Virama)
+        "\u{0915}\u{094D}\u{093C}\u{0937}",                         // क़्ष (Nukta after Virama)
+        "\u{0915}\u{094D}\u{200D}\u{0937}",                         // क्‍ष (ZWJ after Virama)
+        // Khmer spacing marks & coeng (U+17D2) conjuncts
+        "\u{1780}\u{17B6}",                         // កា
+        "\u{1780}\u{17C2}",                         // កែ
+        "\u{1780}\u{17D2}\u{1780}",                 // ក្ក
+        "\u{1781}\u{17D2}\u{1789}\u{17BB}\u{17C6}", // ខ្ញុំ
+    ] {
+        assert_parity(s)
+        let n = s.len()
+        std.test.assert_msg(ui.next_utf8_cluster(s, 0u64, n) == n, "single cluster: $s")
+    }
+
+    // Other Indic & SE Asian scripts (Bengali, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Thai, Myanmar)
+    for s in [
+        "\u{0995}\u{09BE}", "\u{0995}\u{09CD}\u{09B7}",
+        "\u{0A95}\u{0ABE}", "\u{0A95}\u{0ACD}\u{0AB7}",
+        "\u{0B15}\u{0B3E}", "\u{0B15}\u{0B4D}\u{0B37}",
+        "\u{0B95}\u{0BBE}", "\u{0B95}\u{0BCA}", "\u{0BA8}\u{0BCD}\u{0BA4}",
+        "\u{0C15}\u{0C3E}", "\u{0C15}\u{0C4D}\u{0C37}",
+        "\u{0C95}\u{0CBE}", "\u{0C95}\u{0CCD}\u{0CB7}",
+        "\u{0D15}\u{0D3E}", "\u{0D15}\u{0D4D}\u{0D37}",
+        "\u{0E01}\u{0E33}", "\u{0E01}\u{0E31}\u{0E49}",
+        "\u{1000}\u{102C}", "\u{1000}\u{1039}\u{1000}",
+        // Emoji ZWJ (25B family & 28B tag flag > 23B SSO), flags, skin tone, Hangul, CRLF, Prepend
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}",
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}x",
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}!",
+        "\u{1F1E9}\u{1F1EA}\u{1F1FA}\u{1F1F8}",
+        "\u{1F1FA}\u{1F1F3}\u{1F1E6}",
+        "\u{1F44D}\u{1F3FD}",
+        "e\u{0301}",
+        "a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}\u{0308}\u{0309}\u{030A}\u{030B}\u{030C}z",
+        "\u{0938}\u{094D}\u{0924}\u{094D}\u{0930}\u{0940}\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}z",
+        "\u{1100}\u{1161}\u{11A8}",
+        "\u{AC00}\u{11A8}",
+        "\u{1100}\u{1100}\u{1161}\u{1161}\u{11A8}\u{11A8}",
+        "\r\n",
+        "\r\u{0301}",
+        "\n\u{0301}",
+        "\u{200B}a",
+        "\u{0600}\u{200B}",
+        "\u{0600}a",
+        "\u{0600}\u{0915}\u{093E}",
+        "a\u{0915}\u{093E}\u{0915}\u{094D}\u{0937}\u{1780}\u{17B6}\u{1780}\u{17D2}\u{1780}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}\u{1F1E9}\u{1F1EA}\r\nZ",
+    ] { assert_parity(s) }
+
+    // Exercise the > 23B slow path across every UAX #29 class (SpacingMark, Linker, Extend,
+    // Consonant, Control, Prepend, ZWJ, ExtPict, Hangul, RI, CRLF).
+    let slow_suffixes: Vec<str> = [
+        "\u{093E}x",                 // SpacingMark
+        "\u{0937}x",                 // InCB=Consonant
+        "\u{093C}\u{0937}x",         // InCB=Extend + Consonant
+        "\u{200D}\u{0937}x",         // ZWJ + Consonant
+        "\u{094D}\u{0937}\u{093E}x", // Linker + Consonant + SpacingMark
+        "\u{17D2}\u{1780}\u{17B6}x", // Khmer Coeng + Consonant + SpacingMark
+        "\u{200B}x",                 // Control
+        "\u{0600}x",                 // Prepend
+        "\u{200D}\u{1F468}x",        // ZWJ + ExtPict
+        "\u{1100}\u{1161}\u{11A8}x", // Hangul
+        "\u{1F1E9}\u{1F1EA}x",       // RI
+        "\r\nx",                     // CRLF
+    ]
+    for suf in slow_suffixes { assert_slow_path_parity(suf) }
+}
+
+test "ui.next_utf8_cluster matches std.text.next_grapheme across full Devanagari and Khmer Unicode blocks" {
+    // Every code point in Devanagari (U+0900..=U+097F) and Khmer (U+1780..=U+17FF), tested both
+    // after a consonant (catching all SpacingMark/Extend/Linker scalars) and after consonant+virama
+    // (catching all InCB=Consonant/InCB=Extend scalars), plus > 23B slow path.
+    let checked: u64 = 0u64
+    for (lo, hi) in [(0x0900u32, 0x097Fu32), (0x1780u32, 0x17FFu32)] {
+        for cp in lo..=hi {
+            let ch = std.text.from_scalar(cp)
+            assert_parity("\u{0915}${ch}\u{0915}")
+            assert_parity("\u{0915}\u{094D}${ch}\u{0915}")
+            assert_parity("\u{1780}\u{17D2}${ch}\u{1780}")
+            checked += 1u64
+        }
+    }
+    assert checked == 256u64
+    // Slow-path parity over Devanagari vowel signs & virama (U+093A..=U+094F) and Khmer signs (U+17B6..=U+17D3).
+    let slow_checked: u64 = 0u64
+    for (lo, hi, tail) in [(0x093Au32, 0x094Fu32, "\u{0915}"), (0x17B6u32, 0x17D3u32, "\u{1780}")] {
+        for cp in lo..=hi {
+            assert_slow_path_parity("${std.text.from_scalar(cp)}${tail}")
+            slow_checked += 1u64
+        }
+    }
+    assert slow_checked == 52u64
+}
+
+test "ui.next_utf8_cluster handles malformed UTF-8 monotonically with 0 heap allocs" {
+    // Valid "का" (6B) followed by invalid 0xFF, stray continuation 0x80, overlong E0 80 80, surrogate ED A0 80, truncated F0 9F 91
+    let bad: Vec<u8> = [
+        0xE0u8, 0xA4u8, 0x95u8, 0xE0u8, 0xA4u8, 0xBEu8,
+        0xFFu8, 0x80u8,
+        0xE0u8, 0x80u8, 0x80u8,
+        0xEDu8, 0xA0u8, 0x80u8,
+        0xF0u8, 0x9Fu8, 0x91u8,
+    ]
+    let view: [u8] = bad.view_of()
+    let a0 = std.perf.heap_allocs()
+    // Leading valid Devanagari cluster stays whole even when followed by invalid bytes.
+    assert ui.next_utf8_cluster(view, 0u64, view.len) == 6u64
+    let at: u64 = 6u64
+    while at < view.len {
+        let next = ui.next_utf8_cluster(view, at, view.len)
+        assert next > at && next <= view.len
+        at = next
+    }
+    assert at == view.len
+    assert std.perf.heap_allocs() == a0
+}
+
+// ---- End-to-end declarative View.field Backspace / Left / Right / Shift+Left / Delete ----
+
+priv fn indic_field_draw(field: ui.TextField, mut v: ui.View<ui.FieldChange>) {
+    v.col("root", ui.Box {}, { mut v =>
+        let id = v.scope_id().child("f")
+        let bg = ui.Theme.dark().bg
+        let st = v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), focus_for: id, bg: .Some(bg) })
+        v.text_field("f", "Text", field, ui.FieldSpec { style: st }, { move c => c })
+    })
+}
+
+priv fn indic_field_on(
+    mut field: ui.TextField, move change: ui.FieldChange, move cmds: ui.Cmds<ui.FieldChange>,
+) -> ui.Cmds<ui.FieldChange> {
+    let _ = field.apply_change(change)
+    cmds
+}
+
+priv fn open_indic_field(
+    text: str, caret: u64, width: f32,
+) -> (ui.TextField, ui.Scene<ui.FieldChange>, ui.Window) {
+    let app = ui.TextField {}
+    app.set(text)
+    if caret != text.len() { app.select(caret, caret) }
+    let w = ui.Scene.open<ui.FieldChange>(64, width, 60.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, indic_field_draw)
+    let id = ui.key("root").child("f")
+    w.input_with(mut app, ui.Input.Focus { id }, indic_field_draw, indic_field_on)
+    (app, w, sh)
+}
+
+priv fn press_indic_key(mut w: ui.Scene<ui.FieldChange>, mut app: ui.TextField, key: ui.KeyIn) {
+    w.input_with(mut app, ui.Input.Key { key }, indic_field_draw, indic_field_on)
+}
+
+priv fn indic_caret_at(w: ui.Scene<ui.FieldChange>, field: ui.Id) -> u32 {
+    (w.eph.caret ?? ui.engine.Caret { field, at: 999u32 }).at
+}
+
+priv fn run_single_cluster_edit_checks(cluster: str) needs { std.test.Asserts } {
+    let field = ui.key("root").child("f")
+    let end_u32 = cluster.len().to_u32()
+    // 1. 0 -> Right -> Backspace; 2. end -> Left -> Delete (both treat the cluster atomically).
+    for (start, step_key, after, del_key) in [
+        (0u64, ui.KeyIn.Right, end_u32, ui.KeyIn.Backspace),
+        (cluster.len(), ui.KeyIn.Left, 0u32, ui.KeyIn.Delete),
+    ] {
+        let (app, w, _) = open_indic_field(cluster, start, 240.0)
+        std.test.assert_msg(indic_caret_at(w, field) == start.to_u32(), "start: $cluster")
+        press_indic_key(mut w, mut app, step_key)
+        std.test.assert_msg(indic_caret_at(w, field) == after, "step: $cluster")
+        press_indic_key(mut w, mut app, del_key)
+        std.test.assert_msg(app.value == "", "deleted: $cluster")
+        std.test.assert_msg(indic_caret_at(w, field) == 0u32, "after delete: $cluster")
+    }
+    // 3. Caret at end -> Shift+Left selects entire cluster -> Backspace deletes it.
+    let (app3, w3, _) = open_indic_field(cluster, cluster.len(), 240.0)
+    let shift_left = ui.Input.Key { key: ui.KeyIn.Left, mods: ui.Mods { shift: true } }
+    w3.input_with(mut app3, shift_left, indic_field_draw, indic_field_on)
+    let want_sel = ui.engine.Selection { field, anchor: end_u32, head: 0u32 }
+    std.test.assert_msg(w3.eph.selection == .Some(want_sel), "select: $cluster")
+    press_indic_key(mut w3, mut app3, ui.KeyIn.Backspace)
+    std.test.assert_msg(app3.value == "", "shift-deleted: $cluster")
+    std.test.assert_msg(indic_caret_at(w3, field) == 0u32, "after shift-delete: $cluster")
+}
+
+test "View.field Backspace, Delete, Left, Right, and Shift+Left treat Devanagari, Khmer, and ZWJ emoji clusters atomically" {
+    run_single_cluster_edit_checks("\u{0915}\u{093E}")                                         // का
+    run_single_cluster_edit_checks("\u{0915}\u{094D}\u{0937}")                                 // क्ष
+    run_single_cluster_edit_checks("\u{1780}\u{17B6}")                                         // កា
+    run_single_cluster_edit_checks("\u{1780}\u{17D2}\u{1780}")                                 // ក្ក
+    run_single_cluster_edit_checks("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}") // 👨‍👩‍👧‍👦
+
+    // Multi-cluster field: step left/right with 0 warm heap allocs, then Backspace all 5 clusters cleanly.
+    let field = ui.key("root").child("f")
+    let head = "\u{0915}\u{093E}\u{0915}\u{094D}\u{0937}\u{1780}\u{17B6}\u{1780}\u{17D2}\u{1780}"
+    let all = "${head}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
+    let (app, w, sh) = open_indic_field(all, all.len(), 320.0)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, indic_field_draw)
+
+    let sweeps = [
+        (ui.KeyIn.Left, [30u32, 21u32, 15u32, 6u32, 0u32]),
+        (ui.KeyIn.Right, [6u32, 15u32, 21u32, 30u32, 55u32]),
+    ]
+    let a0 = std.perf.heap_allocs()
+    for (key, stops) in sweeps {
+        for exp in stops {
+            press_indic_key(mut w, mut app, key)
+            assert indic_caret_at(w, field) == exp
+        }
+    }
+    assert std.perf.heap_allocs() == a0
+
+    for want in [
+        head,
+        "\u{0915}\u{093E}\u{0915}\u{094D}\u{0937}\u{1780}\u{17B6}",
+        "\u{0915}\u{093E}\u{0915}\u{094D}\u{0937}",
+        "\u{0915}\u{093E}",
+        "",
+    ] {
+        press_indic_key(mut w, mut app, ui.KeyIn.Backspace)
+        std.test.assert_msg(app.value == want, "backspace want: $want")
+    }
+}
+
+test "HostText.wrap keeps Devanagari and Khmer spacing-mark and conjunct clusters whole with 0 heap allocs" {
+    provide { ui.WindowHost } {
+        let ht = ui.engine.HostText { handle: 0u64, fallback_adv: 8.0 }
+        let font = ui.Font.body()
+        // "का" (2 scalars = 16pt) + "क्ष" (3 scalars = 24pt) + "ក្ក" (3 scalars = 24pt)
+        let ka = std.slice.to_vec<u8>("\u{0915}\u{093E}")
+        let ksa = std.slice.to_vec<u8>("\u{0915}\u{094D}\u{0937}")
+        let khm = std.slice.to_vec<u8>("\u{1780}\u{17D2}\u{1780}")
+        let a0 = std.perf.heap_allocs()
+        // Narrow limit (8.0) cannot split a single grapheme cluster into multiple lines.
+        let r_ka = ht.wrap(font, ka, 0u32, ka.len().to_u32(), 8.0)
+        let r_ksa = ht.wrap(font, ksa, 0u32, ksa.len().to_u32(), 8.0)
+        let r_khm = ht.wrap(font, khm, 0u32, khm.len().to_u32(), 8.0)
+        assert r_ka.w == 16.0 && r_ka.h == 16.0
+        assert r_ksa.w == 24.0 && r_ksa.h == 16.0
+        assert r_khm.w == 24.0 && r_khm.h == 16.0
+        assert std.perf.heap_allocs() == a0
+    }
+}

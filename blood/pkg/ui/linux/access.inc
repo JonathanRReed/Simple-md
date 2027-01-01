@@ -367,7 +367,8 @@ uint64_t blood_ui_a11y_update(uint64_t host, const A11yNode *nodes, uint64_t cou
         ATK_ROLE_PANEL,     ATK_ROLE_TABLE,     ATK_ROLE_SCROLL_PANE, ATK_ROLE_LIST,
         ATK_ROLE_LIST_ITEM, ATK_ROLE_HEADING,   ATK_ROLE_LABEL,       ATK_ROLE_PUSH_BUTTON,
         ATK_ROLE_ENTRY,     ATK_ROLE_CHECK_BOX, ATK_ROLE_DIALOG,      ATK_ROLE_EMBEDDED,
-        ATK_ROLE_LINK,      ATK_ROLE_IMAGE,     ATK_ROLE_TABLE,       ATK_ROLE_TABLE_CELL};
+        ATK_ROLE_RADIO_BUTTON, ATK_ROLE_IMAGE,  ATK_ROLE_TABLE,       ATK_ROLE_TABLE_CELL,
+        ATK_ROLE_LINK};
     AtkObject *parent = gtk_widget_get_accessible(s->x.area);
     GPtrArray *items = ((NoteAccessible *)parent)->items;
     GString *words = ((NoteAccessible *)parent)->words;
