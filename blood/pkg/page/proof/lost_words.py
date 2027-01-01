@@ -345,6 +345,18 @@ def audit(job, binary):
     return rows
 
 
+def over(counts, limits):
+    """Kinds lost on more pages than allowed. A kind without a limit may not be lost at all. The pages must be the same."""
+    allowed = {(split, kind): int(n) for split, kind, n in map(str.split, limits.splitlines())}
+    splits = {split for split, kind in allowed}
+    worse = [f"{split}: {counts[split, 'pages']} pages, expected {allowed[split, 'pages']}"
+             for split in sorted(splits) if counts[split, "pages"] != allowed[split, "pages"]]
+    for (split, kind), n in sorted(counts.items()):
+        if split in splits and kind not in ("pages", "extra") and n > allowed.get((split, kind), 0):
+            worse.append(f"{split} {kind}: {n} pages, at most {allowed.get((split, kind), 0)}")
+    return worse
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("binary", type=Path)
@@ -352,6 +364,7 @@ def main():
     ap.add_argument("held", type=Path)
     ap.add_argument("output", type=Path)
     ap.add_argument("-j", type=int, default=4)
+    ap.add_argument("--limits", type=Path, help="lost_words.limits: no kind may be lost on more pages than there")
     args = ap.parse_args()
     jobs = list(pages([args.open.resolve(), args.held.resolve()]))
     counts = Counter()
@@ -377,6 +390,8 @@ def main():
         print(*k, n)
     if any(direction == "error" for split, direction in counts):
         raise SystemExit("Incomplete scan. See error rows.")
+    if args.limits and (worse := over(counts, args.limits.read_text())):
+        raise SystemExit("\n".join(worse))
 
 
 if __name__ == "__main__":

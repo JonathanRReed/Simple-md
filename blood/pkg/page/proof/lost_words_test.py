@@ -1,7 +1,8 @@
 """Run here with python -m unittest lost_words_test (requires lxml)."""
+from collections import Counter
 import unittest
 
-from lost_words import check
+from lost_words import check, over
 
 
 class LostWords(unittest.TestCase):
@@ -58,6 +59,15 @@ x
         src = '<File name="schema.yml"></File><Badge link="https://example.org/api"/>'
         lost, _ = check(src, '<article/>', mdx=False)
         self.assertCountEqual([w for _, _, w in lost], ["schema", "yml", "https://example.org/api"])
+
+    def test_limits(self):
+        limits = "open pages 10\nopen label 2\n"
+        def counts(**kw):
+            return Counter({("open", k): n for k, n in {"pages": 10, **kw}.items()})
+        self.assertEqual(over(counts(label=2, extra=9), limits), [])
+        self.assertEqual(over(counts(label=3), limits), ["open label: 3 pages, at most 2"])
+        self.assertEqual(over(counts(alt=1), limits), ["open alt: 1 pages, at most 0"])
+        self.assertEqual(over(counts(pages=9), limits), ["open: 9 pages, expected 10"])
 
 
 if __name__ == "__main__":
