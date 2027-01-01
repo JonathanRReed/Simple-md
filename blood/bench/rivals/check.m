@@ -20,12 +20,21 @@ static CMSampleBufferRef sample(NSString *text, SCFrameStatus status) {
     CGContextSetGrayFillColor(c, 1, 1);
     CGContextFillRect(c, CGRectMake(0, 0, 960, 540));
     CGContextSetGrayFillColor(c, 0, 1);
-    CGContextSetTextPosition(c, 36, 455);
+
     id font = CFBridgingRelease(CTFontCreateWithName(CFSTR("Helvetica"), 32, NULL));
-    NSAttributedString *line = [[NSAttributedString alloc] initWithString:text attributes:@{(id)kCTFontAttributeName:font}];
-    CTLineRef title = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)line);
-    CTLineDraw(title, c);
-    CFRelease(title);
+    int y = 455;
+    for (NSString *row in [text componentsSeparatedByString:@"\n"]) {
+        int x = 36;
+        for (NSString *part in [row componentsSeparatedByString:@"|"]) {
+            CGContextSetTextPosition(c, x, y);
+            NSAttributedString *line = [[NSAttributedString alloc] initWithString:part attributes:@{(id)kCTFontAttributeName:font}];
+            CTLineRef title = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)line);
+            CTLineDraw(title, c);
+            CFRelease(title);
+            x += 500;
+        }
+        y -= 60;
+    }
     CGContextRelease(c);
     CVPixelBufferUnlockBaseAddress(pixel, 0);
     CMVideoFormatDescriptionRef format;
@@ -44,13 +53,13 @@ static CMSampleBufferRef sample(NSString *text, SCFrameStatus status) {
 @property int reads;
 @end
 @implementation CountedPictures
-- (BOOL)read:(NSUInteger)i { self.reads++; return [super read:i]; }
+- (NSUInteger)read:(NSUInteger)i { self.reads++; return [super read:i]; }
 @end
 
 static void checkPictures(NSString *body) {
     NSString *heading = [[standinText(@"text", body) componentsSeparatedByString:@"\n"] firstObject];
     CMSampleBufferRef empty = sample(standinText(@"never", body), SCFrameStatusComplete);
-    CMSampleBufferRef shown = sample(heading, SCFrameStatusComplete);
+    CMSampleBufferRef shown = sample([heading stringByAppendingString:@"\nA flower grows near the bank."], SCFrameStatusComplete);
     CMSampleBufferRef idle = sample(heading, SCFrameStatusIdle);
     CountedPictures *p = [CountedPictures new];
     out = [NSMutableDictionary new];
@@ -70,6 +79,8 @@ static void checkPictures(NSString *body) {
     assert(saved.pixelsWide == 800 && saved.pixelsHigh == 450);
     assert([NSFileManager.defaultManager removeItemAtPath:lastPath error:nil]);
     lastPath = nil;
+    assert([out[@"heading_count"] intValue] == 1);
+    assert([out[@"previous_picture_ms"] doubleValue] == round(p.frames[12].stamp-t0));
     assert(found == p.frames[13].stamp && p.reads <= 6);
     assert([out[@"word_ms"] doubleValue] == round(found - t0));
     assert([out[@"word_step_ms"] doubleValue] == round(found - p.frames[12].stamp));
@@ -78,6 +89,7 @@ static void checkPictures(NSString *body) {
     WordPicture *first = p.frames[13], *prior = p.frames[12];
     p.frames = [NSMutableArray arrayWithObject:first];
     assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == round(found - t0));
+    assert(out[@"previous_picture_ms"] == NSNull.null);
     // Two widely spaced pictures must not be reported at the requested rate.
     prior.stamp = found - 170;
     [p.frames insertObject:prior atIndex:0];
@@ -194,6 +206,17 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(config.arguments.count == 2 && [config.arguments[0] isEqual:@"-ApplePersistenceIgnoreState"]);
     assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
     checkPictures(contents(argv[1]));
+    for (NSString *text in @[@"Sunflower", @"note.md > Sunflower by the water\nSome other text",
+                             @"Sunflower by the water|Sunflower by the water\nA flower grows near the bank.|A flower grows near the bank."]) {
+        Pictures *pictures = [Pictures new];
+        CMSampleBufferRef frame = sample(text, SCFrameStatusComplete);
+        [pictures save:frame];
+        CFRelease(frame);
+        out = [NSMutableDictionary new];
+        BOOL split = [text containsString:@"|"];
+        assert((firstWord(pictures, t0) != 0) == split);
+        assert([out[@"heading_count"] intValue] == (split ? 2 : 0));
+    }
     checkTyping(contents(argv[2]));
     NSDictionary *base = @{@1: @10, @2: @5};
     assert(quietCPU(base, @{@1: @20, @2: @19}, 500));

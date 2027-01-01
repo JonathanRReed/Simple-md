@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-mkdir -p ../../build/tmp
-tmp=$(mktemp -d ../../build/tmp/standin.XXXXXXXX)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/standin.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 clang -fsyntax-only -fobjc-arc standin.m moving.m
 clang -fobjc-arc -mmacosx-version-min=15.0 -framework Cocoa -framework IOKit -framework CoreText -framework CoreMedia -framework CoreVideo -framework Vision -framework ScreenCaptureKit check.m -o "$tmp/check"

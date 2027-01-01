@@ -1,17 +1,21 @@
 // The stream owns the pixel buffers. Copy only the full-range brightness plane,
 // then release the buffer before the next picture. Vision runs after capture.
 @interface WordPicture : NSObject
-@property double stamp;
+@property double stamp, delivered;
 @property NSData *bytes;
 @end
 @implementation WordPicture
 @end
 
-enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 1600, MaxBytes = 128 * 1024 * 1024 };
+enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 3200, MaxBytes = 128 * 1024 * 1024 };
 
 @interface Pictures : NSObject <SCStreamOutput, SCStreamDelegate>
 @property NSMutableArray<WordPicture *> *frames;
 @property size_t width, height, stride, bytes;
+@property NSArray<NSValue *> *anchors;
+@property dispatch_semaphore_t warm;
+@property double switched;
+@property NSData *placeholder;
 @property (atomic) NSString *failure;
 @end
 
@@ -27,12 +31,25 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 1600, MaxBytes = 128 * 10
     if (type == SCStreamOutputTypeScreen) [self save:sample];
 }
 - (void)save:(CMSampleBufferRef)sample {
-    double stamp = now();
+    double delivered = now();
     @autoreleasepool {
         if (self.failure || !CMSampleBufferIsValid(sample)) return;
         NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
         NSNumber *status = info.firstObject[SCStreamFrameInfoStatus];
         if (!status || (status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted)) return;
+        double stamp = delivered;
+        if (_warm) {
+            NSNumber *ticks = info.firstObject[SCStreamFrameInfoDisplayTime];
+            mach_timebase_info_data_t tb;
+            mach_timebase_info(&tb);
+            stamp = ticks ? ticks.doubleValue * tb.numer / tb.denom / 1e6 :
+                CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))*1000;
+            if (!isfinite(stamp) || fabs(stamp-delivered) > 1000) {
+                self.failure = @"invalid picture time";
+                return;
+            }
+            if (_switched && stamp < _switched) return;
+        }
         CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
         if (!buffer) return;
         if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
@@ -52,8 +69,14 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 1600, MaxBytes = 128 * 10
                                                 length:stride*h freeWhenDone:NO];
             WordPicture *frame = [WordPicture new];
             frame.stamp = stamp;
+            frame.delivered = delivered;
             frame.bytes = [gray compressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
-            if ([frame.bytes isEqual:_frames.lastObject.bytes]) {
+            if (_warm && !_switched && frame.bytes) {
+                _placeholder = frame.bytes;
+                dispatch_semaphore_signal(_warm);
+            } else if (_placeholder && [frame.bytes isEqual:_placeholder]) {
+                // A delayed callback for the recorder's own window.
+            } else if ([frame.bytes isEqual:_frames.lastObject.bytes]) {
                 frame.bytes = _frames.lastObject.bytes;
                 [_frames addObject:frame];
             } else if (!frame.bytes) self.failure = @"picture compression failed";
@@ -80,12 +103,13 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 1600, MaxBytes = 128 * 10
         return frame;
     }
 }
-- (BOOL)read:(NSUInteger)i {
+- (NSUInteger)read:(NSUInteger)i {
     @autoreleasepool {
         CGImageRef frame = [self copyFrame:i];
-        BOOL found = recognize(frame);
+        NSArray *matches = headings(frame, NULL, _anchors);
+        if (i == _frames.count-1) _anchors = matches;
         CGImageRelease(frame);
-        return found;
+        return matches.count;
     }
 }
 - (void)saveLast:(NSString *)path {
@@ -117,15 +141,24 @@ static double firstWord(Pictures *pictures, double seen) {
     out[@"pictures"] = @(frames.count);
     out[@"first_picture_ms"] = @(round(frames.firstObject.stamp - t0));
     NSUInteger low = 0, high = frames.count - 1;
-    if (![pictures read:high]) return 0;
+    out[@"first_delivery_ms"] = @(frames.firstObject.delivered-frames.firstObject.stamp);
+    NSUInteger count = [pictures read:high];
+    if (!count) return 0;
     // The reader assumes the word stays visible. Skip identical pictures at either bound.
     while (low < high) {
         NSUInteger mid = low + (high - low) / 2;
         if (low && frames[mid].bytes == frames[low-1].bytes) low = mid + 1;
-        else if (frames[mid].bytes == frames[high].bytes || [pictures read:mid]) high = mid;
-        else low = mid + 1;
+        else if (frames[mid].bytes == frames[high].bytes) high = mid;
+        else {
+            NSUInteger matches = [pictures read:mid];
+            if (matches) { high = mid; count = matches; }
+            else low = mid + 1;
+        }
     }
     double stamp = frames[low].stamp;
+    out[@"previous_picture_ms"] = low ? @(round(frames[low-1].stamp-t0)) : NSNull.null;
+    out[@"heading_count"] = @(count);
+    out[@"word_delivery_ms"] = @(frames[low].delivered-stamp);
     out[@"word_ms"] = @(round(stamp - t0));
     out[@"word_step_ms"] = @(round(stamp - (low ? frames[low-1].stamp : seen)));
     return stamp;
