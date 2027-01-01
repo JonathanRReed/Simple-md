@@ -193,8 +193,19 @@ test "MDX reader follows the second template across lines and stops at its closi
     export_heading(" /* ` */ , b = `two\n# Inside\nend` // `")
 }
 
+test "MDX reader follows a template in an object, a list, a sum, a choice and an arrow" {
+    for start in ["{ a: ","{ a: 1, b: ","[","[1, ","'x' + ","on ? ","on ? 1 : ","() => "] {
+        let raw="export const a = $start`one\n# Inside\nend`\n\n# Heading"
+        let tree=parse(raw,Options.for_path("test.mdx"))
+        defer tree.close()
+        let heads=0u64
+        tree.tokens(0,tree.len) { t => if t.kind==HEADING { assert t.from==raw.len()-9; heads+=1 } }
+        assert heads==1
+    }
+}
+
 test "MDX incremental edits around unfinished exports equal a fresh parse" {
-    for tail in [", b = `open"," // `"," /* = `"," + ' = `"," + \" = `"] {
+    for tail in [", b = `open",", b = [`open"," + `open"," // `"," /* = `"," + ' = `"," + \" = `"] {
         let raw="export const a = `ok`$tail\n# Heading\n\nBody\n"
         let made=0u64
         let dice=new_dice(227)

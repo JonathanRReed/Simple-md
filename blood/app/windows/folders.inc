@@ -50,9 +50,14 @@ static wstring project(wstring dir, bool &astro) {
     PWSTR known = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &known))) account = drive_name(known);
     CoTaskMemFree(known);
+    // Either can lead through a junction, and so can the folder of the note.
+    const wstring homes[] = {home, account, directory(home), directory(account)};
     for (int i = 0; i < 32 && local(dir) && dir.size() > 3; ++i) {
         if (!limit.empty() && !is_under_ci(dir, limit)) break;
-        if ((!home.empty() && is_under_ci(home, dir)) || (!account.empty() && is_under_ci(account, dir))) break;
+        auto real = directory(dir);
+        if (std::any_of(std::begin(homes), std::end(homes), [&](const wstring &h) {
+                return !h.empty() && (is_under_ci(h, dir) || is_under_ci(h, real));
+            })) break;
         DWORD a = GetFileAttributesW(dir.c_str());
         if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) break;
         for (size_t j = 0; j < std::size(markers); ++j) {

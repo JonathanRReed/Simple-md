@@ -376,6 +376,43 @@ fn included(facts: Facts,at: u64) -> Option<Shown> {
     .Some(move out)
 }
 
+/// The file name or title in an option object such as {{ mark: [1], filename: 'a.ts' }}.
+/// Only a quoted value of the object itself counts. `i` moves behind a complete object.
+priv fn object_caption(info: str,mut i: u64) -> str {
+    let d=std.bytes.of_str(info)
+    let title=""
+    let at=i+2
+    while at<d.len() && d[at]!='}' {
+        let from=at
+        let colon=d.len()
+        let depth=0u64
+        while at<d.len() && (depth>0 || (d[at]!=',' && d[at]!='}')) {
+            let b=d[at]
+            if b==34 || b==39 || b==96 {
+                at+=1
+                while at<d.len() && d[at]!=b { at+=if d[at]==92 { 2 } else { 1 } }
+            } else if b=='{' || b=='[' || b=='(' { depth+=1 }
+            else if depth>0 && (b=='}' || b==']' || b==')') { depth-=1 }
+            else if b==':' && depth==0 && colon==d.len() { colon=at }
+            at+=1
+        }
+        if at>=d.len() { return "" }
+        if title=="" && colon<at {
+            let named=match info[from..colon].trim() {
+                "filename" | "fileName" | "file" | "title" | "'filename'" | "'fileName'" | "'file'" | "'title'" |
+                "\"filename\"" | "\"fileName\"" | "\"file\"" | "\"title\"" => true
+                _ => false
+            }
+            let value=info[colon+1..at].trim()
+            if named && (value.starts_with("'") || value.starts_with("\"")) { title=scalar(value.clone(),false) }
+        }
+        if d[at]==',' { at+=1 }
+    }
+    if at+1>=d.len() || d[at+1]!='}' { return "" }
+    i=at+2
+    title
+}
+
 /// Recognize presentation metadata without treating Shiki annotations,
 /// highlighted line ranges or a different option's quoted value as a name.
 fn fence_filename(info: str) -> str {
@@ -386,14 +423,14 @@ fn fence_filename(info: str) -> str {
         i+=1
     }
     let after=i
-    if after<d.len() && info[after..info.len()].trim().starts_with("{{") {
-        let title=example_caption(info,after)
+    while i<d.len() && d[i]<=32 { i+=1 }
+    if info[i..info.len()].starts_with("{{") {
+        let title=object_caption(info,mut i)
         if title!="" { return title }
     }
     let bare=""
     let filename=""
     let tab=""
-    let option=""
     while i<d.len() {
         while i<d.len() && d[i]<=32 { i+=1 }
         if i>=d.len() { break }
@@ -417,17 +454,7 @@ fn fence_filename(info: str) -> str {
                 if bare=="" && (key=="Terminal" || key=="Console" || key=="Shell" || key=="Output" || key=="CLI") {
                     bare=key.clone()
                 }
-                // An option object can name the file after other fields: {{ mark: [1], filename: 'a.ts', … }}.
-                let quote=key.byte(0)
-                if quote==34 || quote==39 {
-                    let end=std.bytes.find_byte(d,start+1,i,quote)
-                    let named=option=="filename:" || option=="fileName:" || option=="file:" || option=="title:"
-                    key=if named && end<i { info[start+1..end].clone() } else { "" }
-                } else {
-                    option=key.clone()
-                    if key.contains("'") || key.contains("\"") { key="" }
-                }
-                if bare=="" && key.contains(".") && !key.contains("{") && !key.contains(":") && !key.ends_with(".") {
+                if bare=="" && key.contains(".") && !key.contains("'") && !key.contains("\"") && !key.contains("{") && !key.contains(":") && !key.ends_with(".") {
                     bare=key.clone()
                 }
                 continue

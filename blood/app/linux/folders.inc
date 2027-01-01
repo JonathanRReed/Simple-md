@@ -49,16 +49,27 @@ static gboolean below(const char *path, const char *root) {
     size_t n = strlen(root);
     return !strncmp(path, root, n) && (!path[n] || path[n] == '/');
 }
+static gboolean leads_below(const char *path, const char *folder) {
+    if (!path || *path != '/') return FALSE;
+    if (below(path, folder)) return TRUE;
+    // The last folders may be missing. Then the nearest one that exists decides.
+    g_autofree char *known = g_strdup(path);
+    char real[PATH_MAX];
+    while (!realpath(known, real)) {
+        if (!known[1]) return FALSE;
+        char *parent = g_path_get_dirname(known);
+        g_free(known);
+        known = parent;
+    }
+    return below(real, folder);
+}
 // A marker in the home folder, or above it, must not grant a project root. HOME can be a
 // link, and a command can set a HOME other than the account's own folder.
 static gboolean holds_home(const char *folder) {
-    struct passwd *account = getpwuid(getuid());
-    const char *homes[] = {g_get_home_dir(), account ? account->pw_dir : NULL};
-    for (unsigned i = 0; i < G_N_ELEMENTS(homes); i++) {
-        char real[PATH_MAX];
-        if (homes[i] && (below(homes[i], folder) || (realpath(homes[i], real) && below(real, folder)))) return TRUE;
-    }
-    return FALSE;
+    struct passwd entry, *account = NULL;
+    char text[16384];
+    return leads_below(g_get_home_dir(), folder) ||
+           (!getpwuid_r(getuid(), &entry, text, sizeof text, &account) && account && leads_below(account->pw_dir, folder));
 }
 uint64_t sm_project(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
     if (!n || n >= PATH_MAX || *path != '/' || memchr(path, 0, n)) return 0;

@@ -205,7 +205,11 @@ static void collectNotes(int fd, NSString *folder, unsigned depth, unsigned *lef
 static BOOL nearbyRoot(NSString *path, NSString *home) {
     if (!path.isAbsolutePath || path.length < 2 || !home.isAbsolutePath) return NO;
     NSString *folder = [path.decomposedStringWithCanonicalMapping.lowercaseString stringByAppendingString:@"/"];
-    NSString *base = [home.stringByResolvingSymlinksInPath.decomposedStringWithCanonicalMapping.lowercaseString stringByAppendingString:@"/"];
+    // Foundation follows no link in a path whose end is missing. Then the nearest folder that exists leads there.
+    NSString *known = home;
+    while (known.length > 1 && access(known.fileSystemRepresentation,F_OK)) known = known.stringByDeletingLastPathComponent;
+    NSString *led = [known.stringByResolvingSymlinksInPath stringByAppendingPathComponent:[home substringFromIndex:known.length]];
+    NSString *base = [led.decomposedStringWithCanonicalMapping.lowercaseString stringByAppendingString:@"/"];
     return ![base hasPrefix:folder] && ![folder hasPrefix:[base stringByAppendingString:@"library/"]];
 }
 

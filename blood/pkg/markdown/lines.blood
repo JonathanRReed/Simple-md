@@ -267,7 +267,8 @@ priv fn in_template(mut p: Parser,d: [u8]) -> bool {
         else if b=='/' && i<end && d[i]=='*' { p.quote='*'; i+=1 }
         else if b>32 {
             if b==34 || b==39 || (b==96 && (p.template_start || another)) { p.quote=b }
-            p.template_start=b=='=' || b=='(' || b=='{'
+            p.template_start=b=='=' || b=='(' || b=='{' || b=='[' || b==':' || b==',' || b=='?' || b=='+' ||
+                (b=='>' && i>1 && d[i-2]=='=')
         }
     }
     if p.quote==34 || p.quote==39 { p.quote=0 }

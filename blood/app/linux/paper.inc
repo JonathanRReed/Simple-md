@@ -4,8 +4,8 @@
 #include <unicode/uloc.h>
 extern void smt_draw(cairo_t *, unsigned, unsigned, double, double);
 extern void smt_outline(cairo_t *, unsigned, unsigned, double, double);
-extern int smt_open_picture(const uint8_t *, size_t, float *);
-extern int smt_feed_picture(GdkPixbufLoader *, int, GByteArray *, const float *);
+extern int smt_open_picture(const uint8_t *, size_t, float *, size_t *);
+extern int smt_feed_picture(GdkPixbufLoader *, int, size_t, GByteArray *, const float *);
 
 uint64_t sm_language(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) {
     if (!n || n > 64 || memchr(raw, 0, n))
@@ -45,7 +45,8 @@ static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char *
     if (!(w > 0 && h > 0) || exceeded)
         return NULL;
     float size[2];
-    int fd = smt_open_picture(path, n, size);
+    size_t bytes;
+    int fd = smt_open_picture(path, n, size, &bytes);
     if (fd < 0)
         return NULL;
     struct stat st;
@@ -55,7 +56,7 @@ static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char *
     }
     g_autofree char *id = g_strdup_printf("%lu:%lu", st.st_dev, st.st_ino);
     if (pictures && !g_hash_table_contains(pictures, id)) {
-        if (!charge_image(st.st_size, false)) {
+        if (!charge_image(bytes, false)) {
             close(fd);
             return NULL;
         }
@@ -74,7 +75,7 @@ static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char *
     g_autoptr(GdkPixbufLoader) loader = gdk_pixbuf_loader_new();
     gdk_pixbuf_loader_set_size(loader, pw, ph);
     bool capture = original && !svg && (n<4 || memcmp(path,"web:",4));
-    int whole = smt_feed_picture(loader, fd, capture ? original : NULL, NULL);
+    int whole = smt_feed_picture(loader, fd, bytes, capture ? original : NULL, NULL);
     close(fd);
     if (!gdk_pixbuf_loader_close(loader, NULL) || !whole)
         return NULL;

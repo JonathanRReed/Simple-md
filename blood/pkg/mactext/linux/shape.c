@@ -424,7 +424,7 @@ void smt_draw(cairo_t *cr, unsigned id, unsigned line, double x, double y) {
 }
 #include "picture.inc"
 
-int smt_open_picture(const uint8_t *path, size_t n, float *size) { return picture(path, n, size); }
+int smt_open_picture(const uint8_t *path, size_t n, float *size, size_t *bytes) { return picture(path, n, size, bytes); }
 void smt_outline(cairo_t *cr, unsigned id, unsigned line, double x, double base) {
     PangoLayoutLine *l = line_at(id, line);
     if (!l) return;

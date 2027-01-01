@@ -26,23 +26,23 @@ with tempfile.TemporaryDirectory() as tmp:
         out = root/"out.html"
         out.unlink(missing_ok=True)
         env = dict(os.environ, HOME=str(home), SIMPLEMD_BLOOD_HOME=str(root/"profile"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
-        subprocess.run([sys.argv[1], "--headless-render", note, out, "--html"], env=env, check=True, timeout=15, capture_output=True)
+        subprocess.run([sys.argv[1], "--headless-render", note, out, "--html"], env=env, cwd=site, check=True, timeout=15, capture_output=True)
         return out.read_text()
 
     for note in (real/"notes/note.mdx", link/"notes/note.mdx"):
-        for home in (real, link, real/"notes"):
+        for home in (real, link, real/"notes", link/"missing"):
             page = render(note, home)
             assert "Own words." in page, page[-400:]
             assert "Words from above." not in page and "data:image/png" not in page, (note, home)
     # A project below the home folder still opens its own files.
-    for home in (real, link):
+    for home in (real, link, "."):
         page = render(site/"notes/note.mdx", home)
         assert "Words from above." in page and "data:image/png" in page, home
 
     # 8 MiB is the most for an SVG on every system. One byte less still opens.
     picture = '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="26"><rect width="30" height="26" fill="#a12233"/></svg>'
     (site/"notes/large.mdx").write_text("Own words.\n\n![large](large.svg)\n")
-    for size, shown in ((len(picture), True), (8*1024*1024, False)):
+    for size, shown in ((len(picture), True), (8*1024*1024 - 1, True), (8*1024*1024, False)):
         (site/"notes/large.svg").write_text(picture + " "*(size - len(picture)))
         assert ("data:image/" in render(site/"notes/large.mdx", real)) == shown, size
 print("Home folders, links to them and large pictures passed")
