@@ -123,7 +123,7 @@ def verdict(metric, ours, theirs, hz=None):
     return 'tie'
 
 
-def judge(data, view, app, kind, key):
+def complete_verdict(data, view, app, kind, key):
     stats = data['summary'].get(kind,{})
     own = stats.get(view,{})
     rival = stats.get(app,{})
@@ -132,12 +132,6 @@ def judge(data, view, app, kind, key):
     if key == 'word_ms':
         # The same adverse endpoints apply in both directions. A missing
         # interval cannot be replaced with an exact point estimate.
-        if app == 'vscode':
-            choices = ['vscode','vscode-source']
-            if any('earliest_ms' not in stats.get(a,{}) for a in choices):
-                return 'no result', 'both VS Code views required'
-            against = min(choices, key=lambda a: (center(stats[a]['earliest_ms']),stats[a]['earliest_ms']['min']))
-            rival = stats[against]
         left, right = own.get('latest_ms'),rival.get('earliest_ms')
     elif key in SIZES:
         def size(a):
@@ -196,6 +190,80 @@ def short(data, view, app):
     return f'we passed fewer source lines ({ours:g}, they {theirs:g})' if 5*ours < 4*theirs else ''
 
 
+def common_rounds(data, view, app, kind, key, mode):
+    """An incomplete comparison can establish a loss, never a win or tie."""
+    def samples(name,field):
+        result = {}
+        for r in data['runs']:
+            if (r['app']!=name or r['kind']!=kind or r['mode']!=mode or not r['round']
+                    or outcomes.ending(r) or r.get(field) is None):
+                continue
+            if mode=='memory' and not (r.get('memory_readable') and 'settled' in r
+                    and r.get('memory_check_ms',-1)>=r.get('memory_ms',0)):
+                continue
+            if mode=='scroll' and not outcomes.moved(r):
+                continue
+            result[r['round']] = r[field]
+        return result
+    ours = samples(view,'latest_ms' if mode=='word' else key)
+    theirs = samples(app,'earliest_ms' if mode=='word' else key)
+    shared = ours.keys() & theirs.keys()
+    if not shared:
+        return None
+    left,right = [spread([samples[i] for i in shared]) for samples in (ours,theirs)]
+    return dict(rounds=len(shared),ours=str(center(left)),theirs=str(center(right)),against=app,
+                loss=len(shared)>=3 and verdict(key,left,right)=='loss')
+
+
+def assess(data,view,app,kind,key):
+    mode = 'scroll' if key in SCROLL else METRICS.get(key)
+    choices = ('vscode','vscode-source') if app=='vscode' and mode else (app,)
+    comparisons = []
+    for rival in choices:
+        result,_ = complete_verdict(data,view,rival,kind,key)
+        reason, shared = '',None
+        if mode and data.get('rounds',10)==10:
+            reasons = []
+            for name in (view,rival):
+                why = (outcomes.reason(data,kind,mode,name) or data.get('left_out',{}).get(name)
+                       or data.get('missing',{}).get(kind,{}).get(name))
+                if why:
+                    reasons.append(f'{name} {why}')
+            if mode=='scroll':
+                if not data.get('scroll') or not data.get('calibrated'):
+                    reasons.append('recorder check failed')
+                elif not reasons and (why:=distance_reason(data,view,rival)):
+                    reasons.append(why)
+                elif result=='win' and (why:=short(data,view,rival)):
+                    reasons.append(why)
+            if reasons or result=='no result':
+                reason = ', '.join(reasons) or f'{rival} incomplete measurement evidence'
+                result = 'no result'
+                if reasons and (mode!='scroll' or data.get('calibrated') or
+                                any(outcomes.calibrated(r) for r in data.get('calibrations',[]))):
+                    shared = common_rounds(data,view,rival,kind,key,mode)
+                    if shared:
+                        reason += (f", {shared['rounds']} shared rounds, medians "
+                                   f"{view} {shared['ours']}, {rival} {shared['theirs']}")
+                        if shared['loss']:
+                            result = 'loss'
+        comparisons.append((result,rival,reason,shared))
+    # A missing view can never hide a loss against the other view.
+    def priority(item):
+        result,rival,_,shared = item
+        stats = data['summary'].get(kind,{}).get(rival,{}).get('earliest_ms' if mode=='word' else key)
+        return (('loss','no result','tie','win').index(result), bool(shared),
+                center(stats) if stats else Decimal('Infinity'), stats['min'] if stats else 0)
+    result,rival,reason,shared = min(comparisons,key=priority)
+    if result=='no result' and len(choices)>1:
+        reason = ', '.join(c[2] for c in comparisons if c[2])
+    return result,rival,reason,shared
+
+
+def judge(data,view,app,kind,key):
+    return assess(data,view,app,kind,key)[:2]
+
+
 def score(machines):
     rows = []
     kinds = machines[0]['summary']
@@ -216,14 +284,9 @@ def score(machines):
                     d['left_out'].get(app) in ('measured in another group','measured on the other Macs') for d in machines):
                 continue
             for kind,key in tests:
-                if (key=='word_ms' and app=='vscode-source') or (key in SIZES and (view!='ours' or app=='vscode-source')):
+                if app=='vscode-source' or (key in SIZES and view!='ours'):
                     continue
-                reasons = [distance_reason(d,view,app) if key in SCROLL else '' for d in machines]
-                results,against = zip(*(('no result',app) if reason else judge(d,view,app,kind,key)
-                                        for d,reason in zip(machines,reasons)))
-                if key in SCROLL and not any(reasons):
-                    reasons = [short(d,view,app) if result=='win' else '' for d,result in zip(machines,results)]
-                    results = ['no result' if reason else result for reason,result in zip(reasons,results)]
+                results,against,reasons,shared = zip(*(assess(d,view,app,kind,key) for d in machines))
                 if 'loss' in results:
                     outcome = 'loss'
                 elif 'no result' in results:
@@ -231,7 +294,7 @@ def score(machines):
                 else:
                     outcome = 'win' if all(v=='win' for v in results) else 'tie'
                 rows.append(dict(view=view,app=app,kind=kind,metric=key,against=list(against),
-                                 machines=list(results),verdict=outcome,reason=', '.join(dict.fromkeys(filter(None,reasons)))))
+                                 machines=list(results),verdict=outcome,shared=list(shared),reason=', '.join(dict.fromkeys(filter(None,reasons)))))
     rows.sort(key=lambda row: ('loss','tie','no result','win').index(row['verdict']))
     claims = {}
     for key in ('word_ms','memory_mb'):
@@ -259,7 +322,11 @@ def gaps(machines):
 def decisions(result):
     lines = ['Verdict\tOur view\tApp\tNote\tMeasure\tCompared with on each Mac\tPer Mac\tReason']
     for r in result['verdicts']:
-        lines.append('\t'.join([r['verdict'],r['view'],r['app'],r['kind'],r['metric'],
+        label = r['verdict']
+        if label=='loss' and not any(v=='loss' and not s for v,s in zip(r['machines'],r['shared'])):
+            n = max(s['rounds'] for s in r['shared'] if s and s['loss'])
+            label = f'loss (from {n} rounds)'
+        lines.append('\t'.join([label,r['view'],r['app'],r['kind'],r['metric'],
                                 ', '.join(r['against']),', '.join(r['machines']),r.get('reason','')]))
     for key,apps in result['claims'].items():
         lines.append('Both notes, reading view, used profile\t'+key+'\t'+(', '.join(apps) or 'none'))
@@ -288,7 +355,7 @@ def summary(data, kind, app):
     rows = [r for r in data['runs'] if r['kind'] == kind and r['app'] == app]
     stats = {}
     for key, mode in METRICS.items():
-        if app in outcomes.missing(data,kind,mode):
+        if outcomes.reason(data,kind,mode,app):
             continue
         samples = [r for r in rows if r['mode'] == mode and r['outcome'] == 'ok' and not r.get('covered')]
         if sorted(r['round'] for r in samples) != list(range(ROUNDS+1)):
@@ -297,15 +364,18 @@ def summary(data, kind, app):
             continue
         values = [r[key] for r in samples if r['round']]
         stats[key] = spread(values)
-    counted = [r for r in rows if r['round'] and r['outcome']=='ok']
+    counted = [r for r in rows if r['round'] and r['outcome']=='ok' and not r.get('covered')
+               and not outcomes.reason(data,kind,r['mode'],app)]
     for key in DETAIL:
         samples = [r for r in counted if r['mode'] in (('word','memory') if key=='load_before' else
                    ('memory',) if key.startswith('memory_') else ('word',))]
-        if key not in ('load_before',) and samples and app in outcomes.missing(data,kind,samples[0]['mode']):
+        if key not in ('load_before',) and samples and outcomes.reason(data,kind,samples[0]['mode'],app):
             continue
         if samples and all(r.get(key) is not None for r in samples):
             stats[key] = spread([r[key] for r in samples])
     memory = [r for r in counted if r['mode']=='memory']
+    if not stats:
+        return {}
     stats['verified_memory'] = bool(memory) and all(r.get('memory_readable') and
         r.get('memory_check_ms',-1) >= r.get('memory_ms',0) and 'settled' in r for r in memory)
     if memory and all('settled' in r for r in memory):
@@ -438,7 +508,7 @@ def diary_table(data):
             continue
         stats = summary(data, 'diary', app)
         values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if k in stats else
-                  'no result '+outcomes.missing(data,'diary',METRICS[k])[app] for k in ('word_ms', 'memory_mb')]
+                  'no result '+outcomes.reason(data,'diary',METRICS[k],app) for k in ('word_ms', 'memory_mb')]
         lines.append('\t'.join([info['name'], info['version'], *values,*details(stats)]))
     return '\n'.join([*lines, *repeated(data)]) + '\n'
 
@@ -458,7 +528,8 @@ def local_table(data):
             continue
         for app,stats in apps.items():
             reason = excluded(data,kind,app)
-            faults = [mode+' '+apps[app] for mode,apps in data.get('tool_failures',{}).get(kind,{}).items() if app in apps]
+            faults = [mode+' '+why for mode in ('word','memory','scroll')
+                      if (why:=outcomes.reason(data,kind,mode,app))]
             reason = ', '.join(filter(None,[reason,*faults]))
             if reason == 'measured in another group':
                 continue

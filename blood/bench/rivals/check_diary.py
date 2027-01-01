@@ -100,9 +100,14 @@ class Diary(unittest.TestCase):
         def missing(*args):
             return dict(outcome='no window') if len(data['runs']) == 9 else sample(*args)
         local.collect(data, missing, lambda: None)
-        self.assertLess(data['complete_through'], 10)
-        self.assertEqual(local.summarize(data), {})
-        self.assertIn('not complete', report.diary_table(data))
+        self.assertEqual(data['complete_through'], 10)
+        steps.validate(data,'diary',10)
+        end, = data['endings']
+        self.assertEqual((end['mode'],end['reason'],end['round']),('memory','no window',2))
+        stats = local.summarize(data)['diary'][end['app']]
+        self.assertIn('word_ms',stats)
+        self.assertNotIn('memory_mb',stats)
+        self.assertIn('no result', report.diary_table(data))
 
     def test_old_copy(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, 'run') as run:
@@ -171,6 +176,11 @@ class Diary(unittest.TestCase):
                        apps=dict(ours=dict(version='1'), **{'ours-source': {}}),
                        diary=dict(sha256=digest, apps=dict(compare=old.return_value), rehearsal=False), owners=[]))
             local.save(root/'before.json', dict(private={}))
+            def backup(home,folder):
+                folder.mkdir(parents=True)
+                (folder/'hashes.json').write_text('{}')
+                return kept.return_value
+            kept.side_effect = backup
             kept.return_value.restore.return_value = [], []
             kept.return_value.wrong.return_value = []
             kept.return_value.retry.return_value = []
@@ -215,7 +225,10 @@ class Diary(unittest.TestCase):
             trees.side_effect = [{}, {'changed': 1}]
             with self.assertRaises(SystemExit):
                 local.run(root, blood, 60, root/'copies', part='diary')
-            self.assertFalse(diary.complete(local.load(root/'local.json')))
+            self.assertTrue(local.load(root/'cleanup-review.json')['foreign'])
+            self.assertEqual(local.load(root/'piece-active'),local.binding(root))
+            with self.assertRaises(ValueError):
+                steps.checkpoint(root,'diary',count=10)
             self.assertTrue((root/'piece-active').exists())
             (root/'piece-active').unlink()  # Start the unrelated stand-in fixture.
             trees.side_effect = None
@@ -484,6 +497,8 @@ if __name__ == '__main__':
             (root/'scroll.json').unlink()
             failed_control = local.load(root/'fixture')
             failed_control['calibrations'][-1]['outcome'] = 'measurement failed'
+            steps.validate(failed_control,'scroll',1,announce=False)
+            failed_control['calibrations'][-1]['outcome'] = 'input'
             with self.assertRaises(ValueError):
                 steps.validate(failed_control,'scroll',1)
             local.save(root/'fixture', dict(part='scroll', rounds=1, complete_through=1, scroll=True,

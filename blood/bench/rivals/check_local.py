@@ -381,6 +381,12 @@ class Local(unittest.TestCase):
         with self.assertRaises(ValueError):
             steps.validate(d,'open-2',10)
         d['missing']['five']['macdown'] = 'no word'
+        with self.assertRaises(ValueError):  # A reason alone cannot excuse a missing row.
+            steps.validate(d,'open-2',10)
+        d['missing']['five'].clear()
+        rows[:] = [r for r in rows if (r['app'],r['kind'],r['mode'])!=('macdown','five','memory')]
+        rows.append(dict(app='macdown',kind='five',mode='memory',round=0,outcome='no word'))
+        d['endings'] = [local.outcomes.ending(rows[-1])]
         steps.validate(d,'open-2',10)
         rows.append(rows[0])
         with self.assertRaises(ValueError):

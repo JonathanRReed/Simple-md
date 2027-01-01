@@ -182,11 +182,12 @@ def all_runs(data):
             or set(data['apps']) != set(STANDINS if rehearsal else APPS)
             or data['missing']['diary']):
         return False
+    cells = {('diary',mode,a):10 for a in data['apps'] if a not in data['left_out'] for mode in ('word','memory')}
     try:
-        failed = outcomes.exclusions(data)
-    except ValueError:
+        outcomes.validate_cells(data,cells)
+    except (ValueError,KeyError):
         return False
-    expected = [key for key in plan(data['seed'], data['rounds'], rehearsal)
-                if key[0] <= failed.get((key[1],key[3],key[2]), data['rounds'])]
-    return (not data['left_out'] and [outcomes.key(r) for r in data['runs']] == expected
-            and all(outcomes.fault(r) or (r['outcome']=='ok' and not r.get('covered')) for r in data['runs']))
+    # The seed fixes the relative order even if a cell ends.
+    actual = [outcomes.key(r) for r in data['runs']]
+    seen = set(actual)
+    return actual == [key for key in plan(data['seed'],10,rehearsal) if key in seen]

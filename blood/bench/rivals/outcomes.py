@@ -1,5 +1,7 @@
 """Outcomes shared by the local collector, receipt checks and tables."""
 
+from lib import VIEWS
+
 # Native recorder and process census failures. Input, safety gates and app
 # behavior (including changed windows and missing text) are not retries.
 TOOL_FAULTS = {
@@ -40,29 +42,94 @@ def missing(data, kind, mode):
     return data.get('tool_failures',{}).get(kind,{}).get(mode,{})
 
 
-def exclusions(data):
-    """A third failure ends just this app's launches for one note and mode."""
-    excluded = {}
-    for row in data['runs']:
-        if not row.get('app'):
-            raise ValueError('Missing app in launch evidence')
-        number, kind, app, mode = key(row)
-        slot = kind, mode, app
-        if slot in excluded:
-            raise ValueError(f'Launch after tool failure for {app}')
-        reason = fault(row)
-        if not reason:
-            continue
-        tries = [r for r in data.get('failed_tries', []) if key(r) == key(row)]
-        if (len(tries) != 3 or not all(fault(r) and not measured(r) and not r.get('covered') for r in tries)
-                or tries[-1] != row or missing(data,kind,mode).get(app) != PREFIX+reason):
-            raise ValueError(f'Unverified tool failure for {app}')
-        excluded[slot] = number
-    declared = {(k,m,a) for k,modes in data.get('tool_failures',{}).items()
-                for m,apps in modes.items() for a in apps}
-    if declared != excluded.keys() or any(reason.startswith(PREFIX) for reason in data['left_out'].values()):
-        raise ValueError('Missing evidence for tool failure')
-    return excluded
+def ending(row):
+    """The terminal launch is the evidence for a named cell ending."""
+    if row['outcome']=='ok' and not row.get('covered'):
+        return None
+    failure = fault(row)
+    reason = failure or row.get('why') or ('covered window' if row.get('covered') else row['outcome'])
+    if not isinstance(reason,str) or not reason.strip() or row['outcome'] in ('input','not quiet'):
+        raise ValueError('Invalid launch ending')
+    return dict(round=row['round'],kind=row['kind'],app=row['app'],mode=row['mode'],
+                reason=reason,fault='tool' if failure else 'app',
+                safety=row['outcome'] in ('dialog','system prompt','opened private file','private file'))
+
+
+def blocks(end, kind, mode, app, part):
+    if end['safety']:
+        return VIEWS.get(end['app'],end['app']) == VIEWS.get(app,app)
+    if end['app'] != app:
+        return False
+    # Scrolling depends on opening the note once in the warm-up.
+    return end['kind']==kind and (end['mode']==mode or part=='scroll' and end['mode']=='word')
+
+
+def stopped(data, kind, mode, app):
+    return next((e for e in data.get('endings',[]) if blocks(e,kind,mode,app,data.get('part'))),None)
+
+
+def describe(end):
+    return f"{end['fault']} round {end['round']} {end['reason']}"
+
+
+def reason(data,kind,mode,app):
+    end = stopped(data,kind,mode,app)
+    if not end:
+        return ''
+    if end['safety'] and end['round']==data.get('rounds',10) and any(
+            key(r)==(end['round'],kind,app,mode) and not ending(r) for r in data['runs']):
+        return ''  # This cell had finished before the safety stop.
+    return describe(end)
+
+
+def validate_cells(data, cells):
+    """Replay endings against the raw attempts, then require each surviving round."""
+    rows = data['runs']
+    stops = [e for batch in data.get('stopped_rounds',[]) for r in batch
+             if (e:=ending(r)) and e['safety']]
+    ends = []
+    seen = {}
+    retries = {}
+    for r in data.get('failed_tries',[]):
+        if not fault(r) or measured(r) or r.get('covered'):
+            raise ValueError('Invalid retry evidence')
+        retries.setdefault(key(r),[]).append(r)
+    for row in rows:
+        n,k,a,m = key(row)
+        cell = k,m,a
+        if cell not in cells or not 0<=n<=cells[cell] or any(blocks(e,k,m,a,data['part']) for e in ends):
+            raise ValueError(f'Unexpected launch for {a} {k} {m}')
+        if any(n>=e['round'] and blocks(e,k,m,a,data['part']) for e in stops):
+            raise ValueError(f'Launch after safety stop for {a}')
+        seen.setdefault(cell,[]).append(n)
+        tries = retries.pop(key(row),[])
+        if fault(row):
+            if len(tries)!=3 or tries[-1]!=row or missing(data,k,m).get(a)!=PREFIX+fault(row):
+                raise ValueError(f'Unverified tool failure for {a}')
+        elif len(tries)>2:
+            raise ValueError(f'Too many attempts for {a}')
+        if end:=ending(row):
+            ends.append(end)
+        elif m=='scroll' and not moved(row):
+            raise ValueError(f'No scrolling distance for {a}')
+    if retries or sorted(ends+stops,key=key)!=sorted(data.get('endings',[]),key=key):
+        raise ValueError('Missing or inconsistent launch evidence')
+    for (k,m,a),last in cells.items():
+        numbers = seen.get((k,m,a),[])
+        end = stopped(data,k,m,a)
+        if end:
+            if end['safety']:
+                # Another cell may already have run in the stopping round.
+                last = min(last,end['round'] if end['round'] in numbers else end['round']-1)
+            elif end['mode']!=m:
+                last = -1
+            else:
+                last = end['round']
+            if m=='scroll' and end['mode']==m and end['fault']=='app' and not end['safety']:
+                if data['skipped']['scroll'].get(a)!=end['reason']:
+                    raise ValueError(f'Inconsistent scrolling exclusion for {a}')
+        if numbers!=list(range(last+1)):
+            raise ValueError(f'{a} {k} {m} not complete: missing or duplicate launch')
 
 
 def moved(row):
@@ -78,8 +145,6 @@ def calibrated(row):
 
 
 def recorder_failed(attempts):
-    misses = {'recorder missed at least 2%', 'control lost at least 2% of pictures',
-              'needs a 120 Hz main screen'}
     if len(attempts)<9:
         return False
     last = attempts[-9:]
@@ -87,6 +152,5 @@ def recorder_failed(attempts):
     if type(first) is not int or first<1 or (len(attempts)>9 and attempts[-10].get('call')==first):
         return False
     return all(row.get('call')==first+i//3 and row.get('attempt')==1+i%3 and
-               (row['outcome'] in misses or (fault(row) and row['outcome']!='measurement failed')
-                or (row['outcome']=='ok' and 'refreshes' in row and not calibrated(row)))
+               row.get('outcome') not in (None,'','input','not quiet') and not calibrated(row)
                for i,row in enumerate(last))
