@@ -1033,7 +1033,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         }
         for choice in label.choices {
             if r.out.here()>at { r.out.add("   ",t.from,0,Look { to:0,bits:0 }) }
-            let link=begin_link(mut r)
+            let link=if choice.href=="" { 0u32 } else { begin_link(mut r) }
             r.out.add(choice.label,t.from,0,Look { to:0,bits:CAPTION,link })
             end_link(mut r,link,choice.href.clone(),"")
         }

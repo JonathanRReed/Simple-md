@@ -74,7 +74,7 @@ priv fn parameter_row(mut rows: Map<str,str>,mut values: Map<str,str>,source: st
     let name=values.remove("$source.name") ?? { return .None }
     if name.trim()=="" { return .None }
     rows.insert("items.$row.name","$prefix$name")
-    for key in ["type","required","optional","isOptional","default","defaultValue","description","href"] {
+    for key in ["type","typeDescription","required","optional","isOptional","default","defaultValue","description","href"] {
         if values.remove("$source.$key") is .Some(value) { rows.insert("items.$row.$key",move value) }
     }
     .Some(move name)
@@ -116,7 +116,7 @@ priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64,models: bool
          ("toolUsage","Tools"),("reasoning","Reasoning"),("contextWindow","Context window"),("maxOutput","Max output"),
          ("inputCost","Input cost"),("outputCost","Output cost")]
     } else {
-        [("name","Name"),("type","Type"),("required","Required"),("optional","Optional"),("isOptional","Optional"),("default","Default"),
+        [("name","Name"),("type","Type"),("typeDescription","Type details"),("required","Required"),("optional","Optional"),("isOptional","Optional"),("default","Default"),
          ("defaultValue","Default value"),("description","Description"),("href","Link")]
     }
     for (field,title) in schema {

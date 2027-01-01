@@ -716,6 +716,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
         let file = file_node(r.name) || r.name=="FileTree" || r.name=="Files"
         let framed = frameworks || file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image" || (r.name=="ThemedImage" && label.image!="")
+        if !fence && !directive && !framed && !card && !pill && !grid && group==0 && body==r.end &&
+            body>r.start+r.name.len()+3 && source[r.start+1]>='A' && source[r.start+1]<='Z' &&
+            label.preview=="" && label.records=="" && label.choices.is_empty() && label.excerpt=="" &&
+            label.file=="" && !out.modules.contains(r.name) && !out.files.contains(r.name) {
+            let entries=written_choices(source[r.start+1+r.name.len()..body-2])
+            if !entries.is_empty() { label=Caption { choices:move entries } }
+        }
         if framed || card || grid || panel>0 {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
