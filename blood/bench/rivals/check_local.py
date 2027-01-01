@@ -106,6 +106,11 @@ class Local(unittest.TestCase):
         for app in ('ours','ours-source'):
             with self.subTest(app=app), self.assertRaisesRegex(ValueError, app):
                 collect(app)
+        failed = dict(runs=[dict(app='ours',mode='scroll',kind='five',round=1,
+                                 outcome='not scrolled',why='same line')],
+                      complete_through=0,skipped={'scroll':{'ours':'same line'}},missing={'five':{}})
+        with self.assertRaisesRegex(ValueError,'ours'):
+            local.drop_partial(failed)
         for distance in (None,0,-2):
             with self.subTest(distance=distance):
                 d = collect(None)

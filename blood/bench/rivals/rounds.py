@@ -71,7 +71,11 @@ def schedule(data, plan, checkpoint, trial=False):
 def positions(data):
     """One position per actual turn, including the attempt that failed."""
     mode = 'scroll' if data.get('part') == 'scroll' else 'word'
-    counts = {}
+    planned = {}
+    for number, kind, app, *_ in data['order']:
+        if number:
+            planned.setdefault(kind, set()).add(app)
+    counts = {kind: {app: [0]*len(apps) for app in sorted(apps)} for kind, apps in planned.items()}
     turns = {}
     for r in data['runs']:
         if not r['round'] or r['mode'] != mode:
@@ -80,10 +84,7 @@ def positions(data):
         key = kind, r['round']
         index = turns.get(key, 0)
         turns[key] = index + 1
-        group = counts.setdefault(kind, {})
-        if app not in group:
-            group[app] = [0]*len({a for i,k,a,*_ in data['order'] if i and k==kind})
-        group[app][index] += 1
+        counts[kind][app][index] += 1
     return counts
 
 

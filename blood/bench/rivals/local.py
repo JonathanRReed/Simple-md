@@ -198,6 +198,9 @@ def plan(apps, scroll, part='all', numbers=None, missing=None):
 
 def drop_partial(data):
     """A round that was stopped doesn't count, for any app. It stays in the file, and is measured again from its start."""
+    for row in data['runs']:
+        if row['outcome'] == 'not scrolled' and row['app'].startswith('ours'):
+            raise ValueError(f"{row['app']} not scrolled: {row.get('why')}")
     through = data.get('complete_through', -1)
     partial = [r for r in data['runs'] if r['round'] > through]
     if not partial:
@@ -233,9 +236,6 @@ def calibrate(data, measure, checkpoint):
 
 
 def collect(data, measure, checkpoint):
-    for row in data['runs']:
-        if row['outcome'] == 'not scrolled' and row['app'].startswith('ours'):
-            raise ValueError(f"{row['app']} not scrolled: {row.get('why')}")
     drop_partial(data)
     runs = data['runs']
     seen = {(r['round'], r['kind'], r['app'], r['mode']) for r in runs}
