@@ -53,18 +53,60 @@ def order(apps, number, offset):
     return [apps[(x+offset)%n] for x in row]
 
 
+def schedule(data, plan, checkpoint, trial=False):
+    """Only commit the counted order once the warm-up exclusions are known."""
+    if 'order' not in data:
+        data['order'] = [list(key) for key in plan([0])]
+        if checkpoint:
+            checkpoint()
+    yield from data['order']
+    if not trial and not any(key[0] for key in data['order']):
+        start = len(data['order'])
+        data['order'].extend(list(key) for key in plan(range(1, ROUNDS+1)))
+        if checkpoint:
+            checkpoint()
+        yield from data['order'][start:]
+
+
+def positions(data):
+    """One position per actual turn, including the attempt that failed."""
+    mode = 'scroll' if data.get('part') == 'scroll' else 'word'
+    counts = {}
+    turns = {}
+    for r in data['runs']:
+        if not r['round'] or r['mode'] != mode:
+            continue
+        kind, app = r['kind'], r['app']
+        key = kind, r['round']
+        index = turns.get(key, 0)
+        turns[key] = index + 1
+        group = counts.setdefault(kind, {})
+        if app not in group:
+            group[app] = [0]*len({a for i,k,a,*_ in data['order'] if i and k==kind})
+        group[app][index] += 1
+    return counts
+
+
+def print_positions(data, name):
+    for kind, group in data.get('positions', {}).items():
+        for app, counts in group.items():
+            print(name, kind, app, 'turns by position, first to last', *counts)
+
+
 def collect(data, apps, measure, offset, trial=False, deadline=None, checkpoint=None):
     rows = data['runs']
     excluded = data['left_out']
     missing = data.setdefault('missing', {k: {} for k in KINDS})
     no_typing = data.setdefault('no_typing', {})
-    if 'order' not in data:
-        active = [a for a in apps if a not in excluded]
-        data['order'] = [[i, kind, a] for i in range(1 if trial else ROUNDS+1)
-                         for j, kind in enumerate(KINDS) for a in order(active, i, offset+j)]
-        if checkpoint:
-            checkpoint()
-    for i, kind, app in data['order']:
+
+    def plan(numbers):
+        for i in numbers:
+            for j, kind in enumerate(KINDS):
+                active = [a for a in apps if a not in excluded and a not in missing[kind]]
+                for app in order(active, i, offset+j):
+                    yield i, kind, app
+
+    for i, kind, app in schedule(data, plan, checkpoint, trial):
         modes = ['word'] if trial else ['word', 'memory']
         if not trial and kind == 'five' and app not in no_typing:
             modes.append('typing')
@@ -108,6 +150,8 @@ def collect(data, apps, measure, offset, trial=False, deadline=None, checkpoint=
                 excluded[app] = 'covered window'
             if checkpoint:
                 checkpoint()
+    if not trial:
+        data['positions'] = positions(data)
 
 
 def check_control(row, draws):
@@ -270,6 +314,7 @@ def main():
 
     collect(data, args.standins or APPS, measure, int(os.getenv('MAC_NUMBER', 1))-1, args.trial, deadline, checkpoint)
     checkpoint()
+    print_positions(data, 'hosted')
 
 
 if __name__ == '__main__':

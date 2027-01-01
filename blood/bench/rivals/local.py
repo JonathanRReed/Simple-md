@@ -183,11 +183,12 @@ class QuietGuard:
         return [start,end+LATE]
 
 
-def plan(apps, scroll, part='all'):
+def plan(apps, scroll, part='all', numbers=None, missing=None):
     """Every launch in its order. `open` leaves typing and scrolling out. `scroll` opens the big note once, then scrolls it."""
-    for number in range(rounds.ROUNDS+1):
+    for number in range(rounds.ROUNDS+1) if numbers is None else numbers:
         for index, kind in enumerate(KINDS):
-            for app in rounds.order(apps, number, index):
+            active = [a for a in apps if not missing or a not in missing[kind]]
+            for app in rounds.order(active, number, index):
                 modes = ['word', 'memory']
                 if part == 'scroll':
                     modes = [] if kind != 'five' else ['scroll'] if number else ['word', 'scroll']
@@ -241,25 +242,33 @@ def collect(data, measure, checkpoint):
     seen = {(r['round'], r['kind'], r['app'], r['mode']) for r in runs}
     times = {(r['kind'], r['app']): r['word_ms'] for r in runs if r['mode'] == 'word' and r['outcome'] == 'ok'}
     is_diary = data.get('part') == 'diary'
-    if 'order' not in data:
-        apps = [a for a in data['apps'] if a not in data['left_out']]
-        schedule = (diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False)) if is_diary
-                    else plan(apps, data['scroll'], data.get('part', 'all')))
-        data['order'] = [list(key) for key in schedule]
-        checkpoint()
+
+    def schedule(numbers):
+        apps = [a for a in data['apps'] if a not in data['left_out']
+                and (data.get('part') != 'scroll' or a not in data['skipped']['scroll'])]
+        return plan(apps, data['scroll'], data.get('part', 'all'), numbers, data['missing'])
+
+    if is_diary:
+        if 'order' not in data:
+            data['order'] = [list(key) for key in diary.plan(data['seed'], rounds.ROUNDS, data.get('rehearsal', False))]
+            checkpoint()
+        order = data['order']
+    else:
+        order = rounds.schedule(data, schedule, checkpoint)
     if data['scroll'] and 'calibrations' in data:
         calibrate(data, measure, checkpoint)
     if not data['scroll'] and data.get('part') == 'scroll':
         data['complete_through'] = rounds.ROUNDS
         checkpoint()
         return
-    order = list(map(tuple, data['order']))
-    last = {key[0]: key for key in order}
-    for key in order:
+    for index, key in enumerate(map(tuple, order)):
         number, kind, app, mode = key
-        if key in seen or app in data['left_out'] or app in data['missing'][kind]:
-            continue
-        if mode in ('typing', 'scroll') and app in data['skipped'][mode]:
+        last = index+1 == len(data['order']) or data['order'][index+1][0] != number
+        if (key in seen or app in data['left_out'] or app in data['missing'][kind]
+                or (mode in ('typing', 'scroll') and app in data['skipped'][mode])):
+            if last and number > data.get('complete_through', -1):
+                data['complete_through'] = number
+                checkpoint()
             continue
         row = measure(app, kind, mode, times.get((kind, app), 0))
         # A notification can take the focus for a moment. Try the letters twice more, and keep what failed.
@@ -277,11 +286,14 @@ def collect(data, measure, checkpoint):
             skip[app] = row.get('why', row['outcome'])
         elif mode == 'word':
             times[kind, app] = row['word_ms']
-        data['complete_through'] = number if key == last[number] else number-1
+        data['complete_through'] = number if last else number-1
         checkpoint()
         if is_diary and (data['left_out'] or data['missing'][kind]):
             return
     data['complete_through'] = rounds.ROUNDS
+    if not is_diary:
+        data['positions'] = rounds.positions(data)
+        checkpoint()
     if is_diary and diary.all_runs(data):
         data['outcome'] = 'ok'
 

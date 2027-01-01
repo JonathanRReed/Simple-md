@@ -79,6 +79,21 @@ class Plan(unittest.TestCase):
         self.assertEqual(saved[0], [[r['round'], r['kind'], r['app']] for r in data['runs'] if r['mode']=='word'])
         self.assertEqual({r[2] for r in saved[0]}, set(apps))
 
+    def test_counted_order_after_warmup(self):
+        apps = ['ours','vscode','markedit','macdown','zettlr','obsidian']
+        data = dict(runs=[],left_out={})
+        saved = []
+        def measure(app, kind, mode, after):
+            if not data['runs']:
+                self.assertEqual({k[0] for k in saved[-1]}, {0})
+            if kind == 'small' and app == 'markedit':
+                return dict(outcome='no word')
+            return dict(outcome='ok', word_ms=10)
+        rounds.collect(data, apps, measure, 0, checkpoint=lambda: saved.append(data['order'][:]))
+        self.assertEqual(data['positions']['small']['ours'], [2]*5)
+        self.assertEqual(len(data['positions']['five']['markedit']), 6)
+        self.assertFalse(any(i and k=='small' and a=='markedit' for i,k,a in data['order']))
+
     def test_order(self):
         data = simulate(1)
         self.assertEqual(len(data['runs']), len(APPS) * 7 * 11)

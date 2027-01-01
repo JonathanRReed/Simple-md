@@ -29,6 +29,57 @@ class Local(unittest.TestCase):
         self.assertEqual(saved[0], [list(key) for key in local.plan(apps, False, 'open')])
         self.assertEqual(saved[0], [[r[k] for k in ('round','kind','app','mode')] for r in data['runs']])
 
+    def test_whole_set_after_dropouts(self):
+        for part in ('open','scroll'):
+            with self.subTest(part=part), tempfile.TemporaryDirectory() as tmp:
+                apps = ['ours','ours-source','vscode','vscode-source','markedit','zettlr','obsidian']
+                if part == 'scroll':
+                    apps.append('macdown')
+                d = dict(part=part, apps=apps, runs=[], left_out={}, missing={'small':{},'five':{}},
+                         skipped={'scroll':{},'typing':{}}, scroll=part=='scroll', calibrated=True, rounds=10)
+                path = Path(tmp)/'local.json'
+                def save():
+                    local.save(path,d)
+                def measure(app,kind,mode,after):
+                    if not d['runs']:
+                        self.assertEqual({x[0] for x in local.load(path)['order']},{0})
+                    launch = 'scroll' if part=='scroll' else 'word'
+                    number = sum(r['app']==app and r['kind']==kind and r['mode']==launch for r in d['runs'])
+                    if mode==launch and kind=='five':
+                        if app=='markedit' or (app=='zettlr' and number==4):
+                            if part=='scroll':
+                                return dict(outcome='not scrolled',why='no movement')
+                            return dict(outcome='no word')
+                    if mode==launch and number==1 and not any(r['round'] for r in d['runs']):
+                        self.assertEqual(local.load(path)['order'],d['order'])
+                        self.assertEqual(d['order'][-1][0],10)
+                    return dict(outcome='ok',word_ms=20,scroll_distance_lines=5)
+                def stop(*args):
+                    if sum(r['round']==6 for r in d['runs']) == 3:
+                        raise local.Pause()
+                    return measure(*args)
+                with self.assertRaises(local.Pause):
+                    local.collect(d,stop,save)
+                d = local.load(path)
+                self.assertEqual(d['complete_through'],5)
+                saved = list(d['order'])
+                with patch.object(rounds,'order',side_effect=AssertionError('planned twice')):
+                    local.collect(d,measure,save)
+                self.assertEqual(d['order'],saved)
+                self.assertEqual([len(batch) for batch in d['stopped_rounds']],[3])
+                active = [a for a in apps if a!='markedit']
+                for i in range(1,11):
+                    planned = [a for n,k,a,m in saved if n==i and k=='five' and m in ('word','scroll')]
+                    self.assertEqual(planned,rounds.order(active,i,1))
+                    seen = [r['app'] for r in d['runs'] if r['round']==i and r['kind']=='five' and r['mode'] in ('word','scroll')]
+                    self.assertEqual(seen,[a for a in planned if a!='zettlr' or i<=4])
+                self.assertEqual(sum(d['positions']['five']['zettlr']),4)
+                self.assertEqual(sum(d['positions']['five']['ours']),10)
+                if part=='open':
+                    self.assertEqual(sum(d['positions']['small']['markedit']),10)
+                else:
+                    self.assertNotIn('small',d['positions'])
+
     def test_draws_and_capture(self):
         draws = [(i, 1000+(i+.25)*1000/120) for i in range(600) if i != 45]
         row = dict(start_ms=1000, refreshes=600, hz=120, still_share=0, outcome='ok',
