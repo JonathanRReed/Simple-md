@@ -252,6 +252,12 @@ static void checkScrollProof(NSString *body) {
 }
 
 int main(int argc, char **argv) { @autoreleasepool {
+    for (NSString *result in @[@"ok",@"no word",@"dialog",@"no window"]) {
+        out = [@{@"outcome":result, @"word_ms":@1500} mutableCopy];
+        recordCensus(nil);
+        assert([out[@"outcome"] isEqual:result] && [out[@"word_ms"] intValue]==1500);
+        assert([out[@"close_fault"] isEqual:@"incomplete process list"]);
+    }
     assert(!question(@"Sunflower by the water"));
     assert(question(@"Sign in"));
     assert(question(@"Accept the Terms of Service"));
@@ -301,6 +307,16 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(!completeFamily(members,parents,missing,^BOOL(pid_t pid){ return NO; }));
     assert(completeFamily(members,parents,missing,^BOOL(pid_t pid){ return pid == 4; }));
     assert([members containsObject:@3] && [members containsObject:@6] && ![members containsObject:@4]);
+    __block int counts = 0;
+    out = [NSMutableDictionary new];
+    NSSet *fresh = retryCensus(^NSMutableSet *{
+        return ++counts == 6 ? [NSMutableSet setWithObject:@77] : nil;
+    });
+    assert([fresh isEqualToSet:[NSSet setWithObject:@77]] && counts == 6);
+    assert([out[@"census_retries"] intValue] == 5);
+    counts = 0;
+    assert(!retryCensus(^NSMutableSet *{ counts++; return nil; }));
+    assert(counts == 6 && [out[@"census_retries"] intValue] == 10);
     app = getpid();
     printf("Headless process inventory: %s\n", [family() containsObject:@(app)] ? "complete" : "incomplete");
     app = 0;

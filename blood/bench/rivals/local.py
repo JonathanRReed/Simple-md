@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from statistics import median
 import secrets
 import signal
 import subprocess
@@ -68,7 +67,8 @@ def unpack(directory, artifact, app, info):
 def unsafe_proof(home, check, back):
     owners = homes.owner_roots(home, back)
     # A listing of the root itself does not establish that a file in it was read.
-    if any(n.casefold().startswith(root.casefold()+'/') for n in check.get('opened_by_app', [])
+    if any(n.rstrip('/').casefold().startswith(root.casefold()+'/')
+           for field in ('opened_by_app','unproven') for n in check.get(field, [])
            for root in owners):
         return True
     return any(homes.in_tree(n, owners) or ((home/n).exists() and n not in back and not homes.in_tree(n, homes.LEFT))
@@ -113,7 +113,7 @@ def prepare_local(directory, artifact, rehearsal=False):
             info.setdefault('error', 'base app did not pass preparation')
         if info.get('error'):
             print(app, info['error'])
-    checks = {app:{k:proof.get(k,[]) for k in ('opened_by_app','opened_data','unproven','changed')}
+    checks = {app:{k:proof.get(k,[]) for k in ('opened_by_app','opened_data','unproven','changed','services')}
               for app,proof in report['checks'].items()}
     save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps, diary=film, checks=checks,
                                      owners=sorted(homes.owner_roots(home, back))))
@@ -158,26 +158,41 @@ class QuietGuard:
         self.wall = time.time_ns()
         self.mono = time.monotonic_ns()
         self.failure = None
+        self.safe_until = self.wall
+
+    def poll(self, deadline):
+        if self.failure:
+            raise UnsafeCleanup(self.failure)
+        now = time.time_ns()
+        try:
+            idle = quiet(deadline)
+        except Pause as error:
+            if str(error) != 'time limit':
+                self.failure = str(error)
+            raise
+        elapsed = time.monotonic_ns()-self.mono
+        if abs(time.time_ns()-self.wall-elapsed) > 2_000_000_000:
+            self.refuse('Clock changed or Mac slept during measurements')
+        if not idle >= elapsed/1e9 + 1:  # quiet prints whole seconds
+            self.refuse('Input since the start of this piece')
+        self.safe_until = now
+        return idle
 
     def refuse(self, reason):
         self.failure = str(reason)
         raise UnsafeCleanup(self.failure)
 
     def __call__(self):
-        if self.failure:
-            raise UnsafeCleanup(self.failure)
         try:
-            idle = quiet(float('inf'))
+            self.poll(float('inf'))
         except Pause as error:
             self.refuse(error)
-        elapsed = time.monotonic_ns()-self.mono
-        if abs(time.time_ns()-self.wall-elapsed) > 2_000_000_000:
-            self.refuse('Clock changed or Mac slept during measurements')
-        if not idle >= elapsed/1e9 + 1:  # quiet prints whole seconds
-            self.refuse('Input since the start of this piece')
 
     def interval(self,row):
         self()
+        return self.span(row)
+
+    def span(self,row):
         start, end = row['app_start_ns'], row['app_end_ns']
         runtime = row.get('app_runtime_ns')
         if (runtime is None or not self.wall <= start <= end <= time.time_ns() or
@@ -217,7 +232,9 @@ def drop_partial(data):
     data.setdefault('stopped_rounds', []).append(partial)
     data['runs'][:] = [r for r in data['runs'] if r['round'] <= through]
     for r in partial:
-        if outcomes.fault(r) or r['outcome'] == 'dialog' or r.get('covered'):
+        if outcomes.fault(r):
+            outcomes.missing(data,r['kind'],r['mode']).pop(r['app'],None)
+        elif r['outcome'] == 'dialog' or r.get('covered'):
             data['left_out'].pop(r['app'], None)
         elif r['outcome'] != 'ok':
             data['skipped'].get(r['mode'], data['missing'][r['kind']]).pop(r['app'], None)
@@ -226,21 +243,19 @@ def drop_partial(data):
 def calibrate(data, measure, checkpoint):
     attempts = data['calibrations']
     data['calibrated'] = False
+    call = attempts[-1].get('call',0)+1 if attempts else 1
     for attempt in range(3):
         if attempt:
             time.sleep(20)
         control = measure('control', 'small', 'calibrate', 0)
-        attempts.append(control)
-        if (control['outcome'] == 'ok' and control.get('hz') == control.get('screen_hz') == 120
-                and control.get('refreshes') == 600
-                and control.get('still_share', 1) < .02
-                and control.get('draw_misses', 600) + control.get('capture_misses', 600) < 12):
+        attempts.append(dict(control,call=call,attempt=attempt+1))
+        if outcomes.calibrated(control):
             data['calibrated'] = True
             checkpoint()
             return
         checkpoint()
-    if data.get('complete_through', -1) > 0:
-        return  # Keep counted rounds. The next piece starts with a fresh control.
+    if data.get('part')=='scroll' and not outcomes.recorder_failed(attempts):
+        return  # Keep counted rounds until three separate pieces fail their controls.
     data['scroll'] = False
     data['skipped']['scroll'] = dict.fromkeys(data['apps'], 'recorder check failed')
     checkpoint()
@@ -276,7 +291,7 @@ def collect(data, measure, checkpoint):
     for index, key in enumerate(map(tuple, order)):
         number, kind, app, mode = key
         last = index+1 == len(data['order']) or data['order'][index+1][0] != number
-        if (key in seen or app in data['left_out'] or app in data['missing'][kind]
+        if (key in seen or app in outcomes.missing(data,kind,mode) or app in data['left_out'] or app in data['missing'][kind]
                 or (mode in ('typing', 'scroll') and app in data['skipped'][mode])):
             if last and number > data.get('complete_through', -1):
                 data['complete_through'] = number
@@ -286,8 +301,12 @@ def collect(data, measure, checkpoint):
             row = measure(app, kind, mode, times.get((kind, app), 0))
             row.update(round=number, app=app, kind=kind, mode=mode)
             failure = outcomes.fault(row)
+            if failure and (outcomes.measured(row) or row.get('covered')):
+                row.update(close_fault=failure, outcome='covered window' if row.get('covered') else 'ok')
+                failure = None
             # Keep the existing typing retries for a momentary loss of focus.
-            retry_typing = mode == 'typing' and row['outcome'] not in ('ok','dialog') and attempt < 2
+            retry_typing = (mode=='typing' and attempt<2 and not row.get('covered')
+                            and row['outcome'] not in ('ok','dialog','no word','no window','died','window changed'))
             if not failure and not retry_typing:
                 break
             data.setdefault('failed_tries', []).append(dict(row))
@@ -295,7 +314,8 @@ def collect(data, measure, checkpoint):
                 checkpoint()
         runs.append(row)
         if failure:
-            data['left_out'][app] = outcomes.PREFIX+failure
+            missing = data.setdefault('tool_failures',{}).setdefault(kind,{}).setdefault(mode,{})
+            missing[app] = outcomes.PREFIX+failure
         elif row['outcome'] == 'dialog' or row.get('covered'):
             data['left_out'][app] = row.get('why', 'window covered or dialog')
         elif row['outcome'] != 'ok':
@@ -305,11 +325,15 @@ def collect(data, measure, checkpoint):
             times[kind, app] = row['word_ms']
         data['complete_through'] = number if last else number-1
         checkpoint()
-        if is_diary and (data['missing'][kind] or set(data['left_out'])-outcomes.exclusions(data).keys()):
+        if is_diary and (data['missing'][kind] or data['left_out']):
             return
     data['complete_through'] = rounds.ROUNDS
     if not is_diary:
-        data['positions'] = rounds.positions(data)
+        # A memory-only turn still occupies a position after an opening failure.
+        turns = {(r['round'],r['kind'],r['app']) for r in runs if r['mode']=='word'}
+        ordered = [dict(r,mode='word') if r['mode']=='memory' and
+                   (r['round'],r['kind'],r['app']) not in turns else r for r in runs]
+        data['positions'] = rounds.positions(dict(data,runs=ordered))
         checkpoint()
     if is_diary and diary.all_runs(data):
         data['outcome'] = 'ok'
@@ -331,14 +355,16 @@ def summarize(data):
             # The scrolling set has one opening per app, only to know when the note stands.
             stats = {} if data.get('part') == 'scroll' else tables.summary(data, kind, app)
             result[kind][app] = stats
-            if kind == 'five' and (stats or data.get('part') == 'scroll') and app not in data['left_out'] and data['scroll'] and app not in data['skipped']['scroll']:
+            if (kind=='five' and (stats or data.get('part')=='scroll') and data['scroll']
+                    and app not in data['left_out'] and app not in data['skipped']['scroll']
+                    and app not in data['missing'][kind] and app not in outcomes.missing(data,kind,'scroll')):
                 samples = [r for r in data['runs'] if r['app'] == app and r['mode'] == 'scroll'
                            and r['outcome'] == 'ok' and r['round']]
                 if sorted(r['round'] for r in samples) != list(range(1, rounds.ROUNDS+1)):
                     raise ValueError('Incomplete scrolling rounds')
                 for key in ('still_share', 'standstill_ms', 'empty_share'):
                     values = [r[key] for r in samples]
-                    stats[key] = dict(median=median(values), min=min(values), max=max(values))
+                    stats[key] = tables.spread(values)
     return result
 
 
@@ -349,6 +375,83 @@ def running(apps=None):
     return [n for n in names if any(n in p and not p.startswith(lib.RUN+'/') for p in paths)]
 
 
+def binding(directory):
+    return {n: hashlib.sha256(steps.read(directory/n)).hexdigest() for n in ('before.json','local.json','ready.json')}
+
+
+def defer(directory,data,guard):
+    piece = data['pieces'][-1]
+    piece['interrupted'] = True
+    # A later quiet period never extends permission past the last quiet poll.
+    for app,spans in piece['launches'].items():
+        piece['launches'][app] = [[start,min(end,guard.safe_until)] for start,end in spans if start<=guard.safe_until]
+    save(directory/'local.json',data)
+    save(directory/'piece-active',binding(directory))
+    print('Paused, cleanup waits for 15 quiet minutes')
+    raise SystemExit(75)
+
+
+def reconcile(directory,home,data,guard,kept=None):
+    piece = data['pieces'][-1]
+    launches = piece['launches']
+    before = load(directory/'before.json')
+    guard()
+    for app in launches:
+        if app not in homes.IDS or app=='release':
+            raise SystemExit('Unknown launch during cleanup')
+        if 'registered '+str(lib.bundle(app)) in before.get(app, {}):
+            continue
+        if app=='compare':
+            diary.withdraw(directory,guard=guard)
+        else:
+            homes.withdraw(Path(lib.bundle(app)),guard=guard)
+    time.sleep(3)
+    guard()
+    if kept is not None:
+        kept.retry(launches,guard)
+    after = homes.state(home)
+    homes.clean_piece(home,before,after,launches,guard=guard)
+    guard()
+    current = compare(directory,before,home)
+    retained = {n for _,app,path in homes.differences(before,current) if (n:=homes.recent_change(home,app,path))}
+    left = kept.wrong() if kept is not None else []
+    retained.update(n for n in left if homes.recent(n))
+    if retained:
+        piece['retained_recent'] = sorted(retained)
+        data['not_put_back'] = sorted(set(data.get('not_put_back',[])) | retained)
+        print('Recent lists left unchanged',*sorted(retained))
+    wrong = homes.unexplained(home,before,current,launches,piece['containers'],retained)
+    foreign = 'owner' in piece and not running(['release']) and homes.simplemd_trees(home)!=piece['owner']
+    left = [n for n in left if not homes.recent(n)]
+    if wrong or foreign or left:
+        data.update(outcome='not complete',summary={})
+        data['not_put_back'] = sorted(set(data.get('not_put_back',[])) | set(left))
+        save(directory/'local.json',data)
+        raise SystemExit('Review home folder changes: '+' '.join([*left,*(n for _,_,n in wrong),
+                         *(['installed SimpleMD folders'] if foreign else [])]))
+    guard()
+    piece.pop('interrupted',None)
+    save(directory/'local.json',data)
+    (directory/'piece-active').unlink()
+
+
+def resume_cleanup(directory,home,data,copies):
+    active = directory/'piece-active'
+    piece = data.get('pieces',[{}])[-1]
+    if not piece.get('interrupted') or load(active)!=binding(directory):
+        raise SystemExit('Previous piece did not finish cleanup. Review the home folder changes.')
+    guard = QuietGuard()
+    try:
+        if guard.poll(float('inf')) < 900:
+            raise SystemExit(75)
+        kept = homes.Kept.reopen(home,copies,piece)
+        reconcile(directory,home,data,guard,kept)
+    except (Pause,UnsafeCleanup) as error:
+        if str(error) in ('Mac in use, locked or asleep','Input since the start of this piece'):
+            raise SystemExit(75)
+        raise
+
+
 def run(directory, shipping, minutes, copies, only=(), previews=False, part='all'):
     lib.prepared(directory)
     deadline = time.monotonic() + minutes*60
@@ -356,8 +459,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
     if ready['recipe'] != recipe():
         raise SystemExit('Scripts changed since preparation')
     result = directory/'local.json'
-    if (directory/'piece-active').exists():
-        raise SystemExit('Previous piece did not finish cleanup. Review the home folder changes.')
+    active = lib.direct_file(directory/'piece-active',directory)
     if running():
         raise SystemExit('One of the apps is open')
     apps = ready['apps']
@@ -429,6 +531,8 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
             raise SystemExit('Diary changed since this set started')
         if not set(data.get('attempted', [])).issubset(apps):
             raise SystemExit('Unexpected app in the diary set')
+    if active.exists():
+        resume_cleanup(directory,Path.home(),data,copies)
     drop_partial(data)
     rounds.select_apps(data)
     if len(data['left_out']) == len(apps):
@@ -444,11 +548,14 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
     for change in homes.differences(old, before):
         print('Between pieces, retained', *change)
     save(directory/'before.json', before)
-    kept = homes.Kept(home, copies/datetime.now().strftime('%b%d-%H%M%S-%f'))
+    backup = copies/datetime.now().strftime('%b%d-%H%M%S-%f')
+    kept = homes.Kept(home,backup)
     launches = {}
     guard = QuietGuard()
-    data.setdefault('pieces', []).append(dict(launches=launches, containers=containers))
-    active = directory/'piece-active'
+    piece = dict(launches=launches,containers=containers,backup=backup.name)
+    if is_diary:
+        piece['owner'] = owner
+    data.setdefault('pieces', []).append(piece)
     active.touch(exist_ok=False)
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
 
@@ -459,21 +566,21 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         def record(row):
             nonlocal interval
             if base in homes.IDS and 'app_start_ns' in row and 'app_end_ns' in row:
-                interval = guard.interval(row)
+                interval = guard.span(row)
                 launches.setdefault(base, []).append(interval)
                 data['attempted'] = sorted(set(data.get('attempted', [])) | {base})
 
         try:
-            quiet(deadline)
+            guard.poll(deadline)
             if launches:
-                left = kept.retry(launches,guard)
+                left = [n for n in kept.retry(launches,guard) if not homes.recent(n)]
                 if left:
                     raise UnsafeCleanup('Review service files ' + ' '.join(left))
             look = app != 'control' and mode == 'word' and not any(
                 r['app'] == app and r['kind'] == kind and r['mode'] == mode for r in data['runs'])
             launch = diary.launch if is_diary else rounds.launch
             row = launch(app, kind, mode, after, 'picture', texts[kind],
-                         guard=lambda: quiet(deadline), audit=look, on_exit=record)
+                         guard=lambda: guard.poll(deadline), audit=look, on_exit=record)
             private = homes.private_files(row.pop('outside', []), home, directory, ready['owners'])
             if private:  # Never print or store the names.
                 row = dict(outcome='dialog', why=f'opened {len(private)} files of this Mac')
@@ -481,18 +588,19 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             return dict(outcome='measurement failed', why=type(e).__name__)
         finally:
-            touched, left = kept.restore(app=base, interval=interval, guard=guard)
-            for name in touched:
-                data.setdefault('put_back', {}).setdefault(app, {}).setdefault(name, 0)
-                data['put_back'][app][name] += 1
-            if left:
-                print('Pending service files', *left)
+            if not guard.failure:
+                touched, left = kept.restore(app=base, interval=interval, guard=guard)
+                for name in touched:
+                    data.setdefault('put_back', {}).setdefault(app, {}).setdefault(name, 0)
+                    data['put_back'][app][name] += 1
+                if left:
+                    print('Pending service files', *left)
 
     try:
         quiet(deadline)
         if subprocess.check_output([directory/'measure', '--reader'], text=True).strip() != 'picture':
             raise Pause('window capture unavailable')
-        if is_diary and (data['missing']['diary'] or set(data['left_out'])-outcomes.exclusions(data).keys()):
+        if is_diary and (data['missing']['diary'] or data['left_out']):
             raise SystemExit('Diary set not complete')
         if data['complete_through'] == rounds.ROUNDS:
             if is_diary and not diary.complete(data):
@@ -502,48 +610,29 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         data['summary'] = summarize(data)
         if is_diary and not data['summary']:
             raise SystemExit('Diary set not complete')
-    except Pause as e:
-        if launches and str(e) != 'time limit':
+    except (Pause,UnsafeCleanup) as e:
+        if str(e) in ('Mac in use, locked or asleep','Input since the start of this piece'):
             guard.failure = str(e)
+        elif str(e) != 'time limit':
+            raise
         print('Paused,', e)
     finally:
-        save(result, data)
+        save(result,data)
         try:
-            if guard.failure:
-                raise UnsafeCleanup(guard.failure)
-            for app in launches:
-                if 'registered '+str(lib.bundle(app)) in before.get(app, {}):
-                    continue
-                if app == 'compare':
-                    diary.withdraw(directory,guard=guard)
-                else:
-                    homes.withdraw(Path(lib.bundle(app)),guard=guard)
-            time.sleep(3)
-            kept.retry(launches,guard)
-            after = homes.state(home)
-            homes.clean_piece(home, before, after, launches, guard=guard)
+            reconcile(directory,home,data,guard,kept)
         except UnsafeCleanup as error:
-            print('Cleanup refused', error)
-        current = compare(directory, before)
-        wrong = homes.unexplained(home,before,current,launches,containers)
-        foreign = is_diary and not running(['release']) and homes.simplemd_trees(home) != owner
-        left = kept.wrong()
-        if left:
-            data['not_put_back'] = left
-            print('Could not put back', *left)
-        if wrong or foreign or left or guard.failure:
-            data.update(outcome='not complete', summary={})
-            save(result, data)
-            raise SystemExit('Review the home folder changes. Cleanup stopped. ' + ' '.join(left))
-        active.unlink()
+            if str(error) not in ('Mac in use, locked or asleep','Input since the start of this piece'):
+                raise
+            piece['backup_hash'] = hashlib.sha256(steps.read(backup/'hashes.json')).hexdigest()
+            defer(directory,data,guard)
 
 
 def unexpected(before, after, launches=None):
     return homes.unexplained(Path.home(),before,after,launches or {})
 
 
-def compare(directory, before):
-    current = homes.state(Path.home())
+def compare(directory, before,home=None):
+    current = homes.state(home or Path.home())
     save(directory/'after.json', current)
     changes = list(homes.differences(before, current))
     for change in changes:
@@ -561,7 +650,7 @@ def clean(directory):
     data = load(directory/'local.json')
     before, after = load(directory/'before.json'), load(directory/'after.json')
     piece = data.get('pieces', [{}])[-1]
-    if homes.unexplained(Path.home(), before, after, piece.get('launches',{}),piece.get('containers')):
+    if homes.unexplained(Path.home(), before, after, piece.get('launches',{}),piece.get('containers'),piece.get('retained_recent',())):
         raise SystemExit('Review the home folder changes')
 
 

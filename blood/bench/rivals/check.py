@@ -16,6 +16,13 @@ import rounds
 
 
 class Inputs(unittest.TestCase):
+    def test_recorder_warmup(self):
+        starts = []
+        check_recorder.delays(lambda *a,**kw: starts.append((a,kw)))
+        self.assertEqual(len(starts),12)
+        self.assertEqual(starts[:3],[(('delay',d),{'warmup':True}) for d in (50,200,1000)])
+        self.assertEqual(starts[3:],[(('delay',d),{}) for d in (50,200,1000)]*3)
+
     def test_known_answers(self):
         def sample(prior=314, latest=330, delay=200, first=143):
             early = 90 if prior is None else prior

@@ -9,6 +9,8 @@ import stat
 import subprocess
 import tempfile
 import time
+from urllib.parse import unquote, urlsplit
+from xml.parsers.expat import ExpatError
 
 from lib import SOURCE
 from prepare import verify
@@ -35,11 +37,56 @@ RECENT = 'Library/Application Support/com.apple.sharedfilelist/com.apple.LSShare
 RECENT_ALL = 'Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.RecentDocuments.sfl4'
 
 
+def recent(name):
+    return name == RECENT_ALL or name.startswith(RECENT) and name.endswith('.sfl4')
+
+
+def recent_only_ours(backup, current, run):
+    """Unknown archives, bookmark blobs and mixed changes must stay untouched."""
+    if not run or not Path(run).is_absolute():
+        return False
+    root = Path(run).resolve()
+    def others(raw):
+        doc = plistlib.loads(raw)
+        entries = doc.pop('items')
+        if not isinstance(entries,list):
+            raise ValueError
+        retained, own = [], []
+        for entry in entries:
+            value = entry
+            if isinstance(entry,dict):
+                fields = set(entry) & {'path','URL','url'}
+                if len(fields)!=1 or 'Bookmark' in entry or 'bookmark' in entry:
+                    raise ValueError
+                value = entry[fields.pop()]
+            if not isinstance(value,str):
+                raise ValueError
+            if value.startswith('file:'):
+                url = urlsplit(value)
+                if url.netloc not in ('','localhost') or url.query or url.fragment:
+                    raise ValueError
+                value = unquote(url.path,errors='strict')
+            path = Path(value)
+            if not path.is_absolute() or '..' in path.parts:
+                raise ValueError
+            if root not in path.parents or root not in path.resolve().parents:
+                retained.append(entry)
+            else:
+                own.append(entry)
+        return doc, retained, own
+    try:
+        old, new = others(backup), others(current)
+        return old[:2]==new[:2] and old[2]!=new[2]
+    except (ValueError,KeyError,TypeError,AttributeError,OSError,RuntimeError,ExpatError,plistlib.InvalidFileException):
+        return False
+
+
 class Kept:
     """Copies of the files on this Mac that an app is known to change. They go back after every launch."""
 
     def __init__(self, home, folder):
         folder.mkdir(mode=0o700, parents=True)
+        self.tried = set()
         self.home, self.folder, self.hashes = home.resolve(), folder, {}
         for name in sorted(changeable(home)):
             copy = folder/name
@@ -48,10 +95,34 @@ class Kept:
             self.hashes[name] = verify(copy, verify(home/name))
         (folder/'hashes.json').write_text(json.dumps(self.hashes, indent=2)+'\n')
 
+    @classmethod
+    def reopen(cls, home, copies, piece):
+        name = piece['backup']
+        if name in ('.','..','') or Path(name).name != name:
+            raise ValueError('Invalid backup folder')
+        folder = lib.direct_directory(copies/name,copies)
+        index = lib.direct_file(folder/'hashes.json',folder).read_bytes()
+        if hashlib.sha256(index).hexdigest() != piece['backup_hash']:
+            raise ValueError('Backup index changed')
+        kept = cls.__new__(cls)
+        kept.home, kept.folder, kept.hashes = home,folder,json.loads(index)
+        kept.tried = {n for n in kept.hashes if recent(n)}
+        for n,digest in kept.hashes.items():
+            verify(lib.direct_file(folder/n,folder),digest)
+        return kept
+
     def wrong(self):
-        return [n for n, digest in self.hashes.items()
-                if (self.home/n).resolve() != self.home/n or not (self.home/n).is_file()
-                or (self.home/n).stat().st_nlink != 1 or verify(self.home/n) != digest]
+        changed = []
+        for name,digest in self.hashes.items():
+            path = self.home/name
+            try:
+                if path.resolve()==path and path.is_file() and path.stat().st_nlink==1 and verify(path)==digest:
+                    continue
+            except OSError:
+                if not recent(name):
+                    raise
+            changed.append(name)
+        return changed
 
     def restore(self, wait=1.5, *, guard, app=None, interval=None):
         """Put back what differs. The services that own these files may write once more, so look again later."""
@@ -70,25 +141,41 @@ class Kept:
                 if interval is not None and (path.resolve() != path or not path.is_file()
                         or path.stat().st_nlink != 1 or not during(path.stat().st_mtime_ns, [interval])):
                     continue
-                touched.add(name)
-                self._put_back(name)
+                if self._put_back(name,guard):
+                    touched.add(name)
             if touched:
                 time.sleep(wait)
-            if not self.wrong():
+            if not any(n not in self.tried for n in self.wrong()):
                 break
         return sorted(touched), self.wrong()
 
 
-    def _put_back(self, name):
+    def _put_back(self, name, guard):
         try:
+            if recent(name):
+                if name in self.tried:
+                    return False
+                self.tried.add(name)
+                path = lib.direct_file(self.home/name,self.home)
+                backup = lib.direct_file(self.folder/name,self.folder).read_bytes()
+                raw = path.read_bytes()
+                if (hashlib.sha256(backup).hexdigest()!=self.hashes[name]
+                        or not recent_only_ours(backup,raw,lib.RUN)):
+                    return False
+                guard()
+                if lib.direct_file(path,self.home).read_bytes()!=raw:
+                    return False
             subprocess.run(['cp', '-p', self.folder/name, self.home/name], check=True, capture_output=True)
-        except (OSError, subprocess.CalledProcessError):
+            return True
+        except (OSError, ValueError, subprocess.CalledProcessError):
             print('Pending restore', name)  # The end-of-piece comparison decides.
 
     def retry(self, launches, guard):
         # This is a separate repair of backed-up service files only. Never
         # widen the launch intervals used for file removal.
         for name in self.wrong():
+            if name in self.tried:
+                continue
             path = self.home/name
             if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
                 continue
@@ -100,7 +187,7 @@ class Kept:
             print('Retrying late system write', name)
             guard()
             if path.resolve() == path and path.is_file() and path.stat().st_nlink == 1 and path.stat().st_mtime_ns == stamp:
-                self._put_back(name)
+                self._put_back(name,guard)
         return self.wrong()
 
 
@@ -347,7 +434,7 @@ def remove_new(home, app, before, after, intervals=(), *, guard):
         return
     current = snapshot(home, app)
     # macOS protects sandbox containers. They stay and are named.
-    allowed = [home/name for name in roots(app) if name not in PRIVATE and not name.startswith('Library/Containers/')
+    allowed = [home/name for name in roots(app) if not recent(name) and name not in PRIVATE and not name.startswith('Library/Containers/')
                and str(home/name) not in before[app] and created_during(home/name, intervals, birth_only=True)]
     # Check timestamps before removing any children, since removal changes
     # their parent's modification time. Recheck identity at deletion.
@@ -409,10 +496,21 @@ def clean_piece(home, before, after, launches, *, guard):
         remove_new(home,app,before,after,intervals,guard=guard)
 
 
-def unexplained(home, before, after, launches, containers=None):
+def recent_change(home, app, name):
+    if app == 'shared' and name == RECENT_ALL:
+        return name
+    if app in IDS:
+        key = RECENT+IDS[app].lower()+'.sfl4'
+        if name == str(home/key):
+            return key
+
+
+def unexplained(home, before, after, launches, containers=None, retained_recent=()):
     wrong = []
     retained = set()
     for change, app, name in differences(before, after):
+        if recent_change(home,app,name) in retained_recent:
+            continue
         old, new = before.get(app, {}).get(name), after.get(app, {}).get(name)
         if old and new and old[0] == new[0] == 'dir' and old[3] == new[3]:
             continue  # Adding and removing a child changes the directory timestamp.

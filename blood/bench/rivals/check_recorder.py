@@ -63,6 +63,14 @@ def known_answer(row):
                 onscreen_to_first_picture_ms=first-onscreen, truth_ms=[paint,paint+2*frame], test_onscreen_ms=onscreen, test_paint_ms=paint)
 
 
+def delays(run):
+    for delay in (50, 200, 1000):
+        run('delay',delay,warmup=True)
+    for _ in range(3):
+        for delay in (50, 200, 1000):
+            run('delay', delay)
+
+
 def rehearse(root):
     if not diary.hosted() or root != Path('/tmp/night').resolve():
         raise SystemExit('Only on the disposable rehearsal Mac')
@@ -81,12 +89,18 @@ def rehearse(root):
             errors.append(message)
             print('FAIL', message, flush=True)
 
-    def run(kind, delay=0, mb=0, mode='word', after=0):
+    def run(kind, delay=0, mb=0, mode='word', after=0, warmup=False):
         lib.STAND['text'] = (kind, delay, mb)
         log = root/app/'kept-probe/h/paint'
         log.unlink(missing_ok=True)
         row = rounds.launch(app, 'probe', mode, after, 'picture', note)
         row.update(test=kind, delay_ms=delay, allocated_mb=mb)
+        if warmup:
+            row['test'] = 'warm-up, not judged'
+            proof.setdefault('warmup',[]).append(row)
+            print(row,flush=True)
+            save()
+            return
         proof['starts'].append(row)
         save()
         label = f'{kind} {delay} ms {mb} MiB'
@@ -129,9 +143,7 @@ def rehearse(root):
         save()
         return row
 
-    for _ in range(3):
-        for delay in (50, 200, 1000):
-            run('delay', delay)
+    delays(run)
     run('chrome')
     run('split')
     run('chrome', mode='memory')

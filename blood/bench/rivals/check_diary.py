@@ -85,11 +85,12 @@ class Diary(unittest.TestCase):
                 return dict(outcome='recorder did not start')
             return sample(app,*args)
         local.collect(data,fail,lambda:None)
-        self.assertEqual(len(data['failed_tries']),3)
+        self.assertEqual(len(data['failed_tries']),6)
+        self.assertEqual({r['mode'] for r in data['failed_tries']},{'word','memory'})
         self.assertEqual(sum(r['app']=='compare' for r in data['runs']),22)
         steps.validate(data,'diary',10)
         self.assertIn('no result',report.diary_table(data))
-        self.assertEqual(report.diary_table(data).count('recorder did not start'),4)
+        self.assertEqual(report.diary_table(data).count('recorder did not start'),8)
         data['failed_tries'].clear()
         with self.assertRaises(ValueError):
             steps.validate(data,'diary',10)
@@ -472,7 +473,8 @@ if __name__ == '__main__':
             (root/'open-2.json').write_bytes(unchanged)
             (root/'steps/scroll').unlink()
             (root/'scroll.json').unlink()
-            local.save(root/'fixture', dict(part='scroll', rounds=1, complete_through=1, scroll=False, runs=[], calibrations=[{'outcome':'recorder missed at least 2%'}]*3,
+            local.save(root/'fixture', dict(part='scroll', rounds=1, complete_through=1, scroll=False, runs=[], calibrations=[dict(outcome='recorder missed at least 2%',call=c,attempt=a)
+                                                for c in range(1,4) for a in range(1,4)],
                                             left_out={}, missing={}, skipped={'scroll':dict.fromkeys(lib.APPS,'recorder check failed')}))
             failure = night(16)
             self.assertIn('recorder check failed, nobody was scrolled', failure.stdout)

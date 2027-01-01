@@ -82,7 +82,7 @@ static BOOL completeFamily(NSMutableSet *set, NSDictionary *parent, NSSet *unres
     return YES;
 }
 
-static NSMutableSet<NSNumber *> *family(void) {
+static NSMutableSet<NSNumber *> *census(void) {
     static pid_t (*owner)(pid_t);
     if (!owner) owner = dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid");
     pid_t all[8192]; int n = proc_listallpids(all, sizeof all);
@@ -120,6 +120,20 @@ static NSMutableSet<NSNumber *> *family(void) {
         return nil;
     return set;
 }
+static NSMutableSet *retryCensus(NSMutableSet *(^count)(void)) {
+    NSUInteger retries = 0;
+    NSMutableSet *members = count();
+    while (!members && retries < 5) {
+        usleep(20000);
+        retries++;
+        members = count();
+    }
+    out[@"census_retries"] = @([out[@"census_retries"] unsignedIntegerValue] + retries);
+    return members;
+}
+static NSMutableSet<NSNumber *> *family(void) {
+    return retryCensus(^NSMutableSet *{ return census(); });
+}
 static double footprint(NSSet *pids, NSMutableDictionary *cpu) {
     static mach_timebase_info_data_t tb; if (!tb.denom) mach_timebase_info(&tb);
     double bytes = 0;
@@ -154,10 +168,13 @@ static NSArray *names(NSSet *pids) {
 }
 
 // ---- the end
+static void recordCensus(NSSet *pids) {
+    if (!pids) out[@"close_fault"] = @"incomplete process list";
+}
 static void closeApp(void) {
     if (app <= 0) return;
     NSSet *pids = family(); int status;
-    if (!pids && [out[@"outcome"] isEqual:@"ok"]) out[@"outcome"] = @"incomplete process list";
+    recordCensus(pids);
     out[@"app_end_ns"] = @(clock_gettime_nsec_np(CLOCK_REALTIME));
     out[@"app_runtime_ns"] = @(llround((now()-t0)*1e6));
     if (opened) {
@@ -192,6 +209,12 @@ static volatile sig_atomic_t told;
 static BOOL diagnostic;
 static void saveWindow(void);
 static __attribute__((noreturn)) void finish(NSString *outcome, NSString *why) {
+    // Memory may already be complete while the extra ten-second CPU sample is pending.
+    if (out[@"memory_mb"] && ([outcome isEqual:@"incomplete process list"] ||
+                              [outcome isEqual:@"incomplete CPU sample"])) {
+        out[@"close_fault"] = outcome;
+        outcome = @"ok";
+    }
     if (scrollingDocument && [@[@"no window", @"capture timeout", @"capture failed",
                                  @"recognition failed"] containsObject:outcome]) {
         why = why ?: outcome;
@@ -919,9 +942,11 @@ int main(int argc, char **argv) { @autoreleasepool {
         int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
         NSString *ours = [[[out[@"program"] componentsSeparatedByString:@"/Contents/"][0] stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
         NSSet *pids = family();
-        if (!pids) finish(@"incomplete process list", nil);
-        if (checkFiles) out[@"outside"] = outside(ours, pids);
-        out[@"programs"] = names(pids);
+        recordCensus(pids);
+        if (pids) {
+            if (checkFiles) out[@"outside"] = outside(ours, pids);
+            out[@"programs"] = names(pids);
+        }
         if (!n) finish(@"no window", nil);
         if (n > 1) finish(@"dialog", @"more than one window");
         finish(read ? @"ok" : @"no word", nil);

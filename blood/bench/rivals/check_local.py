@@ -137,7 +137,9 @@ class Local(unittest.TestCase):
         with self.assertRaises(local.Pause):
             local.collect(d,measure,lambda:None)
         with patch.object(local.time,'sleep'):
-            local.collect(d,measure,lambda:None)
+            for i in range(3):
+                local.collect(d,measure,lambda:None)
+                self.assertEqual(d['scroll'],i<2)
         self.assertFalse(d['scroll'])
         self.assertEqual(d['complete_through'],10)
         self.assertTrue(all(r['round']==0 for r in d['runs']))
@@ -156,7 +158,9 @@ class Local(unittest.TestCase):
                         return dict(outcome='ok',word_ms=1)
                     local.collect(d,measure,lambda:None)
                     self.assertEqual(len(d.get('failed_tries',[])),attempts)
-                    self.assertEqual(app in d['left_out'],attempts==3)
+                    self.assertNotIn(app,d['left_out'])
+                    failures = d.get('tool_failures',{}).get('small',{}).get('memory',{})
+                    self.assertEqual(app in failures,attempts==3)
                     steps.validate(d,'open-2',10)
                     d['apps'] = {a:dict(name=a) for a in d['apps']}
                     self.assertEqual(report.repeated(d),
@@ -164,8 +168,8 @@ class Local(unittest.TestCase):
                     d['stopped_tries'] = [[dict(d['failed_tries'][0],round=2)]]
                     self.assertIn('round 2',report.repeated(d)[-1])
                     if attempts==3:
-                        self.assertIn('tool',d['left_out'][app])
-                        self.assertIn('incomplete process list',d['left_out'][app])
+                        self.assertIn('tool',failures[app])
+                        self.assertIn('incomplete process list',failures[app])
                         before = list(d['runs'])
                         d['runs'].remove(next(r for r in before if r['app']==app))
                         with self.assertRaises(ValueError):
@@ -583,17 +587,20 @@ class Local(unittest.TestCase):
                     guard.interval(dict(row,app_runtime_ns=3_000_000_000))
 
     def test_service_retry_does_not_extend_delete_interval(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lib,'RUN',str(Path(tmp).resolve()/'run')):
             home = Path(tmp).resolve()/'home'
             recent = home/homes.RECENT_ALL
             other = home/'Library/Preferences/md.obsidian.plist'
             for file in (recent,other):
                 file.parent.mkdir(parents=True,exist_ok=True)
                 file.write_text('baseline')
+            baseline = plistlib.dumps(dict(items=[]))
+            recent.write_bytes(baseline)
             kept = homes.Kept(home,home.parent/'back')
             end = time.time_ns()-20_000_000_000
             interval = [end-1_000_000_000,end+local.LATE]
             for file in (recent,other): file.write_text('late')
+            recent.write_bytes(plistlib.dumps(dict(items=[lib.RUN+'/test.md'])))
             # A retry can occur much later, but the write must be inside the interval.
             for file in (recent,other): os.utime(file, ns=(end+3_000_000_000,)*2)
             guard = Mock()
@@ -601,9 +608,9 @@ class Local(unittest.TestCase):
             with patch.object(time,'sleep'), patch('builtins.print') as notice:
                 kept.retry(launches,guard)
                 self.assertTrue(notice.called)
-            self.assertEqual(recent.read_text(),'baseline')
+            self.assertEqual(recent.read_bytes(),baseline)
             self.assertEqual(other.read_text(),'late')
-            self.assertEqual(guard.call_count,1)
+            self.assertEqual(guard.call_count,2)  # Recheck after reading entries.
             self.assertEqual(launches['zettlr'][0][1],end+8_000_000_000)
             new = home/'Library/Caches/com.zettlr.app'
             new.mkdir(parents=True)
@@ -627,17 +634,18 @@ class Local(unittest.TestCase):
         # macOS writes the recent lists shortly after the app is gone. Later writes are the owner's.
         for late, back in ((3, True), (20, False)):
             for name in (homes.RECENT_ALL, homes.RECENT+'com.zettlr.app.sfl4'):
-                with tempfile.TemporaryDirectory() as tmp:
+                with tempfile.TemporaryDirectory() as tmp, patch.object(lib,'RUN',str(Path(tmp).resolve()/'run')):
                     home = Path(tmp).resolve()/'home'
                     path = home/name
                     path.parent.mkdir(parents=True)
-                    path.write_text('before')
+                    baseline = plistlib.dumps(dict(items=[]))
+                    path.write_bytes(baseline)
                     kept = homes.Kept(home, home.parent/'copy')
                     end = time.time_ns()-int(30e9)
-                    path.write_text('late')
+                    path.write_bytes(plistlib.dumps(dict(items=[lib.RUN+'/test.md'])))
                     os.utime(path, ns=(end+late*10**9,)*2)
                     _, left = kept.restore(0, guard=lambda:None, app='zettlr', interval=[end-10**9, end+local.LATE])
-                    self.assertEqual((path.read_text() == 'before', left), (back, [] if back else [name]))
+                    self.assertEqual((path.read_bytes() == baseline, left), (back, [] if back else [name]))
 
     def test_piece_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -804,21 +812,21 @@ class Local(unittest.TestCase):
     def test_put_back(self):
         with tempfile.TemporaryDirectory() as d:
             home, copies = Path(d).resolve()/'home', Path(d).resolve()/'copies'
-            lists = home/homes.RECENT/'md.obsidian.sfl4', home/homes.RECENT_ALL
+            lists = home/'Library/Preferences/com.zettlr.app.plist', home/homes.RECENT_ALL
             for path in lists:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('mine')
-            before = {'obsidian': homes.snapshot(home, 'obsidian')}
+            before = {'zettlr': homes.snapshot(home, 'zettlr')}
             kept = homes.Kept(home, copies)
             self.assertEqual(kept.restore(0,guard=lambda:None), ([], []))
             for change in (lambda p: p.write_text('changed'), lambda p: p.unlink()):
                 change(lists[0])
-                self.assertEqual(kept.restore(0,guard=lambda:None), ([homes.RECENT+'md.obsidian.sfl4'], []))
+                self.assertEqual(kept.restore(0,guard=lambda:None), (['Library/Preferences/com.zettlr.app.plist'], []))
                 self.assertEqual([p.read_text() for p in lists], ['mine', 'mine'])
-                self.assertEqual(list(homes.differences(before, {'obsidian': homes.snapshot(home, 'obsidian')})), [])
+                self.assertEqual(list(homes.differences(before, {'zettlr': homes.snapshot(home, 'zettlr')})), [])
             with patch.object(subprocess, 'run'):  # Something keeps writing.
                 lists[0].write_text('changed')
-                self.assertEqual(kept.restore(0,guard=lambda:None)[1], [homes.RECENT+'md.obsidian.sfl4'])
+                self.assertEqual(kept.restore(0,guard=lambda:None)[1], ['Library/Preferences/com.zettlr.app.plist'])
 
     def test_private_files(self):
         home, own = Path('/Users/a'), Path('/Users/a/.t3/run')

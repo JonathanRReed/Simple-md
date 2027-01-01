@@ -40,11 +40,17 @@ measure() { # NAME, options for local.py
         (cd "$here" && python3 -B local.py run "$D" --minutes "$(left)" --app "$APP" --copies "$H/before-rivals" --previews --rounds "${ROUNDS:-10}" "$@"); rc=$?
         kill $watch 2>/dev/null; wait $watch 2>/dev/null
         rm -f "$H/MEASURING"
+        if [ "$rc" = 75 ]; then
+            [ "$(left)" -gt 3 ] || return 2
+            sleep 10
+            continue
+        fi
         through=$(steps through) || return 1
         say "$name: the piece ended with $rc, complete through round $through"
         [ $rc = 0 ] && [ "$through" != "${ROUNDS:-10}" ] && { sleep 10; continue; }
         break
     done
+    [ "$rc" = 75 ] && return 2
     [ "$rc" = 0 ] || { say "$name: stopped with an error"; return 1; }
     if [ ! -f "$D/local.json" ]; then
         # No time left, or the Mac was in use all along: nothing is wrong, the next call starts this set.
