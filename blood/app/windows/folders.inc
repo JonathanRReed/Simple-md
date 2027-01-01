@@ -1,3 +1,4 @@
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <atomic>
 #include <memory>
