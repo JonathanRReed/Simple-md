@@ -205,3 +205,12 @@ test "MDX site reader marks both branches and distinguishes fence switches" {
         assert fence_filename("ts $flag")==""
     }
 }
+
+test "MDX site reader closes a template before real headings and code" {
+    let body="export async function Section() {\n  const raw = `~~~js\n\u{24}{run(`example`)}\n~~~`\n  return <View />\n}\n\n# Title\n\n<Steps>\n\n```js\nreal()\n```\n\n</Steps>"
+    let s=page_words(body,false)?
+    assert s.contains("Title") && s.contains("real()") && !s.contains("<Steps>") && !s.contains("```") && !s.contains("example")
+    let tag="<APIDocs\n  code={`\ntype Item = {\n  /**\n   * text\n   */\n  foo: string\n}\nexport default Item`}\n/>\n\nAfter."
+    let words=page_words(tag,false)?
+    assert words.contains("After.") && !words.contains("export default") && !words.contains("foo:")
+}
