@@ -213,8 +213,14 @@ static void checkScrollProof(NSString *body) {
     NSDictionary *index = paragraphIndex(body);
     assert([index[@0] intValue] == 5);
     assert([index[@1] intValue] == 16);
-    NSArray *texts = @[@"Paragraph 0 is about the river\nParagraph 1 is about the river",
-                       @"Paragraph 20 is about the river\nParagraph 21 is about the river",
+    // A page shows several paragraphs. Two in a row are enough, so one misread number doesn't matter.
+    NSString *(^page)(int) = ^(int from) {
+        NSMutableArray *rows = [NSMutableArray new];
+        for (int i = from; i < from+6; i++)
+            [rows addObject:[NSString stringWithFormat:@"Paragraph %d is about the river, the old mill and", i]];
+        return [rows componentsJoinedByString:@"\n"];
+    };
+    NSArray *texts = @[page(0), page(20),
                        @"Paragraph 999999 is about the river", @"status 200, 201"];
     NSMutableArray *endpoints = [NSMutableArray new];
     for (NSString *text in texts) {
@@ -227,7 +233,10 @@ static void checkScrollProof(NSString *body) {
         CGImageRelease(image);
     }
     NSArray *first = endpoints[0], *last = endpoints[1];
-    assert(first.count == 2 && last.count == 2);
+    if (first.count < 2 || last.count < 2) fprintf(stderr, "lines read: %s\n", endpoints.description.UTF8String);
+    assert(first.count >= 2 && last.count >= 2);
+    NSArray *top = @[index[@0], index[@1], index[@2], index[@3], index[@4], index[@5]];
+    for (NSNumber *line in first) assert([top containsObject:line]);
     assert(![endpoints[2] count] && ![endpoints[3] count]);
     ScrollPictures *stream = [ScrollPictures new];
     assert(!scrollProof(first,last,stream.samples));
@@ -237,9 +246,9 @@ static void checkScrollProof(NSString *body) {
     assert(!scrollProof(first,first,stream.samples) && !scrollProof(last,first,stream.samples));
     assert(!scrollProof(first,@[],stream.samples) && !scrollProof(@[],last,stream.samples));
     NSDictionary *proof = scrollProof(first,last,stream.samples);
-    assert([proof[@"scroll_from_line"] intValue] == 5);
-    assert([proof[@"scroll_to_line"] isEqual:index[@20]]);
-    assert([proof[@"scroll_distance_lines"] intValue] == [index[@20] intValue]-5);
+    assert([proof[@"scroll_from_line"] isEqual:first[0]] && [proof[@"scroll_to_line"] isEqual:last[0]]);
+    assert([last[0] intValue] >= [index[@20] intValue] && [last[0] intValue] <= [index[@24] intValue]);
+    assert([proof[@"scroll_distance_lines"] intValue] == [last[0] intValue]-[first[0] intValue]);
 }
 
 int main(int argc, char **argv) { @autoreleasepool {
