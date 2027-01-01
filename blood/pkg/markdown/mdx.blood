@@ -171,6 +171,8 @@ priv fn mdx_start(d: [u8],i: u64) -> bool {
     // A placeholder in a path, such as <app_folder>/plugins/.
     if is_alpha(b) {
         let end=name_end(d,i+1)
+        // In Result<Option<T>> the outer '<' cannot start a JSX tag.
+        if peek(d,end)=='<' && i>0 && (is_alnum(d[i-1]) || d[i-1]==':') { return false }
         if peek(d,end)=='>' && peek(d,end+1)=='/' && std.bytes.find_byte(d,i,end,'_')<end { return false }
     }
     is_alpha(b) || b=='/' || b=='>' || b=='!' || b=='_' || b=='$'

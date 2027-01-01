@@ -611,6 +611,10 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         // The scanner reports ordinary fences for CodeGroup. Only the
         // enclosing component contributes to the MDX boundary.
         if r.kind!="fence" { out.markup_end=std.num.max(out.markup_end,r.end) }
+        if r.kind=="literal" {
+            out.replacements.insert(r.start,std.text.from_utf8_lossy(source[r.start..r.end]))
+            continue
+        }
         if r.kind=="esm" {
             // The scanner already balanced strings and braces. Fences
             // inside a template belong to the declaration too.

@@ -237,6 +237,20 @@ test "MDX JSX attribute text keeps apostrophes and stray quotes local" {
     assert tag_end(nested,0)==nested.len()
 }
 
+test "MDX reader keeps native elements and matched components distinct from bare parameters" {
+    for tag in ["span","table","path","svg:path","feBlend","mfrac","mtext","Box a='one'"] {
+        let raw="<Container>\nUse <$tag>\n</Container>"
+        let tree=parse(raw,Options.for_path("a.mdx"))
+        defer tree.close()
+        assert tree.component_ranges(raw,true).problem!=""
+    }
+    let raw="<Container>\nUse <thing> and <T>here\n\nthen there</T>.\n</Container>"
+    let tree=parse(raw,Options.for_path("a.mdx"))
+    defer tree.close()
+    let r=tree.component_ranges(raw,true)
+    assert r.problem=="" && r.ranges[1].kind=="literal" && r.ranges[2].kind=="jsx-text"
+}
+
 test "MDX angle links use Markdown events and leave namespace tags intact" {
     let s="<svg:path>\n<https://a.b> <me@a.b> <https://a.b/>\n</svg:path>"
     let t=parse(s,Options.for_path("a.mdx"))

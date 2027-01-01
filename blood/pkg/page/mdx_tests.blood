@@ -421,6 +421,14 @@ test "MDX angle links survive lists tables and component bodies" {
     }
 }
 
+test "MDX unmatched names in text keep their brackets inside a component" {
+    let raw="<Box>\nrun <COMMAND> [OPTIONS]\nSelect<RawResult> and Option<usize> and Result<Vec<R>>\n</Box>"
+    let s=page_words(raw,false)?
+    assert !s.contains("Line ") && s.contains("<COMMAND>") && s.contains("Select<RawResult>") && s.contains("Option<usize>") && s.contains("Result<Vec<R>>")
+    let real=page_words("<Box>\nUse <Item>one\n\ntwo</Item> and <em>three</em>.\n</Box>",false)?
+    assert real.contains("one") && real.contains("two") && real.contains("three") && !real.contains("<Item>") && !real.contains("<em>")
+}
+
 test "MDX quoted prose outside attributes stays visible across paragraphs" {
     let raw="<Box>{\n  <p>We won't leave\nuntil it's over.</p>\n\n}</Box>"
     assert page_words(raw,false)?.contains("We won't leave")
