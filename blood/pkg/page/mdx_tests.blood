@@ -456,3 +456,19 @@ test "MDX incomplete exports cannot take a heading or a word starting with a dig
     assert s.contains("H") && s.contains("[") && s.contains("]")
     assert page_words("export const x =\n2FA",false)?.contains("2FA")
 }
+
+test "MDX tab heading outranks value and yields to title or label in either order" {
+    for (attrs,want) in [("value='a' heading='B'","B"),("heading='B' value='a'","B"),
+        ("title='C' heading='B'","C"),("heading='B' title='C'","C"),
+        ("label='D' heading='B'","D"),("heading='B' label='D'","D")] {
+        let raw="<Tabs>\n<Tab $attrs>\n\nBody\n\n</Tab>\n</Tabs>"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        let c=components(tree,doc.text())
+        assert c.rows[0].panels[0].label==want
+        let visible=page_words(raw,true)?
+        assert visible.find(want)?<visible.find("Body")?
+    }
+}
