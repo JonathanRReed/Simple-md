@@ -233,32 +233,43 @@ priv fn add_text(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, open
     p.lines.push(Line { from: p.ink, to: p.next, tab: 0 })
 }
 
-// A declaration can contain Markdown fences. Only inspect the previous
-// line. Let ordinary blocks start after unfinished JSX attributes. The
-// page joins their pieces only once the scanner finds a complete tag.
+// A declaration can contain Markdown fences. Scan each preceding line
+// once. Only a template can suppress the next block. Comments and quoted
+// strings just hide their backticks from the scanner.
 priv fn in_template(mut p: Parser,d: [u8]) -> bool {
     let n=p.lines.len()
     if n==0 { return false }
-    if n==1 { p.template_open=false }
     let start=p.lines[0].from
-    if p.end-start>65536 || !esm_at(d,start) { return false }
-    let last=p.lines[n-1]
-    let template_line=p.template_open
-    let i=last.from
-    while i<last.to {
-        if d[i]==92 { i+=2; continue }
-        if d[i]==96 {
-            if template_line { p.template_open=!p.template_open }
-            else {
-                let j=i
-                while j>start && d[j-1]<=32 { j-=1 }
-                if j>start && (d[j-1]=='=' || d[j-1]=='(' || d[j-1]=='{') {
-                    p.template_open=true
-                    template_line=true
-                }
-            }
-        }
-        i+=1
+    if n==1 {
+        p.declaration=esm_at(d,start)
+        p.quote=0
+        p.template_start=false
     }
-    p.template_open
+    if !p.declaration || p.end-start>65536 { return false }
+    let last=p.lines[n-1]
+    let end=text_eol(d[0..last.to],last.from)
+    let i=last.from
+    let another=false
+    while i<end {
+        let b=d[i]
+        i+=1
+        if p.quote=='*' {
+            if b=='*' && i<end && d[i]=='/' { p.quote=0; i+=1 }
+        } else if b==92 {
+            if i==end { return p.quote==96 }
+            i+=1
+        } else if p.quote!=0 {
+            if b==p.quote {
+                if b==96 { another=true }
+                p.quote=0
+            }
+        } else if b=='/' && i<end && d[i]=='/' { break }
+        else if b=='/' && i<end && d[i]=='*' { p.quote='*'; i+=1 }
+        else if b>32 {
+            if b==34 || b==39 || (b==96 && (p.template_start || another)) { p.quote=b }
+            p.template_start=b=='=' || b=='(' || b=='{'
+        }
+    }
+    if p.quote==34 || p.quote==39 { p.quote=0 }
+    p.quote==96
 }

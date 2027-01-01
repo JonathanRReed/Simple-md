@@ -76,7 +76,9 @@ test "MDX template delimiter edits match a fresh parse and Live layout" {
     provide { std.sys.Host,Even(state) } {
         let seed=20261231u64
         for eol in ["\n","\r\n"] {
-            for form in ["<X a={`hi\n\n* next\n`} />","export const text = `hi\n~~~js\ncode\n~~~`"] {
+            for form in ["<X a={`hi\n\n* next\n`} />","export const text = `hi\n~~~js\ncode\n~~~`",
+                         "export const a = `x`, b = `open","export const a = `x` /* `","export const a = `x` // `",
+                         "export const a = `x` + '","export const a = `x` + \""] {
                 let raw="$form\n\n# South\n\nA **word**.\n\n<Note>End</Note>".replace("\n",eol)
                 let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
                 defer doc.close()

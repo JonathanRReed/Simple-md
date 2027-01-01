@@ -158,3 +158,48 @@ test "MDX leaves completed operands, strings and comments intact" {
         assert tree.mdx_ranges(raw).problem==""
     }
 }
+
+priv fn export_heading(line: str) {
+    for eol in ["\n","\r\n"] {
+        let raw="export const a = `ok`$line\n# Heading".replace("\n",eol)
+        let tree=parse(raw,Options.for_path("test.mdx"))
+        defer tree.close()
+        let heads=0u64
+        tree.tokens(0,tree.len) { t =>
+            if t.kind==HEADING {
+                assert t.from==raw.len()-9
+                heads+=1
+            }
+        }
+        assert heads==1 && tree.fault(raw) is .None
+    }
+}
+
+test "MDX reader ignores backticks in comments after a template" {
+    export_heading(" // `")
+    export_heading(" /* = ` */")
+    export_heading(" /*\nx = ` */")
+}
+
+test "MDX reader ignores backticks in strings after a template" {
+    export_heading(" + \"`\"")
+    export_heading(" + ' = `'")
+    export_heading(" + 'a\\' = `'")
+}
+
+test "MDX reader follows the second template across lines and stops at its closing tick" {
+    export_heading(", b = `two`")
+    export_heading(", b = `two\n# Inside\nend`")
+    export_heading(" /* ` */ , b = `two\n# Inside\nend` // `")
+}
+
+test "MDX incremental edits around unfinished exports equal a fresh parse" {
+    for tail in [", b = `open"," // `"," /* = `"," + ' = `"," + \" = `"] {
+        let raw="export const a = `ok`$tail\n# Heading\n\nBody\n"
+        let made=0u64
+        let dice=new_dice(227)
+        let wrong=edits_with(move dice,raw,Options.for_path("test.mdx"),500,100,false,mut made)
+        provide { std.sys.Host } { if wrong!="" { std.sys.Stdio.eprintln(wrong) } }
+        assert wrong=="" && made>80
+    }
+}
