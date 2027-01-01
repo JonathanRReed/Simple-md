@@ -6,8 +6,9 @@ export BLOOD_TOOLCHAIN=local BLOOD_COLOR=never BLOOD_JOBS="${BLOOD_JOBS:-2}"
 "$(dirname "$0")/tools/trim-cache" >/dev/null 2>&1
 # Every release build gets the settings of the app people use, so that no test proves another program:
 # small code, joined over the whole program. Overflow and bounds checks stay on.
+# --emit ir, for Windows, refuses both settings.
 if [ "$1" = build ]; then
-  case " $* " in *" --opt"*) ;; *" --release "*) set -- "$@" --opt s --lto full;; esac
+  case " $* " in *" --opt"*|*" --emit"*) ;; *" --release "*) set -- "$@" --opt s --lto full;; esac
 fi
 # `test` without a name runs all 1,500 tests of the workspace and takes 14 GB.
 if [ "$1" = test ]; then

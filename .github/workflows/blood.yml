@@ -139,6 +139,14 @@ jobs:
         if: inputs.check_upgrade
         working-directory: previous/blood
         run: |
+          # That version needs the Blood it was written for.
+          old="$SIMPLEMD_BLOOD_ROOT/toolchain/blood-0.0.23-f3fc22cb0/bin"
+          mkdir -p "$old"
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood-old.tar.gz"
+          echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  $RUNNER_TEMP/blood-old.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/blood-old.tar.gz" -C "$old"
+          ./bloodw pkg fetch
+          ./app/alone pkg fetch
           ./linux/package
           mv build/*.tar.gz build/SimpleMD-Blood-Linux-x64.tar.gz
       - name: Keep the previous package for the desktop job
@@ -549,6 +557,14 @@ jobs:
         if: inputs.check_upgrade
         working-directory: previous/blood
         run: |
+          # That version needs the Blood it was written for.
+          old="$SIMPLEMD_BLOOD_ROOT/toolchain/blood-0.0.23-f3fc22cb0/bin"
+          mkdir -p "$old"
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood-old.tar.gz"
+          echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  $RUNNER_TEMP/blood-old.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/blood-old.tar.gz" -C "$old"
+          ./bloodw pkg fetch
+          ./app/alone pkg fetch
           ./windows/emit-app
           ./windows/build
           ./windows/package build/simplemd.exe
