@@ -345,3 +345,11 @@ test "MDX attribute recovery doesn't depend on the length of the rest" {
         assert tag_end("$long\n\n# Keep\n\n<Y b={<b>It's ready</b>}/>",0)==long.len()
     }
 }
+
+test "MDX tags on their own line keep their missing close warning" {
+    for raw in ["<Unclosed>","words\n\n<Unclosed>\n\nmore","<Box>\n<Unclosed>\n</Box>"] {
+        let tree=parse(raw,Options.for_path("a.mdx"))
+        defer tree.close()
+        assert tree.component_ranges(raw,true).problem.contains("Unclosed")
+    }
+}

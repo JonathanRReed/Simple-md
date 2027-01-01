@@ -69,11 +69,12 @@ priv fn tag_syntax(mut r: MdxRange,d: [u8],at: u64) {
     }
 }
 
-// Only bare names can be placeholders. Keep the diagnostic for native
-// elements, namespaces, fragments and unfinished tags with attributes.
+// Only bare names within text can be placeholders. Keep the diagnostic for
+// tags on their own line, native elements, namespaces, fragments and
+// unfinished tags with attributes.
 priv fn placeholder(item: MdxRange) -> bool {
     let name=item.name
-    if name=="" || item.end-item.start!=name.len()+2 || name.contains(":") { return false }
+    if item.kind!="jsx-text" || name=="" || item.end-item.start!=name.len()+2 || name.contains(":") { return false }
     for tag in BLOCK_TAGS { if name==tag { return false } }
     match name {
         "hgroup" | "selectedcontent" | "acronym" | "applet" | "bgsound" | "big" | "blink" | "font" | "isindex" |
