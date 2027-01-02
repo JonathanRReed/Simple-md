@@ -1214,11 +1214,14 @@ def picked():
     time.sleep(1.5)
     look("open-typed")
     keys("Return")
+    time.sleep(3)
     if mac:
-        time.sleep(2)
-        keys("Return")
-    note("an MDX file opens through the Open dialog", see("early boat", 20))
-    look("picked")
+        look("open-chosen")
+        press("Open")
+        time.sleep(3)
+    # The dialog can show the words of the file too, so it has to be gone.
+    shown = squeeze(words(look("picked")))
+    note("an MDX file opens through the Open dialog", "earlyboat" in shown and "cancel" not in shown, shown=shown[:300])
     leave()
 
 
@@ -1275,21 +1278,28 @@ def terminal():
     sp.Popen(line, cwd=NOTES)
     note("the command opens the note", see("Started from the terminal", 20))
     look("terminal")
-    leave()
+    kill()
 
 
 def button():
-    """Settings, the default app option."""
+    """The default app option in Settings, under General."""
     start(NOTES/"Tour.md")
     see("North Pier", 20)
-    command("Choose Default Apps" if win else "Set Default for Markdown and MDX")
-    time.sleep(6)
-    shown = words(look("default-app"))
+    keys("cmd", "," if mac else "comma")
+    time.sleep(2.5)
+    look("settings")
+    label = "Choose Default Apps" if win else "Default"
+    found = [t[0] for t in read(screen()) if "default" in t[0].lower()]
+    note("Settings has the default app option", bool(found), shown=found)
+    press(label)
+    time.sleep(7)
+    image = look("default-app")
     if win:
-        note("Windows opens Default apps", "default" in shown.lower(), shown=shown[:600])
+        running = "SystemSettings.exe" in run("tasklist", check=False)
+        note("Windows opens its own Settings", running, shown=words(image)[:900])
         write("SimpleMD")
-        time.sleep(3)
-        note("how SimpleMD is called there", None, shown=words(look("default-app-search"))[:600])
+        time.sleep(4)
+        note("how SimpleMD is called there", None, shown=words(look("default-app-search"))[:900])
         run("taskkill", "/F", "/IM", "SystemSettings.exe", check=False)
     else:
         for _ in range(3 if mac else 0):
@@ -1300,7 +1310,7 @@ def button():
             look("default-app-asked")
         now = default_app()
         note("SimpleMD is the default now", "SimpleMD.app" in now if mac else now.count("simplemd-blood") == 2, now=now)
-    leave()
+    kill()
 
 
 def mapped():
@@ -1325,7 +1335,7 @@ def mapped():
 
 
 def full():
-    """No room for the recovery copy. The app has to say so, and saving the note has to work."""
+    """No room for the recovery copy. Either the words come back after a crash, or the app says that they wouldn't."""
     if win:
         return
     room = Path(os.environ["RUNNER_TEMP"])/"small-disk"
@@ -1338,27 +1348,59 @@ def full():
         run("sudo", "mount", "-t", "tmpfs", "-o", f"size=2m,uid={os.getuid()},mode=700", "tmpfs", room)
     (room/"simplemd-blood").mkdir()
     (room/"simplemd-blood/config").write_text("autosave = false\n")
-    path = put("Full.md", "# Full\n\nA quiet line.\n")
+    said = lambda: "recoveryfailed" in squeeze(words())
+
+    def fill():
+        for size in (65536, 1024, 1):
+            try:
+                with open(room/f"fill{size}", "wb", buffering=0) as f:
+                    while f.write(b"x"*size):
+                        pass
+            except OSError:
+                pass
+
+    def opened(name):
+        path = put(name, "# Full\n\nA quiet line.\n")
+        started(path, XDG_CONFIG_HOME=room)
+        see("quiet line", 20)
+        keys("cmd", "alt", "3")
+        time.sleep(1)
+        fill()
+        to_end()
+        return path
+
+    path = opened("Few words.md")
+    write("\nThe lantern stayed on")
+    time.sleep(4)
+    look("full-disk-few-words")
+    told = said()
+    kill()
+    for f in room.glob("fill*"):
+        f.unlink()
     started(path, XDG_CONFIG_HOME=room)
-    see("quiet line", 20)
-    keys("cmd", "alt", "3")
-    time.sleep(1)
-    for size in (65536, 1024, 1):
-        try:
-            with open(room/f"fill{size}", "wb", buffering=0) as f:
-                while f.write(b"x"*size):
-                    pass
-        except OSError:
-            pass
-    to_end()
-    write("\nWords without a recovery copy")
+    time.sleep(5)
+    text = whole()
+    look("full-disk-few-words-again")
+    note("a few words on a full disk come back after a crash, or the app warned", told or "The lantern stayed on" in text, told=told, back="The lantern stayed on" in text)
+    kill()
+
+    path = opened("Many words.md")
+    clipboard("\n"+"Many more words went into this note today.\n"*3000)
+    keys("cmd", "v")
     time.sleep(3)
-    shown = words(look("full-disk"))
-    note("the app says that it can't keep a recovery copy", "recoverycopy" in squeeze(shown), shown=shown[:600], free=shutil.disk_usage(room).free)
+    look("full-disk-many-words")
+    at = None
+    for second in range(45):
+        if said():
+            at = second+3
+            break
+        time.sleep(1)
+    look("full-disk-many-words-later")
+    note("the app says that it can't keep a recovery copy", at is not None, seconds=at, shown=words()[-300:], free=shutil.disk_usage(room).free)
     keys("cmd", "s")
     time.sleep(2)
     look("full-disk-saved")
-    note("saving still works", "Words without a recovery copy" in path.read_text(encoding="utf-8"))
+    note("saving still works", path.read_text(encoding="utf-8").count("Many more words") == 3000)
     kill()
     run(*(["hdiutil", "detach", "-force", room] if mac else ["sudo", "umount", room]), check=False)
 
