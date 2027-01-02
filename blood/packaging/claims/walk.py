@@ -96,7 +96,16 @@ def start(path=None):
     """Opens the installed app as Finder, a new terminal or the applications menu would."""
     args = [str(path)] if path else []
     if mac:
-        run("open", "-a", "/Applications/SimpleMD Blood.app", *args)
+        # The first time a Mac asks about an app from the internet, and open waits for the answer.
+        opening = sp.Popen(["open", "-a", "/Applications/SimpleMD Blood.app", *args])
+        for _ in range(20):
+            time.sleep(1)
+            if opening.poll() is not None:
+                break
+            if "downloadedfrom" in squeeze(words(screen())):
+                asked = squeeze(words(look("the-mac-asks")))
+                note("the Mac says that Apple checked the app", "applechecked" in asked)
+                press("Open")
     elif win:
         place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
         sp.Popen([str(place/"bin/simplemd-blood.exe") if path else str(place/"SimpleMD Blood.exe"), *args], cwd=HOME)
@@ -333,13 +342,6 @@ def first():
     start(NOTES/"Tour.md")
     time.sleep(4)
     look("first")
-    if mac:
-        for _ in range(3):
-            # A Mac asks once about an app from the internet.
-            said = run("osascript", "-e", 'tell application "System Events" to click button "Open" of window 1 of process "CoreServicesUIAgent"', check=False, limit=20)
-            time.sleep(3)
-            if alive():
-                break
     note("a note opens", see("North Pier", 20))
     text = squeeze(words(look("read-top")))
     for part in ("Birch Island", "Leaves", "18:30", "def tickets"):
