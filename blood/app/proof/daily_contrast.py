@@ -49,7 +49,8 @@ with tempfile.TemporaryDirectory() as tmp:
             image=Image.open(build/f"picker-forced-{mode}.png").convert("RGB")
             edge=point(400,150.5)
             assert edge==point(400,150)==point(154.5,166)==point(400,181)
-            assert edge==(192,64,18)
+            # The supplied accent is adjusted to 7:1 against white or black.
+            assert edge==((159,53,15) if mode=="light" else (213,127,96)), (mode,edge)
             assert point(400,151.5)==point(400,155)
             assert edge!=point(400,155) and edge!=point(400,182.5)
             image=Image.open(build/f"picker-next-forced-{mode}.png").convert("RGB")

@@ -92,6 +92,10 @@ pub fn Theme.styled(dark: bool, zoom: f32, a: Appearance) -> Theme needs { Shape
     let size = px.to_f32() * zoom
     let code_size: f32 = 14.0 * zoom
     let colors = palette(family,dark)
+    // Palette literals contain only RGB values. Resolve contrast with the
+    // actual family so Contrast mode applies its 7:1 threshold.
+    colors.family=family
+    colors.dark=dark
     let accent=colors.resolve_accent(a.system_accent)
     let zero = Shaper.font(READING, size, 400, 0).zero
     let code_zero = Shaper.font("mono", code_size, 400, CODE_FONT).zero
@@ -114,6 +118,8 @@ pub fn swatches(system:u32) -> Vec<u32> {
     for dark in [false,true] {
         for family in 0..4u32 {
             let t = palette(family,dark)
+            t.family=family
+            t.dark=dark
             out.push(t.back)
             out.push(t.ink)
             out.push(t.resolve_accent(system))

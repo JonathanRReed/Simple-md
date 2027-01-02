@@ -141,7 +141,7 @@ def mode(index,label,before=None):
     # Pick the actual toolbar button. A compact window uses the same
     # command's keyboard shortcut instead of the collapsed menu.
     if width>=680:
-        click(width-320+[25,100,200,282][index],16 if win else 48)
+        click(width-386+[25,100,200,282][index],16 if win else 48)
     else:
         key("ctrl","alt",str(index))
     def selected(frame):
@@ -149,7 +149,7 @@ def mode(index,label,before=None):
             # No button shows the choice here. Wait for the page itself; a view that never comes still fails.
             return before is None or difference(before,frame)>2500
         y=(7 if win else 39)*scale
-        values=[sum(frame.getpixel((round((width-320+x)*scale),round(y)))) for x in (4,54,154,254)]
+        values=[sum(frame.getpixel((round((width-386+x)*scale),round(y)))) for x in (4,54,154,254)]
         others=[v for i,v in enumerate(values) if i!=index]
         return max(others)-min(others)<12 and abs(values[index]-others[0])>12
     return picture(label,selected)
