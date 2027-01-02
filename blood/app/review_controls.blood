@@ -30,22 +30,12 @@ fn Pane.draw_change_tab(mut p:Pane, vr:page.VisibleRemoval, mark:page.Rect, hit:
     if label!="" { let _=p.stage.say(label,start+symbol+3.0,y+size*0.34,size,600,fg,clip,false) }
 }
 
-fn Pane.draw_seen(mut p:Pane,all:page.Rect) needs { page.Shaper } {
-    let x=p.left()+14.0
-    let y=p.h-36.0
-    let r=box(x,y,105.0,28.0)
-    let color=page.solid(p.theme.accent,255)
-    p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),7.0),true)
-    p.stage.symbol("checkmark",x+9.0,y+7.0,14.0,color,r,ICON,true)
-    let _=p.stage.say("Mark Seen",x+30.0,y+19.0,13.0,500,color,r,true)
-    p.buttons.push(Press {at:box(r.x-p.left(),r.y,r.w,r.h),act:.MarkSeen})
-}
-
 fn Pane.draw_review_undo(mut p:Pane, all:page.Rect) needs { page.Shaper } {
     let label=if p.review.phase==.Cleared { "Marks cleared" } else { "Restored" }
     let ink=page.solid(p.theme.ink,255)
     let w=p.stage.measure(label,14.0,500,ink)+134.0
     let x=std.f32.floor(p.left()+(p.w-p.left()-w)*0.5)
+    if p.list.open { x=std.num.max(x,p.left()+126.0) }
     let y=p.h-54.0
     let r=box(x,y,w,42.0)
     p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),10.0),true)

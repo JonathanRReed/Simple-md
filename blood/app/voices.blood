@@ -61,7 +61,11 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
     }
     let focus = if ids.contains(p.task_focus) { p.task_focus } else { 0u64 }
     if p.editor.client==0 && focus==0 { p.task_focus=0 }
-    if p.picker.kind==QUICK && p.picker.scope_focus {
+    if p.list.focus {
+        for i in 0..controls.len() {
+            if controls[i].list_focus { focus=FIRST_CONTROL+i; break }
+        }
+    } else if p.picker.kind==QUICK && p.picker.scope_focus {
         focus=FIRST_CONTROL+controls.len()-1
     } else if p.picker.focus && !p.picker.single_tab() && p.picker.selected < p.picker.rows.len() {
         let g: view Picker = p.picker
@@ -86,7 +90,7 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
 
 /// Use the same rectangles as pointer input. Keep the document's IDs separate.
 const FIRST_CONTROL: u64 = 0xFFFF_FFFF_0000_0000
-struct Control { label: str, role: ui.engine.Role, at: page.Rect, selected:bool = false, disabled:bool=false, removal:Option<u64>=.None }
+struct Control { label: str, role: ui.engine.Role, at: page.Rect, selected:bool = false, disabled:bool=false, removal:Option<u64>=.None, list_focus:bool=false }
 
 fn Pane.controls(p: Pane) -> Vec<Control> {
     let out: Vec<Control> = []
@@ -125,12 +129,24 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .CopyRemoval => "Copy Removed Text"
                 .RestoreRemoval => "Restore Removed Text"
                 .JumpChange { above,.. } => if above { "Previous Change" } else { "Next Change" }
+                .ChangeCount => p.change_count()
+                .ChangeLine { index,restore } => {
+                    let j=index.saturating_sub(p.list.first)
+                    if j>=p.list.lines.len() { continue }
+                    change_name(index,restore,p.list.lines[j])
+                }
                 .MarkSeen => "Mark Seen"
                 .Undo => "Undo"
             }
-            let at = if b.act.is_removal() || b.act is .Undo || b.act is .MarkSeen { page.Rect { x:p.left()+b.at.x, ..b.at } } else { b.at }
+            let at = if b.act.is_removal() || b.act is .Undo || b.act.in_list() { page.Rect { x:p.left()+b.at.x, ..b.at } } else { b.at }
             let removal:Option<u64>=if b.act is .OpenRemoval { index,.. } { .Some(index) } else { .None }
-            out.push(Control { label, role:.Button, at, disabled:b.disabled, removal })
+            let list_focus=match b.act {
+                .ChangeCount => !p.list.open
+                .MarkSeen => p.list.row==p.changes.items.len()
+                .ChangeLine { index,restore } => p.list.row==index && p.list.restore==restore
+                _ => false
+            }
+            out.push(Control { label, role:.Button, at, disabled:b.disabled, removal,list_focus })
         }
         if p.find.open {
             let label="Find ${p.find.query}"

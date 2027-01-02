@@ -23,7 +23,7 @@ READ_MODE = 187
 def make_env(root, width=1084, height=704, sidebar=False):
     env = profile(root, False, width, height)
     if sidebar:
-        cfg = root / "profile" / "config"
+        cfg = Path(env["SIMPLEMD_BLOOD_HOME"]) / "config"
         cfg.write_text(cfg.read_text(encoding="utf-8") + "tab-style = sidebar\n", encoding="utf-8")
     return env
 
@@ -135,7 +135,7 @@ def test_app_faults(base):
         f"open {note}", "reader-idle", "sidebar 180",
         f"shot {m1}", "wait-for-writer", "reader-idle", "changes-count 1",
         "to 400 680", "click", "reader-idle", "changes-count 1",
-        "at-button Mark Seen", "click", "reader-idle", "changes-count 0",
+        "at-button 1 change", "click", "at-button Mark Seen", "click", "reader-idle", "changes-count 0",
         "say",
     ]
     rc, err = run_drive(d, env, steps, [(m1, "", lambda: write_atomic(d, note, after.encode("utf-8")))])
@@ -248,10 +248,10 @@ def test_app_faults(base):
             f"shot {m1}", "wait-for-writer", "reader-idle",
             "changes-count 1",
             f"menu {mode_tag}", "reader-idle",
-            "at-button Mark Seen",
+            "at-button 1 change",
         ]
         rc, err = run_drive(d, env, steps, [(m1, "", lambda n=note, dir_=d: write_atomic(dir_, n, b"Read the station log.\n"))])
-        assert rc != 0, (f"fault11_{mode_name} should NOT expose Mark Seen button", err[-300:])
+        assert rc != 0, (f"fault11_{mode_name} should NOT expose change count", err[-300:])
     print("ok: fault11", flush=True)
 
 

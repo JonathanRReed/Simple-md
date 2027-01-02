@@ -142,6 +142,7 @@ pub struct Pane {
     removal_anchor: Option<page.Rect> = .None
     pending_restore: Option<page.Removal> = .None
     review:Review=Review {}
+    list:ChangeList=ChangeList {}
     changes_hash: u64 = 0
     changes_len: u64 = 0
     git_compare: bool = false
@@ -203,7 +204,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern, OpenRemoval { index:u64, mark:page.Rect, source:bool }, CopyRemoval, RestoreRemoval, JumpChange { above:bool, right:bool }, MarkSeen, Undo }
+pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern, OpenRemoval { index:u64, mark:page.Rect, source:bool }, CopyRemoval, RestoreRemoval, JumpChange { above:bool, right:bool }, ChangeCount, ChangeLine { index:u64,restore:bool }, MarkSeen, Undo }
 
 const WORDS_TAKEN: str = "Another program removed words you typed."
 const BUTTON_OVER:u64 = 1_000_000_000_000
@@ -501,10 +502,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
             }
         }
     }
-    if chip=="" && !status_shown && p.ready && p.shows_marks() && p.page.changed.is_some() && p.theme.changes.visible &&
+    if (chip=="" || p.list.open) && !status_shown && p.ready && p.shows_marks() && !p.changes.items.is_empty() && p.theme.changes.visible &&
         !p.git_compare && !p.locked && !p.following && !p.paused_tail && !p.zen {
-        p.draw_seen(all)
-    }
+        p.draw_change_list(all)
+    } else { p.list=ChangeList {} }
     p.stage.opacity=if p.picker.docked { p.motion.side.opacity } else { p.motion.panel.opacity }
     if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.focused_id()) }
     else if p.motion.exit is .Some(previous) { previous.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.id) }

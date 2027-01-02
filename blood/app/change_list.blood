@@ -1,0 +1,246 @@
+namespace app
+
+struct ChangeList {
+    open:bool=false
+    focus:bool=false
+    first:u64=0
+    row:u64=0
+    restore:bool=false
+    bounds:page.Rect=box(0.0,0.0,0.0,0.0)
+    visible:u64=0
+    revision:u64=0
+    opened:Option<u64>=.None
+    lines:Vec<(str,str)>=[]
+}
+
+fn Pane.change_count(p:Pane) -> str {
+    let n=p.changes.items.len()
+    if n==1 { "1 change" } else { "$n changes" }
+}
+
+// Keep only the visible excerpts. The comparison owns the byte ranges.
+fn Pane.prepare_change_list(mut p:Pane,now:text.Content) {
+    let n=p.changes.items.len()
+    if n==0 || !p.shows_marks() || p.git_compare { p.list=ChangeList {}; return }
+    if !p.list.open { return }
+    if p.list.revision!=p.revision {
+        p.list.revision=p.revision
+        p.list.row=std.num.min(n-1,p.list.row)
+        p.list.opened=.None
+    }
+    let bottom=p.list_bottom()
+    let capacity=std.num.clamp((bottom-p.down()-50.0)/ROW,1.0,8.0).to_u64()
+    p.list.visible=std.num.min(n,capacity)
+    p.list.first=std.num.min(p.list.first,n-p.list.visible)
+    p.list.lines.clear()
+    for i in p.list.first..p.list.first+p.list.visible {
+        p.list.lines.push(p.changes.sides(i,now))
+    }
+}
+
+fn Pane.list_bottom(p:Pane) -> f32 {
+    if p.review_undo_available() { p.h-60.0 } else { p.h-42.0 }
+}
+
+fn change_name(index:u64,restore:bool,pair:(str,str)) -> str {
+    let action=if restore { "Restore change" } else { "Change" }
+    let detail=if pair.0=="" { "Added ${pair.1}" } else if pair.1=="" { "Removed ${pair.0}" }
+        else { "Replaced ${pair.0} with ${pair.1}" }
+    "$action ${index+1}, $detail"
+}
+
+fn Pane.speak_change(mut p:Pane,papers:Vec<Paper>) needs { ui.WindowHost } {
+    let k=paper_of(papers,p.id) ?? { return }
+    let i=p.list.row
+    let label=if i==p.changes.items.len() { "Mark Seen" }
+        else { change_name(i,p.list.restore,p.changes.sides(i,papers[k].content())) }
+    p.speak(label,.Routine)
+}
+
+fn Pane.can_list_restore(p:Pane,index:u64) -> bool {
+    if index>=p.changes.items.len() || p.locked || p.damaged || p.missing || p.part || !p.editor.authorized { return false }
+    if p.identity is .Some(id) { return id.writable!=0 && id.links==1 }
+    p.path==""
+}
+
+fn Pane.choose_change(mut p:Pane,papers:Vec<Paper>,o:Office,index:u64,restore:bool) needs { page.Shaper } {
+    if index>=p.changes.items.len() || p.list.revision!=p.revision { return }
+    let i=paper_of(papers,p.id) ?? { return }
+    let now=papers[i].content()
+    p.dismiss_removal()
+    p.list.row=index
+    p.list.restore=false
+    p.list.focus=false
+    p.dirty=true
+    if restore {
+        if p.can_list_restore(index) { let _=p.restore_listed(o,index,now) }
+        return
+    }
+    let row=p.changes.items[index]
+    p.list.opened=.Some(index)
+    p.page.navigate(papers[i].syntax(),now,p.page.display_place(row.from),36.0)
+    if p.editor.client!=0 { p.editor.jump=.Some((row.from,p.revision)) }
+    if row.removal is .Some(k) && k<p.page.removals.len() {
+        p.removal_popup=.Some(p.page.removals[k].clone())
+        p.removal_pinned=true
+    }
+}
+
+fn Act.in_list(a:Act) -> bool {
+    a is .ChangeCount || a is .ChangeLine { .. } || a is .MarkSeen
+}
+
+fn Pane.toggle_changes(mut p:Pane,keys:bool) needs { ui.WindowHost } {
+    p.dismiss_removal()
+    p.list=ChangeList {open:!p.list.open,focus:keys,revision:p.revision}
+    if keys && !p.list.open { p.speak(p.change_count(),.Routine) }
+    p.dirty=true
+}
+
+// Use the same Press rectangles for pointer input and accessibility.
+// They are local to the page, including when its sidebar is open.
+fn Pane.list_event(mut p:Pane,papers:Vec<Paper>,o:Office,ev:ui.engine.HostEvent) -> bool needs { ui.WindowHost,page.Shaper } {
+    if !p.ready || p.git_compare || p.changes.items.is_empty() || !p.shows_marks() ||
+        (p.picker.kind!=0 && !p.picker.docked) || p.editor.search { return false }
+    let n=p.changes.items.len()
+    if ev.kind==7 && ev.mods&13==0 {
+        if p.list.open {
+            if ev.a==27 { p.toggle_changes(true); return true }
+            if ev.a==13 || ev.a==32 {
+                if p.list.row==n { p.clear_review() }
+                else { p.choose_change(papers,o,p.list.row,p.list.restore) }
+                return true
+            }
+            if ev.a==63232 || ev.a==63233 || ev.a==63234 || ev.a==63235 || ev.a==9 || ev.a==25 {
+                let back=ev.a==63232 || ev.a==25 || (ev.a==9 && ev.mods&2!=0)
+                if ev.a==63234 || ev.a==63235 {
+                    p.list.restore=ev.a==63235 && p.can_list_restore(p.list.row)
+                } else {
+                    p.list.row=if back { p.list.row.saturating_sub(1) } else { std.num.min(n,p.list.row+1) }
+                    p.list.restore=false
+                }
+                p.list.focus=true
+                if p.list.row<n {
+                    p.list.first=std.num.min(p.list.row,std.num.max(p.list.first,(p.list.row+1).saturating_sub(p.list.visible)))
+                }
+                p.speak_change(papers)
+                p.dirty=true
+                return true
+            }
+        } else if p.list.focus {
+            if ev.a==13 || ev.a==32 { p.toggle_changes(true); p.speak_change(papers); return true }
+            p.list.focus=false
+            p.dirty=true
+            if ev.a==27 { return true }
+        }
+    }
+    if ev.kind==6 && p.list.open && p.list.bounds.holds(p.mouse.0,p.mouse.1) {
+        let lines=std.num.max(1.0f32,(ev.b.to_f32()/16.0/ROW).abs()).to_u64()
+        if ev.b<0 { p.list.first=std.num.min(n.saturating_sub(p.list.visible),p.list.first+lines) }
+        if ev.b>0 { p.list.first=p.list.first.saturating_sub(lines) }
+        p.list.focus=false
+        p.dirty=true
+        return true
+    }
+    if ev.kind!=3 && ev.kind!=4 { return false }
+    let x=ev.a.to_f32()/16.0-p.left()
+    let y=ev.b.to_f32()/16.0
+    let inside=p.list.open && p.list.bounds.holds(x,y)
+    let button:Option<Act>=for b in p.buttons {
+        if b.act.in_list() && b.at.holds(x,y) { break .Some(b.act.clone()) }
+    } else { .None }
+    if inside || button.is_some() {
+        p.mouse=(x,y)
+        p.dirty=true
+        let _=ui.WindowHost.set_cursor(p.host,if button.is_some() { 1 } else { 0 })
+        if ev.kind==4 && (ev.mods>>16)&3==0 && button is .Some(a) {
+            if a is .ChangeCount { p.toggle_changes(false) }
+            else if a is .MarkSeen { p.clear_review() }
+            else if a is .ChangeLine { index,restore } { p.choose_change(papers,o,index,restore) }
+        }
+        return true
+    }
+    if ev.kind==4 && (p.list.open || p.list.focus) && !p.removal_bounds.holds(x,y) {
+        p.list=ChangeList {}
+        p.dirty=true
+    }
+    false
+}
+
+fn Pane.list_button(mut p:Pane,r:page.Rect,move act:Act,disabled:bool=false) {
+    p.buttons.push(Press {at:page.Rect {x:r.x-p.left(),..r},act:move act,disabled})
+}
+
+fn Pane.draw_change_list(mut p:Pane,all:page.Rect) needs { page.Shaper } {
+    let t=p.theme
+    let color=page.solid(t.accent,255)
+    let border=page.solid(t.rule,255)
+    let field=page.solid(t.code_back,255)
+    let label=p.change_count()
+    let x=p.left()+14.0
+    let y=p.h-36.0
+    let width=p.stage.measure(label,13.0,500,color)
+    let button=box(x,y,std.num.max(105.0,width+24.0),28.0)
+    let focus=p.list.focus && !p.list.open
+    p.stage.quad(plain(button,all,field,if focus { color } else { border },7.0),true)
+    let _=p.stage.say(label,x+(button.w-width)*0.5,y+19.0,13.0,500,color,button,true)
+    p.list_button(button,.ChangeCount)
+    if !p.list.open { return }
+    let n=p.changes.items.len()
+    let count=p.list.lines.len()
+    if count==0 { return }
+    let bottom=p.list_bottom()
+    let h=count.to_f32()*ROW+46.0
+    let panel=box(x,bottom-h,std.num.min(460.0,p.w-x-14.0),h)
+    p.list.bounds=page.Rect {x:panel.x-p.left(),..panel}
+    p.stage.quad(plain(panel,all,field,border,7.0),true)
+    let top=panel.y+5.0
+    let mx=p.mouse.0+p.left()
+    let my=p.mouse.1
+    let red=page.solid(t.deleted_ink(),255)
+    let green=page.solid(t.added_ink(),255)
+    let muted=page.solid(t.muted,255)
+    for j in 0..count {
+        let i=p.list.first+j
+        let row:view (str,str)=p.list.lines[j]
+        let r=box(x+5.0,top+j.to_f32()*ROW,panel.w-10.0,ROW)
+        let action=box(x+panel.w-79.0,r.y+2.0,68.0,28.0)
+        let body=box(r.x,r.y,action.x-r.x,ROW)
+        let selected=p.list.row==i && p.list.focus
+        p.stage.row_state(t,body,panel,p.list.opened==.Some(i),selected && !p.list.restore,body.holds(mx,my))
+        let start=x+14.0
+        let space=action.x-start-9.0
+        let both=row.0!="" && row.1!=""
+        let half=(space-24.0)*0.5
+        let budget=if both { space-24.0-std.num.min(half,p.stage.measure(row.1,13.0,400,green)) } else { space }
+        let base=r.y+21.0
+        let a=start
+        if row.0!="" {
+            let old=p.stage.fitted(row.0,budget,13.0,400,red)
+            let w=p.stage.say(old,a,base,13.0,400,red,body,true)
+            p.stage.quad(plain(box(a,base-4.0,w,1.0),body,red,0,0.0),true)
+            a+=w
+        }
+        if both {
+            let _=p.stage.say("→",a+6.0,base,13.0,400,muted,body,true)
+            a+=24.0
+        }
+        if row.1!="" {
+            let new=p.stage.fitted(row.1,space-(a-start),13.0,400,green)
+            let _=p.stage.say(new,a,base,13.0,400,green,body,true)
+        }
+        let enabled=p.can_list_restore(i)
+        p.stage.row_state(t,action,panel,false,selected && p.list.restore,enabled && action.holds(mx,my))
+        let _=p.stage.say("Restore",action.x+11.0,base,12.5,500,if enabled { color } else { muted },action,true)
+        p.list_button(body,.ChangeLine {index:i,restore:false})
+        p.list_button(action,.ChangeLine {index:i,restore:true},!enabled)
+    }
+    sidebar_thumb(mut p.stage,t,panel,top,p.list.first,count,n)
+    let rule=bottom-39.0
+    p.stage.quad(plain(box(x+12.0,rule,panel.w-24.0,0.5),panel,border,0,0.0),true)
+    let seen=box(x+5.0,rule+4.0,panel.w-10.0,31.0)
+    p.stage.row_state(t,seen,panel,false,p.list.focus && p.list.row==n,seen.holds(mx,my))
+    p.stage.symbol("checkmark",x+14.0,rule+12.0,14.0,color,seen,ICON,true)
+    let _=p.stage.say("Mark Seen",x+34.0,rule+24.0,13.0,500,color,seen,true)
+    p.list_button(seen,.MarkSeen)
+}
