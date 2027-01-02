@@ -510,7 +510,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if !p.locked && p.editor.marked.at == ui.MAC_NONE {
             let cur_len = s.text().len()
             let cur_hash = content_hash(s.text())
-            let ok = rem.can_restore && !rem.restore_text.is_empty() &&
+            let ok = rem.can_restore && rem.restore_text != rem.expected_text &&
                 rem.replace_from <= rem.replace_to && rem.replace_to <= cur_len &&
                 cur_len == p.changes_len && cur_hash == p.changes_hash &&
                 s.text().bytes(rem.replace_from, rem.replace_to) == std.bytes.of_str(rem.expected_text)
