@@ -48,14 +48,27 @@ jobs:
           Start-Sleep 3
           $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs\*\SimpleMD.exe" | Select-Object -First 1
           Write-Host "installed: $exe"
-          Stop-Process -Name SimpleMD -Force -ErrorAction SilentlyContinue
-          Start-Process $exe; Start-Sleep 15; Look 'first-start'
-          Stop-Process -Name SimpleMD -Force; Start-Sleep 2
+          $ErrorActionPreference = 'Continue'
+          function Halt { Get-Process SimpleMD -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
+          function Begin($name, $with) {
+            $env:ELECTRON_ENABLE_LOGGING = ''
+            $p = if ($with) { Start-Process $exe -ArgumentList $with -PassThru } else { Start-Process $exe -PassThru }
+            foreach ($t in 5, 10) { Start-Sleep $t; Look "$name-$t" }
+            Write-Host "$name running: $(-not $p.HasExited) exit code: $($p.ExitCode) processes: $(@(Get-Process SimpleMD -ErrorAction SilentlyContinue).Count)"
+          }
+          Halt
+          Begin 'first-start'
+          Halt
           Set-Content note.md "# A note`n`nSome words."
-          Start-Process $exe -ArgumentList "`"$PWD\note.md`""; Start-Sleep 15; Look 'with-a-note'
+          Begin 'with-a-note' "`"$PWD\note.md`""
           [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 4; Look 'after-ok'
-          Stop-Process -Name SimpleMD -Force -ErrorAction SilentlyContinue; Start-Sleep 2
-          Start-Process $exe; Start-Sleep 15; Look 'start-after-a-note'
+          Write-Host "after OK: processes $(@(Get-Process SimpleMD -ErrorAction SilentlyContinue).Count)"
+          Halt
+          Begin 'start-after-a-note'
+          Halt
+          Begin 'same-note-again' "`"$PWD\note.md`""
+          Halt
+          exit 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
