@@ -52,9 +52,17 @@ jobs:
       - name: Press letters and cursor keys faster than the app looks
         if: always()
         run: MAC_SLOT_HELD=1 python3 -B blood/app/proof/two_window_keys.py "/Applications/SimpleMD.app/Contents/MacOS/simplemd-blood"
+      - name: Type after every dialog
+        if: always()
+        working-directory: blood
+        run: |
+          mkdir -p build/window-results
+          python3 -Bu app/proof/keys_after_dialogs.py "/Applications/SimpleMD.app"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: keys
-          path: ${{ runner.temp }}/keys
+          path: |
+            ${{ runner.temp }}/keys
+            blood/build/window-results
           retention-days: 14

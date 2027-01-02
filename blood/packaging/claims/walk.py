@@ -886,8 +886,12 @@ def dialogs():
         place = target or path
         ok = place.exists() and "zqk" in place.read_text(encoding="utf-8")
         if not ok and "Compare" in what:
-            # Save asks for a version first. The words are in the recovery copy then.
-            ok = any(b"zqk" in f.read_bytes() for d in (SETTINGS, NOTES/".drafts") if d.exists() for f in d.rglob("*.smd"))
+            # Save asks for a version first, so the one with the letters is chosen.
+            command("Compare Versions")
+            time.sleep(1.5)
+            press("Save My Version")
+            time.sleep(1.5)
+            ok = "zqk" in place.read_text(encoding="utf-8")
         more = {}
         if not ok:
             look(what.replace(" ", "-").replace(",", "")+"-missing")
