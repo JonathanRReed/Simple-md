@@ -57,11 +57,12 @@ def receipt(directory, name, count=None, *, announce=False, raw=None, omitted=No
             raw = read(directory/(name+'.json'))
         data = json.loads(raw)
         count = data['rounds'] if count is None else count
-        if (name == 'open-1' and not ready.get('diary', {}).get('rehearsal')
+        both_memory = bool(ready.get('both_memory'))
+        if (name == 'open-1' and both_memory and not ready.get('diary', {}).get('rehearsal')
                 and 'compare' in ready.get('diary', {}).get('apps', {})
                 and 'compare' not in data.get('apps', {})):
             raise ValueError('Missing SimpleMD 0.5.0 in open-1')
-        validate(data, name, count, announce=announce)
+        validate(data, name, count, announce=announce, require_3s=both_memory)
         marker.update(rounds=count, sha256=hashlib.sha256(raw).hexdigest())
     elif name == 'windows':
         steps = directory/'steps'
@@ -175,11 +176,11 @@ def checkpoint(directory, name, *, resume=False, count=None):
     local.unlink()
 
 
-def validate(data, name, count, *, announce=True):
+def validate(data, name, count, *, announce=True, require_3s=None):
     if data['part'] != name.split('-')[0] or data['complete_through'] != count or data['rounds'] != count:
         raise ValueError(f'{name} not complete')
     if name == 'diary':
-        if not diary.complete(data):
+        if not diary.complete(data, require_3s=require_3s):
             raise ValueError('Diary set not complete')
         return
     apps = {'ours','ours-source'}
@@ -214,7 +215,7 @@ def validate(data, name, count, *, announce=True):
                 continue
             for mode in (('word','scroll') if scroll else ('word','memory')):
                 cells[kind,mode,app] = 0 if scroll and mode=='word' else count
-    outcomes.validate_cells(data,cells)
+    outcomes.validate_cells(data,cells,require_3s=require_3s)
     if announce:
         for end in data.get('endings',[]):
             print('left out',end['app'],end['kind'],end['reason'])

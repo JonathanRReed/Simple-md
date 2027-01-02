@@ -1241,6 +1241,163 @@ class BothMemory(unittest.TestCase):
         self.assertIn('no complete memory result', apart5[apart5.index('SimpleMD 0.5.0'):])
         self.assertEqual(set(report.score([d5])['claims']['memory_mb']), {'markedit', 'obsidian', 'vscode', 'zettlr'})
 
+    def test_invalid_memory_readings_never_reported(self):
+        bad_values = (0, -1, -0.5, float('nan'), float('inf'), float('-inf'), True, False)
+        for field in ('memory_3s_mb', 'memory_mb'):
+            for bad in bad_values:
+                with self.subTest(field=field, bad=bad):
+                    d = self.open_set(compare=True)
+                    local.collect(d, lambda a, k, m, after: self.row(
+                        word=380 if a.startswith('ours') else 600,
+                        mem=77 if a.startswith('ours') else 500,
+                        mem3=77 if a.startswith('ours') else 490,
+                        settled=a != 'compare'), lambda: None)
+                    target = next(r for r in d['runs'] if r['app'] == 'ours' and r['kind'] == 'five'
+                                  and r['mode'] == 'memory' and r['round'] == 3)
+                    target[field] = bad
+                    with self.assertRaises(ValueError):
+                        steps.validate(d, 'open-1', 10)
+                    text = report.local_table(d)
+                    self.assertNotIn(field, d['summary']['five']['ours'])
+                    header = next(line for line in text.splitlines() if line.startswith('App\tVersion\t')).split('\t')
+                    col = header.index('Memory at 3 s MiB' if field == 'memory_3s_mb' else 'Memory MiB')
+                    ours_row = next(line for line in text.splitlines()
+                                    if line.startswith('SimpleMD Blood\t0.6.0\tfive\t')).split('\t')
+                    self.assertEqual(ours_row[col], '-')
+                    self.assertNotIn('nan', text.lower())
+                    self.assertNotIn('inf', text.lower())
+                    if field == 'memory_mb':
+                        self.assertFalse(d['summary']['five']['ours'].get('verified_memory'))
+                        self.assertFalse(local.outcomes.measured(target))
+
+    def test_three_second_time_bounds_and_range(self):
+        # Boundary values 2999 and 3300 ms after window_ms pass and print their actual range beside the table.
+        d = self.open_set(compare=True)
+        def timed(app, kind, mode, after):
+            r = self.row(word=380 if app.startswith('ours') else 600,
+                         mem=77 if app.startswith('ours') else 500,
+                         mem3=77 if app.startswith('ours') else 490)
+            r['window_ms'] = 200
+            r['memory_3s_ms'] = 3199 if app == 'ours' else 3500 if app == 'compare' else 3250
+            return r
+        local.collect(d, timed, lambda: None)
+        steps.validate(d, 'open-1', 10)
+        text = report.local_table(d)
+        self.assertIn('2999 to 3300 ms', text)
+        # Missing memory_3s_ms, missing window_ms, non-finite/bool times, and outside 2999..3300 ms all fail.
+        cases = (
+            ('missing_3s_ms', lambda r: r.pop('memory_3s_ms')),
+            ('missing_window_ms', lambda r: r.pop('window_ms')),
+            ('too_early', lambda r: r.update(window_ms=200, memory_3s_ms=3198.9)),
+            ('too_late', lambda r: r.update(window_ms=200, memory_3s_ms=3500.1)),
+            ('nan_time', lambda r: r.update(memory_3s_ms=float('nan'))),
+            ('bool_time', lambda r: r.update(memory_3s_ms=True)),
+        )
+        for label, mutate in cases:
+            for app in ('ours', 'markedit'):
+                with self.subTest(case=label, app=app):
+                    d2 = self.open_set(compare=True)
+                    local.collect(d2, timed, lambda: None)
+                    target = next(r for r in d2['runs'] if r['app'] == app and r['kind'] == 'five'
+                                  and r['mode'] == 'memory' and r['round'] == 4)
+                    mutate(target)
+                    with self.assertRaisesRegex(ValueError, '3 s'):
+                        steps.validate(d2, 'open-1', 10)
+                    out = report.local_table(d2)
+                    self.assertNotIn('memory_3s_mb', d2['summary']['five'][app])
+                    name = 'SimpleMD Blood' if app == 'ours' else 'MarkEdit'
+                    self.assertIn(f'No 3 s memory result for {name} (five)', out)
+                    if label == 'too_late':
+                        self.assertIn('3300.1 ms', out)
+
+    def test_ours_not_settled_when_compare_not_settled(self):
+        # When both 0.5.0 and SimpleMD Blood fail to come to rest, the report must say so for SimpleMD Blood too.
+        for drop_3s in (False, True):
+            with self.subTest(drop_3s=drop_3s):
+                d = self.open_set(compare=True)
+                def measure(app, kind, mode, after):
+                    unsettled = app == 'compare' or (app == 'ours' and d['complete_through'] in (2, 6))
+                    return self.row(word=380 if app.startswith('ours') else 600,
+                                    mem=77 if app.startswith('ours') else 1416.88,
+                                    mem3=77 if app.startswith('ours') else 876.97,
+                                    settled=not unsettled)
+                local.collect(d, measure, lambda: None)
+                if drop_3s:
+                    target = next(r for r in d['runs'] if r['app'] == 'compare'
+                                  and r['mode'] == 'memory' and r['round'] == 1)
+                    del target['memory_3s_mb']
+                note = '\n'.join(report.film_memory(d))
+                self.assertIn('SimpleMD 0.5.0 did not come to rest', note)
+                self.assertIn('SimpleMD Blood did not come to rest in rounds 3, 7.', note)
+
+    def test_all_missing_3s_distinguished_by_ready_json(self):
+        # 1. With compare present in open-1 and every row lacking memory_3s_mb, validation must fail.
+        d = self.open_set(compare=True)
+        local.collect(d, lambda a, k, m, after: self.row(with_3s=False), lambda: None)
+        with self.assertRaisesRegex(ValueError, '3 s'):
+            steps.validate(d, 'open-1', 10)
+        # 2. Without compare (open-2), ready.json tells old and new runs apart, not the missing values.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            old = self.open_set(compare=False)
+            old['apps'] = {a: old['apps'][a] for a in ('ours', 'ours-source')}
+            old['apps']['macdown'] = dict(name='MacDown 3000', version='3000.0.9', installed_bytes=21_000_000)
+            old['skipped'] = {'typing': dict.fromkeys(old['apps'], 'not part of this set'),
+                              'scroll': dict.fromkeys(old['apps'], 'not part of this set')}
+            local.collect(old, lambda a, k, m, after: self.row(with_3s=False), lambda: None)
+            raw = (json.dumps(old, indent=2) + '\n').encode()
+            # Old ready.json (no both_memory) accepts the old file lacking memory_3s_mb.
+            local.save(root/'ready.json', dict(recipe='old', commit='old'))
+            steps.receipt(root, 'open-2', 10, raw=raw)
+            # New ready.json (both_memory=True) rejects the same file when every row lacks memory_3s_mb.
+            local.save(root/'ready.json', dict(recipe='new', commit='new', both_memory=True))
+            with self.assertRaisesRegex(ValueError, '3 s'):
+                steps.receipt(root, 'open-2', 10, raw=raw)
+
+    def test_cli_only_choices(self):
+        # --only must accept 'compare' before diary.configure() adds it to homes.IDS, and reject unknown names.
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(homes.IDS), patch.dict(lib.SOURCE):
+            homes.IDS.pop('compare', None)
+            root = Path(tmp).resolve()
+            argv = ['local.py', 'run', str(root), '--minutes', '5', '--app', str(root/'App.app'),
+                    '--copies', str(root/'copies'), '--only', 'vscode', 'compare', '--part', 'open']
+            with patch.object(local, 'configure'), patch.object(local, 'run') as run_mock, \
+                    patch('sys.argv', argv):
+                local.main()
+            self.assertEqual(run_mock.call_args.args[4], ['vscode', 'compare'])
+            bad_argv = [*argv[:-3], 'not-an-app', '--part', 'open']
+            with patch('sys.argv', bad_argv), patch('sys.stderr'), self.assertRaises(SystemExit) as err:
+                local.main()
+            self.assertEqual(err.exception.code, 2)
+
+    def test_summary_uses_data_rounds(self):
+        # report.summary must honor data['rounds'] (report.py:361) even when report.ROUNDS is larger.
+        d = self.open_set(compare=False)
+        d['rounds'] = 7
+        d['no_typing'] = d['skipped']['typing']
+        with patch.object(rounds, 'ROUNDS', 7), patch.object(report, 'ROUNDS', 7):
+            local.collect(d, lambda a, k, m, after: self.row(word=380, mem=77, mem3=77), lambda: None)
+        with patch.object(report, 'ROUNDS', 10):
+            stats = report.summary(d, 'five', 'ours')
+            self.assertEqual(stats['memory_mb']['median'], 77)
+            without_rounds = {k: v for k, v in d.items() if k != 'rounds'}
+            with self.assertRaisesRegex(ValueError, 'Incomplete rounds'):
+                report.summary(without_rounds, 'five', 'ours')
+
+    def test_local_table_restores_rounds(self):
+        # report.local_table must restore rounds.ROUNDS and report.ROUNDS (report.py:674), even on error.
+        d = self.open_set(compare=False)
+        d['rounds'] = 7
+        with patch.object(rounds, 'ROUNDS', 7), patch.object(report, 'ROUNDS', 7):
+            local.collect(d, lambda a, k, m, after: self.row(word=380, mem=77, mem3=77), lambda: None)
+        with patch.object(rounds, 'ROUNDS', 10), patch.object(report, 'ROUNDS', 10):
+            report.local_table(d)
+            self.assertEqual((rounds.ROUNDS, report.ROUNDS), (10, 10))
+            with patch.object(local, 'summarize', side_effect=RuntimeError('boom')):
+                with self.assertRaises(RuntimeError):
+                    report.local_table(d)
+            self.assertEqual((rounds.ROUNDS, report.ROUNDS), (10, 10))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -711,9 +711,12 @@ static void measureMemory(double anchor) {
     if (!all) finish(@"incomplete process list", nil);
     NSMutableDictionary *initial = [NSMutableDictionary new];
     double mb = footprint(all, initial), from = now();
-    if (initial.count != all.count) finish(@"incomplete footprint", nil);
-    out[@"memory_3s_mb"] = @(mb);
-    out[@"memory_3s_ms"] = @(from-t0);
+    if (initial.count != all.count || !isfinite(mb) || mb <= 0) finish(@"incomplete footprint", nil);
+    double winMs = anchor - t0, atMs = from - t0, after3s = atMs - winMs;
+    if (isfinite(atMs)) out[@"memory_3s_ms"] = @(atMs);
+    if (isfinite(after3s) && after3s >= 2999 && after3s <= 3300) {
+        out[@"memory_3s_mb"] = @(mb);
+    }
     NSMutableArray<NSDictionary *> *samples = [NSMutableArray arrayWithObject:initial];
     NSMutableArray<NSNumber *> *times = [NSMutableArray arrayWithObject:@(from)];
     NSMutableDictionary *latest = [initial mutableCopy];
@@ -751,7 +754,7 @@ static void measureMemory(double anchor) {
             double span = stamp-times.firstObject.doubleValue;
             BOOL settled = times.count && span >= 2000 && quietCPU(samples.firstObject, cpu, span);
             if (settled || stamp >= deadline) {
-                if (sample.count != cpu.count) finish(@"incomplete footprint", nil);
+                if (sample.count != cpu.count || !isfinite(size) || size <= 0) finish(@"incomplete footprint", nil);
                 sameWindow(original);
                 double checked = now();
                 BOOL readable = snapshot(NULL);

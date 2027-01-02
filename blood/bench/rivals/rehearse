@@ -29,7 +29,7 @@ local.configure(d)
 local.save(d/'before.json', homes.state(Path.home()))
 prepare.compile_measure(local=True)
 local.save(d/'ready.json', dict(recipe=local.recipe(), commit=os.environ['GITHUB_SHA'], apps={}, owners=[],
-                               diary=diary.prepare_set(d, rehearsal=True)))
+                               diary=diary.prepare_set(d, rehearsal=True), both_memory=True))
 PYTHON
     )
     mkdir "$D/steps"

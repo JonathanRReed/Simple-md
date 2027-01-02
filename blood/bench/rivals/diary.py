@@ -176,11 +176,11 @@ def plan(seed, count, rehearsal=False):
                 yield number, 'diary', app, mode
 
 
-def complete(data):
-    return data.get('outcome') == 'ok' and all_runs(data)
+def complete(data, *, require_3s=None):
+    return data.get('outcome') == 'ok' and all_runs(data, require_3s=require_3s)
 
 
-def all_runs(data):
+def all_runs(data, *, require_3s=None):
     rehearsal = data.get('rehearsal', False)
     if (data.get('part') != 'diary' or data['rounds'] != 10 or data['complete_through'] != data['rounds']
             or set(data['apps']) != set(STANDINS if rehearsal else APPS)
@@ -188,7 +188,7 @@ def all_runs(data):
         return False
     cells = {('diary',mode,a):10 for a in data['apps'] if a not in data['left_out'] for mode in ('word','memory')}
     try:
-        outcomes.validate_cells(data,cells)
+        outcomes.validate_cells(data,cells,require_3s=require_3s)
     except (ValueError,KeyError):
         return False
     # The seed fixes the relative order even if a cell ends.

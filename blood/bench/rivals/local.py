@@ -119,7 +119,7 @@ def prepare_local(directory, artifact, rehearsal=False):
     checks = {app:{k:proof.get(k,[]) for k in ('opened_by_app','opened_data','unproven','changed','services')}
               for app,proof in report['checks'].items()}
     save(directory/'ready.json', dict(recipe=recipe(), commit=report['commit'], apps=apps, diary=film, checks=checks,
-                                     owners=sorted(homes.owner_roots(home, back))))
+                                     owners=sorted(homes.owner_roots(home, back)), both_memory=True))
 
 
 # macOS writes an app's recent list and settings up to a few seconds after the app is gone.
@@ -573,6 +573,8 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
                                               for mode in ('typing', 'scroll')}, scroll=part not in ('open', 'diary'), part=part, rounds=rounds.ROUNDS,
         calibrations=[], complete_through=-1, started=datetime.now(timezone.utc).isoformat(),
         notes={k: hashlib.sha256(texts[k].encode()).hexdigest() for k in kinds})
+    if ready.get('both_memory') and not result.exists():
+        data['both_memory'] = True
     if data['commit'] != ready['commit'] or data.get('part', 'all') != part or data.get('rounds', 10) != rounds.ROUNDS:
         raise SystemExit('Another set was started here')
     if data['apps'] != apps or data['machine']['boot'] != machine['boot']:

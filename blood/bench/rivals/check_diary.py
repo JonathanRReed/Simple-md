@@ -599,7 +599,8 @@ if __name__ == '__main__':
             apps['vscode-source'] = dict(apps['vscode'], name='Visual Studio Code (source)')
             local.save(root/'ready.json', dict(
                 commit='abc', recipe=local.recipe(), apps=apps,
-                diary=dict(sha256='0'*64, apps=dict(compare=old.return_value), rehearsal=False), owners=[]))
+                diary=dict(sha256='0'*64, apps=dict(compare=old.return_value), rehearsal=False), owners=[],
+                both_memory=True))
             local.save(root/'before.json', dict(private={}))
             def backup(home, folder):
                 folder.mkdir(parents=True)
@@ -657,6 +658,79 @@ if __name__ == '__main__':
             self.assertIn('compare', line)
         for other in [line for line in lines if 'measure open-2 ' in line or 'measure scroll ' in line]:
             self.assertNotIn('compare', other)
+
+    def test_compare_cleanup_scope(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(lib.SOURCE), patch.dict(homes.IDS), \
+                patch.object(subprocess, 'check_output', return_value='default'):
+            diary.configure()
+            for root_name in homes.roots('compare'):
+                self.assertTrue(Path(root_name).name.startswith(diary.IDENT), root_name)
+                self.assertNotIn('SimpleMD Compare', root_name)
+            home = Path(tmp).resolve()/'home'
+            # Pre-existing folders in the real user's Library must never be removed.
+            pre_named = home/'Library/Application Support/SimpleMD Compare'
+            pre_named.mkdir(parents=True)
+            (pre_named/'owner.txt').write_text('keep-named')
+            pre_id = home/f'Library/Logs/{diary.IDENT}'
+            pre_id.mkdir(parents=True)
+            (pre_id/'old.log').write_text('keep-id')
+            before = homes.state(home)
+            start = time.time_ns()
+            # Created during the run: a SimpleMD Compare folder, a com.jonathanrreed.simplemd-compare
+            # cache folder and plist, and a file inside the pre-existing log folder.
+            new_named = home/'Library/Caches/SimpleMD Compare'
+            new_named.mkdir(parents=True)
+            (new_named/'leaked.bin').write_text('do-not-delete')
+            new_id_dir = home/f'Library/Caches/{diary.IDENT}'
+            new_id_dir.mkdir(parents=True)
+            (new_id_dir/'cache.db').write_text('removable')
+            new_id_plist = home/f'Library/Preferences/{diary.IDENT}.plist'
+            new_id_plist.parent.mkdir(parents=True, exist_ok=True)
+            new_id_plist.write_text('removable-plist')
+            (pre_id/'added.log').write_text('do-not-delete-existing-root')
+            end = time.time_ns()
+            after = homes.state(home)
+            launches = {'compare': [(start, end)]}
+            homes.clean_piece(home, before, after, launches, guard=lambda: None)
+            # Newly created com.jonathanrreed.simplemd-compare roots are cleaned up.
+            self.assertFalse(new_id_dir.exists())
+            self.assertFalse(new_id_plist.exists())
+            # Pre-existing folders and all SimpleMD Compare folders stay untouched.
+            self.assertEqual((pre_named/'owner.txt').read_text(), 'keep-named')
+            self.assertEqual((pre_id/'old.log').read_text(), 'keep-id')
+            self.assertEqual((pre_id/'added.log').read_text(), 'do-not-delete-existing-root')
+            self.assertEqual((new_named/'leaked.bin').read_text(), 'do-not-delete')
+            # Newly created SimpleMD Compare folder is reported as left over.
+            wrong = homes.unexplained(home, before, homes.state(home), launches)
+            self.assertIn(('new', 'compare', str(new_named)), wrong)
+            self.assertIn(('new', 'compare', str(pre_id/'added.log')), wrong)
+            self.assertNotIn(('new', 'compare', str(new_id_dir)), wrong)
+            self.assertNotIn(('new', 'compare', str(new_id_plist)), wrong)
+
+    def test_jan1_saved_results_verify_and_match_report(self):
+        results = Path(lib.HERE)/'results'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            # Jan 1 ready.json prepared compare for the diary step, without both_memory.
+            local.save(root/'ready.json', dict(
+                recipe='jan1', commit='3f5bf86a409c1de07ea1984d2c0694733d000e0c', apps={}, owners=[],
+                diary=dict(sha256='0'*64, apps=dict(compare=dict(name='SimpleMD', version='0.5.0')), rehearsal=False)))
+            for name in ('open-1', 'open-2', 'diary'):
+                (root/(name+'.json')).write_bytes((results/(name+'.json')).read_bytes())
+                steps.mark(root, name)
+            steps.mark(root, 'scroll', omitted='not run, no time left')
+            steps.mark(root, 'windows', omitted='checked elsewhere')
+            verified = steps.verify(root, final=True)
+            self.assertEqual(set(verified), {'open-1', 'open-2', 'diary'})
+            rebuilt = ('open-1\n' + report.local_table(verified['open-1']) + '\nopen-2\n'
+                       + report.local_table(verified['open-2']) + '\ndiary\n' + report.diary_table(verified['diary']))
+            self.assertEqual(rebuilt, (results/'report.txt').read_text())
+            # A new run's ready.json (both_memory=True) still rejects open-1 without compare.
+            new_ready = local.load(root/'ready.json')
+            new_ready['both_memory'] = True
+            local.save(root/'ready.json', new_ready)
+            with self.assertRaisesRegex(ValueError, '0.5.0'):
+                steps.receipt(root, 'open-1', 10)
 
 
 if __name__ == '__main__':
