@@ -486,13 +486,13 @@ test "marks repair random 4000 pairs: exact piece restore in random order, visib
 }
 
 /// Two texts that differ only where nobody can see it.
-priv fn mr_same_ink(a: [u8], b: [u8]) -> bool {
-    let strip = fn(d: [u8]) -> Vec<u8> {
-        let out: Vec<u8> = []
-        for i in 0..d.len() { if d[i] > 32 && !(i < 3 && d.len() >= 3 && d[0] == 239 && d[1] == 187 && d[2] == 191) { out.push(d[i]) } }
-        out
-    }
-    strip(a) == strip(b)
+priv fn mr_same_ink(a: [u8], b: [u8]) -> bool { mr_ink(a) == mr_ink(b) }
+
+priv fn mr_ink(d: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let bom = d.len() >= 3 && d[0] == 239 && d[1] == 187 && d[2] == 191
+    for i in 0..d.len() { if d[i] > 32 && !(bom && i < 3) { out.push(d[i]) } }
+    out
 }
 
 test "every change in the list restores byte for byte, additions too, in any order" {

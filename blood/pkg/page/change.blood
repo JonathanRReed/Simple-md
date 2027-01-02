@@ -168,9 +168,9 @@ pub fn ChangesOnDisk.restore_of(c: ChangesOnDisk, i: u64, now: text.Content) -> 
     let q = c.items[i].piece
     let .Some(before) = c.baseline else { return .None }
     if q.old_from > q.old_to || q.old_to > before.len() || q.new_from > q.new_to || q.new_to > now.len() { return .None }
-    let .Some(old) = std.text.from_utf8_slice(before[q.old_from..q.old_to]) else { return .None }
+    let old = std.text.from_utf8_slice(before[q.old_from..q.old_to]) ?? { return .None }
     let added = now.bytes(q.new_from, q.new_to)
-    let .Some(new) = std.text.from_utf8_slice(added.view_of()) else { return .None }
+    let new = std.text.from_utf8_slice(added.view_of()) ?? { return .None }
     if old == new { return .None }
     .Some(Removal { at: q.new_from, text: old.clone(), inline: "", replace_from: q.new_from, replace_to: q.new_to,
         restore_text: old.clone(), expected_text: new.clone() })
