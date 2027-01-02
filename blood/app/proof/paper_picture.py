@@ -31,11 +31,10 @@ BLOCK = [
     ("label of a component", "<Weather city=\"Oslo\" />", 60, 8, 10),
     ("Chinese", "\u5065\u5eb7\u306e\u672c", 30, 10, 6),
     ("warning", "> [!WARNING]\n> Careful here", 50, 20, 10),
-]
-LINE = [
-    ("letters", r"$h(t) = A\cos(\omega t)$", 50, 6, 8),
+    ("letters in a line", r"$h(t) = A\cos(\omega t)$", 50, 6, 8),
     ("one letter", "$x$", 3, 3, 1),
     ("rocket", "\N{ROCKET}", 5, 5, 1),
+    ("a very long word", "Wordwithoutend" * 30, 400, 30, 40),
 ]
 # What stands in the line before its last word. That word has to be as long as it is alone.
 BEFORE = ["", "![a](square.png) ", "One ![a](square.png) two ![b](square.png) three ", "Speed $x^2 + y^2$ ", "So $x$ ", "Look \N{ROCKET} ", "**Bold** `code` [link](https://example.org) "]
@@ -107,8 +106,6 @@ def main(app, out):
         text += [f"aboveblock{i}", source, f"belowblock{i}"]
     for i, before in enumerate(BEFORE):
         text += [f"abovetail{i}", before + TAIL, f"belowtail{i}"]
-    for i, (_, source, *_) in enumerate(LINE):
-        text.append(f"before{i} {source} after{i}")
     text += [source for _, source, *_ in ITEM]
     note, path = out / "page.mdx", out / "page.pdf"
     note.write_text("\n\n".join(text) + "\n", encoding="utf-8")
@@ -118,6 +115,9 @@ def main(app, out):
     with fitz.open(path) as pdf:
         for n, page in enumerate(pdf, 1):
             page.get_pixmap(matrix=fitz.Matrix(2, 2)).save(out / f"page-{n}.png")
+            wide, high = page.rect.x1, page.rect.y1
+            if ink(page, fitz.Rect(0, 0, 20, high))[0] or ink(page, fitz.Rect(wide - 20, 0, wide, high))[0]:
+                failed.append(f"ink in the margin of page {n}")
         for i, (name, _, *least) in enumerate(BLOCK):
             expect(name, max((ink(p, r) for p, r in between(pdf, f"block{i}")), key=lambda s: s[0] * s[1]), least)
         widths = [last_word(*between(pdf, f"tail{i}")[-1]) for i in range(len(BEFORE))]
@@ -126,9 +126,6 @@ def main(app, out):
             print("ok     " if good else "MISSING", f"the last word after {ascii(before)}: {width:.1f} points, alone {widths[0]:.1f}")
             if not good:
                 failed.append("the end of " + ascii(before))
-        for i, (name, _, *least) in enumerate(LINE):
-            (page, a), (_, b) = word(pdf, f"before{i}"), word(pdf, f"after{i}")
-            expect(name, ink(page, fitz.Rect(a.x1 + .5, a.y0 - 2, b.x0 - .5, a.y1 + 2)), least)
         for name, source, *least in ITEM:
             page, a = word(pdf, source.split()[-1])
             expect(name, ink(page, fitz.Rect(0, a.y0, a.x0 - 1, a.y1)), least)

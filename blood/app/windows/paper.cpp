@@ -334,8 +334,10 @@ void sm_line(u32 text,u32 line,float x,float base,u32 decoration) {
     }
     // A picture in the line takes room in the layout and none in the words, so the
     // last places can lie before the last letters. Their words are already marked.
+    // Letters past the line's width belong to another slice of a very long word.
+    float right=a+job.scale*paper_offset(text,line,UINT32_MAX)-.1f;
     for (size_t j=0;j<letters.size();++j)
-        if (!drawn[j]) draw(letters[j],true);
+        if (!drawn[j] && letters[j].left>=a-.1f && letters[j].left<right) draw(letters[j],true);
 }
 void sm_heading(const u8 *text,size_t len,const u8 *name,size_t n,float y) {
     if (job.sheets.empty() || job.failed) return;
