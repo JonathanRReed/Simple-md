@@ -129,9 +129,12 @@ def to_end():
 
 
 def front():
-    """Back to our window, as a click on its icon in the Dock does it."""
+    """Back to our window, as a click on its icon in the Dock does it. Edge's welcome page covers it on a new Windows."""
     if mac and alive():
         run("open", "-a", "/Applications/SimpleMD Blood.app")
+        time.sleep(1)
+    elif win:
+        run("taskkill", "/F", "/IM", "msedge.exe", check=False)
         time.sleep(1)
 
 
@@ -805,8 +808,8 @@ def beside():
         look("both-apps")
         note("both apps run at the same time", alive() and bool(
             run("pgrep", "-f", "/Applications/SimpleMD.app/Contents/MacOS", check=False) if mac else "SimpleMD.exe" in run("tasklist", check=False)))
-        leave()
         quit_old()
+        leave()
     if mac:
         said = run("/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood", "--install-command")
         found = re.findall(r"(/\S*simplemd-blood)", said)

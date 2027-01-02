@@ -9,17 +9,23 @@ int main(int n, char **v) { @autoreleasepool {
         NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL fileURLWithPath:@(v[2])]];
         printf("%s\n", app ? app.path.UTF8String : "none");
     } else if ([what isEqual:@"key"]) {
-        // MODS: 1 Command, 2 Shift, 4 Option. Arrows and Page keys carry the flags a keyboard gives them.
+        // MODS: 1 Command, 2 Shift, 4 Option, pressed and let go like the keys on a keyboard.
+        // Arrows and Page keys carry the flags a keyboard gives them.
+        CGEventSourceRef keyboard = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+        const int held[3][3] = {{1, 55, kCGEventFlagMaskCommand | 0x8}, {2, 56, kCGEventFlagMaskShift | 0x2}, {4, 58, kCGEventFlagMaskAlternate | 0x20}};
         for (int i = 2; i < n; i++) {
             int code = 0, mods = 0;
             sscanf(v[i], "%d,%d", &code, &mods);
-            CGEventFlags flags = (mods & 1 ? kCGEventFlagMaskCommand : 0) | (mods & 2 ? kCGEventFlagMaskShift : 0) | (mods & 4 ? kCGEventFlagMaskAlternate : 0);
-            for (int down = 1; down >= 0; down--) {
-                CGEventRef e = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)code, down);
-                CGEventSetFlags(e, (CGEventGetFlags(e) & (kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad)) | flags);
-                CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(18000);
-            }
-            usleep(25000);
+            __block CGEventFlags flags = kCGEventFlagMaskNonCoalesced;
+            void (^send)(int, int) = ^(int key, int down) {
+                CGEventRef e = CGEventCreateKeyboardEvent(keyboard, (CGKeyCode)key, down);
+                CGEventSetFlags(e, (key == code ? CGEventGetFlags(e) & (kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad) : 0) | flags);
+                CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(12000);
+            };
+            for (int m = 0; m < 3; m++) if (mods & held[m][0]) { flags |= held[m][2]; send(held[m][1], 1); }
+            send(code, 1); send(code, 0);
+            for (int m = 2; m >= 0; m--) if (mods & held[m][0]) { flags &= ~(CGEventFlags)held[m][2]; send(held[m][1], 0); }
+            usleep(20000);
         }
     } else {
         CGPoint p = CGPointMake(atof(v[2]), atof(v[3]));
