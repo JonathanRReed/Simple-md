@@ -366,6 +366,7 @@ priv fn config_path(entry: str) -> str needs { Mac } {
 }
 
 fn Preferences.reading(p: Preferences, move t: page.Theme) -> page.Theme needs { page.Shaper } {
+    t.changes=p.changes
     t.top = ROW
     if !t.github { t.custom=p.reading_font.name() }
     t.custom_writing=p.writing_font.name()
@@ -513,6 +514,7 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
                 (prefs.everywhere != before.everywhere && p.picker.kind == QUICK) { p.dismiss_picker() }
             if before.side_tabs()!=prefs.side_tabs() || before.motion!=prefs.motion { p.tab_changed=true }
             if p.picker.kind==TAB_LIST && (!prefs.tab_side || prefs.tab_collapsed) { p.dismiss_picker() }
+            if before.changes!=prefs.changes { p.dismiss_removal() }
             p.keep_info = prefs.keep_info
             p.editor.source.wrap = prefs.wrap
             p.editor.source.numbers = prefs.numbers

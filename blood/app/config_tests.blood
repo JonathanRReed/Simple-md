@@ -210,7 +210,7 @@ test "config reports every invalid line with its line number and keeps one paper
     let has_remote_images = false
     let image_keys = 0u64
     // FMT-112 & CFG-86: check the complete inventory, including the shortcut preference.
-    assert KEYS.len() == 41
+    assert KEYS.len() == 45
     let has_return_tabs = false
     for i in 0..KEYS.len() {
         let key = KEYS[i]
@@ -247,4 +247,19 @@ test "fractional type and columns survive a preference write and reach the reade
         let w=t.for_writing()
         assert w.size==17.5 && w.measure==17.5*0.5*61.25 && w.source_size()==17.5*0.85
     }
+}
+
+test "change marks accept RGB including black, keep comments and restore the palette" {
+    let source="change-marks = false\nchange-mark-size=large\nadded-mark-color = \"#4F9d69\" # fern\nremoved-mark-color=\"#000000\"\n"
+    let c=parse_config(source)
+    let p=c.prefs
+    assert c.problems==0 && !p.changes.visible && p.changes.size==2
+    assert p.changes.added==0x4f9d69 && p.changes.removed==0
+    p.changes=page.ChangeStyle { size:0,removed:0x0000ff }
+    let changed=patch_config(source,c.prefs,p,false)
+    assert changed=="change-marks = true\nchange-mark-size=small\nadded-mark-color = theme # fern\nremoved-mark-color=\"#0000ff\"\n"
+    assert parse_config(changed).prefs==p
+    let bad=parse_config("change-marks=maybe\nchange-mark-size=huge\nadded-mark-color=#bad\nremoved-mark-color=\"#gg0000\"")
+    assert bad.problems==4 && bad.prefs==Preferences {}
+    for i in 0..4u64 { assert bad.issues[i].starts_with("Line ${i+1}:") }
 }

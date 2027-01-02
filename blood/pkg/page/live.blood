@@ -99,26 +99,26 @@ priv fn live_style(t: Theme, level: u32, mono: bool) -> Style {
         face: if mono { 2 } else if t.github { 1 } else { t.reading_face }, code_face:t.code_face, tabular: false, track: if !t.github && heading && level <= 4 { -0.015 * size } else { 0.0 } }
 }
 
-priv fn shaped(mut l: Live, t: Theme, style: Style, width: f32) needs { Shaper } {
+priv fn shaped(mut l: Live, t: Theme, style: Style, width: f32, anchored:bool=false) needs { Shaper } {
     let lines: Vec<Line> = []
     let runs = runs_of(l.shown, 0, l.shown.here(), style, t, [])
     if runs.is_empty() { return }
     l.id = Shaper.shape(l.shown.text.view_of(), runs, width, 0.0, KEEP_LINES, mut lines)
     if l.id == 0 || lines.is_empty() { return }
     l.width = lines[0].width
-    l.x = std.num.max(8.0, std.num.min(l.x, width - 12.0 - l.width))
     let offset = Shaper.caret(l.id, 0, l.shown.place_of(l.at))
+    // Revealing punctuation moves the caret within the row. Keep the
+    // paragraph aligned unless the caret itself would leave the window.
+    if anchored {
+        l.caret=std.num.clamp(l.x+offset,12.0,width-12.0)
+        l.x=l.caret-offset
+        return
+    }
+    l.x = std.num.max(8.0, std.num.min(l.x, width - 12.0 - l.width))
     if l.width > width - 24.0 {
         l.x = std.num.clamp(width*0.5-offset,width-12.0-l.width,12.0)
     }
     l.caret = l.x + offset
-}
-
-// Let the revealed punctuation borrow space beside the row. The shaped
-// caret stays on its reader stop when the entire row still fits.
-priv fn anchor_caret(mut l: Live,original: f32,width: f32) {
-    let x=l.x+original-l.caret
-    if l.id!=0 && x>=4.0 && x+l.width<=width-4.0 { l.x=x; l.caret=original }
 }
 
 fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text.Content, at: u64) -> Live needs { Shaper } {
@@ -133,7 +133,6 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
         }
         return l
     }
-    let original_caret = l.caret
     let line = c.line_span(c.point_at(at).line)
     let kind = p.index.at(b.i).entry.kind.to_u32()
     let t: view Theme = p.theme
@@ -157,8 +156,7 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
             copy_shown(mut l.shown,src,b0,end)
             l.shown.add(c.bytes(pair.close,pair.after),pair.close,pair.after-pair.close,tag)
             copy_shown(mut l.shown,src,end,r.to)
-            shaped(mut l,t,live_style(t,0,false),p.width)
-            anchor_caret(mut l,original_caret,p.width)
+            shaped(mut l,t,live_style(t,0,false),p.width,true)
             return l
         }
     }
@@ -280,7 +278,10 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
         }
         let raw = if accessory { c.bytes(f.from, f.to) } else { c.bytes(left, right) }
         let look = src.look_at(a)
-        l.shown.add(raw, if accessory { f.from } else { left }, raw.len(), Look { to: 0, bits: if accessory { MUTED } else { look.bits }, ink: t.link, role: 8 })
+        let link=f.kind==markdown.LINK || f.kind==markdown.AUTO || f.kind==markdown.IMAGE
+        l.shown.add(raw, if accessory { f.from } else { left }, raw.len(),
+            Look { to:0,bits:if accessory { MUTED } else { look.bits },
+                ink:if link { t.link } else { look.ink },role:if link { 8 } else { look.role } })
         if !accessory { copy_shown(mut l.shown, src, end, r.to) }
     }
     let style = live_style(t, level, mono)
@@ -291,8 +292,15 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
             if label.x >= r.x+r.width && std.f32.abs(label.base-r.base) < 1.0 { l.hidden.push((label.text,0)) }
         }
     }
-    shaped(mut l,t,style,p.width)
-    if !mono && !l.hidden.is_empty() { anchor_caret(mut l,original_caret,p.width) }
+    let anchored= !mono && !l.hidden.is_empty()
+    let original=l.caret
+    shaped(mut l,t,style,p.width,anchored)
+    // A row with deleted text has a second set of hit targets. Never put
+    // the editing caret inside a struck-out word that cannot be edited.
+    if anchored && p.over_deleted(b,y,l.caret,l.y+l.height*0.5) {
+        let start=l.x+(original-l.caret)
+        if start>=4.0 && start+l.width<=p.width-4.0 { l.x=start; l.caret=original }
+    }
     l
 }
 
@@ -452,7 +460,7 @@ pub fn Page.paint_editor(p: Page, l: Live, blink: bool, spelling: [text.Span], m
             let r = m.at
             if p.show_deleted && m.fill==solid(p.theme.deleted_ink(),205) && l.replaces_row(r.y) { continue }
             // The revealed link may use the margin to keep the caret in view.
-            if r.w==3.0 && m.fill==solid(p.theme.added_ink(),OPAQUE) && r.x==std.num.max(p.left-10.0,1.0) &&
+            if r.w==p.theme.changes.bar() && m.fill==solid(p.theme.added_ink(),OPAQUE) && r.x==std.num.max(p.left-10.0,1.0) &&
                 l.replaces_row(r.y+r.h*0.5) && l.x<r.x+r.w+4.0 {
                 out.quads.push(Quad { at:Rect { x:std.num.max(1.0,l.x-8.0), ..r }, ..m })
                 continue

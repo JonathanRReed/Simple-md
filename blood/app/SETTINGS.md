@@ -12,6 +12,9 @@ On a Mac, choose "Set Default for Markdown and MDX" on the welcome screen or in 
 | remote-images | Defaults to false. Set to true to load HTTPS pictures automatically. Websites can then see when you open a note. |
 | appearance | system, light, dark |
 | theme-light, theme-dark | editorial, github, solarized or contrast with the matching -light or -dark suffix |
+| change-marks | Show changes made by other programs. Defaults to true. Set to false to hide the marks. |
+| change-mark-size | small, medium or large. The default is medium. |
+| added-mark-color, removed-mark-color | Use `theme` to follow the current theme or a quoted color such as `"#4f9d69"`. |
 | reading-style | editorial, github |
 | reading-font-family, writing-font-family | Charter, system-ui, Georgia, Times New Roman, Helvetica or a quoted family name |
 | code-font-family | ui-monospace, Menlo, Monaco, Courier New, Courier or a quoted family name |

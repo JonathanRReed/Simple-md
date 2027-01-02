@@ -29,6 +29,7 @@ struct Preferences {
     width: u32 = 58
     window: bool = false
     keep_info: bool = false
+    changes:page.ChangeStyle=page.ChangeStyle {}
     rail: bool = true
     levels: u32 = 3
     automatic_updates:bool=true
@@ -74,7 +75,8 @@ priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
 priv const MONO: [str;5] = ["ui-monospace","menlo","monaco","courier new","courier"]
-priv const KEYS: [str;41] = ["auto-update","launch-at-login","menu-bar-icon","folder-files-collapsed","image-folder","remote-images","appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+priv const MARK_SIZES:[str;3]=["small","medium","large"]
+priv const KEYS: [str;45] = ["change-marks","change-mark-size","added-mark-color","removed-mark-color","auto-update","launch-at-login","menu-bar-icon","folder-files-collapsed","image-folder","remote-images","appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
     "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info","outline-rail","outline-rail-levels","ui-motion",
     "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
     "code-font-family","code-font-size","code-line-height","code-content-width","tab-style","sidebar-width","sidebar-collapsed","sidebar-return-to-top"]
@@ -171,6 +173,30 @@ fn Preferences.set_metric(mut p:Preferences,i:u64,n:u32) -> u32 {
     whole
 }
 
+priv fn mark_color(v:str) -> Option<u32> {
+    if v=="theme" { return .Some(page.THEME_MARK) }
+    if v.len()!=7 || !v.starts_with("#") { return .None }
+    let rgb=0u32
+    for i in 1..7u64 {
+        let c=v.byte(i)
+        let n=if c>='0' && c<='9' { c-'0' } else if c>='a' && c<='f' { c-'a'+10 } else { return .None }
+        rgb=(rgb<<4)|n.to_u32()
+    }
+    .Some(rgb)
+}
+
+priv fn mark_value(rgb:u32) -> str {
+    if rgb==page.THEME_MARK { return "theme" }
+    let hex="0123456789abcdef"
+    let value="\"#"
+    for shift in [20u32,16,12,8,4,0] {
+        let i=((rgb>>shift)&15).to_u64()
+        value.push(hex[i..i+1])
+    }
+    value.push("\"")
+    value
+}
+
 priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
     let value = if raw.starts_with("\"") {
         let text: Option<str> = try std.json.decode_bytes<str>(std.bytes.of_str(raw))
@@ -178,6 +204,12 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
     } else { raw.clone() }
     let v = value.lower()
     match key {
+        "change-marks" => p.changes.visible=flag(v) ?? { return "Expected true or false for $key." }
+        "change-mark-size" => p.changes.size=choice(v,MARK_SIZES) ?? { return "Expected small, medium or large for $key." }
+        "added-mark-color" | "removed-mark-color" => {
+            let rgb=mark_color(v) ?? { return "Expected theme or a color like \"#4f9d69\" for $key." }
+            if key=="added-mark-color" { p.changes.added=rgb } else { p.changes.removed=rgb }
+        }
         "theme" | "appearance" => p.theme = choice(v,LOOKS) ?? { return "Expected system, light or dark." }
         "theme-light" => p.light = choice(v,LIGHT_NAMES) ?? { return "Expected a light theme." }
         "theme-dark" => p.dark = choice(v,DARK_NAMES) ?? { return "Expected a dark theme." }
@@ -281,6 +313,10 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
 
 priv fn Preferences.value(p: Preferences, key: str) -> str {
     match key {
+        "change-marks" => "${p.changes.visible}"
+        "change-mark-size" => MARK_SIZES[p.changes.size.to_u64()].clone()
+        "added-mark-color" => mark_value(p.changes.added)
+        "removed-mark-color" => mark_value(p.changes.removed)
         "appearance" | "theme" => LOOKS[p.theme.to_u64()].clone()
         "theme-light" => LIGHT_NAMES[p.light.to_u64()].clone()
         "theme-dark" => DARK_NAMES[p.dark.to_u64()].clone()

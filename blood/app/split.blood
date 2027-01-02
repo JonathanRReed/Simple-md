@@ -170,7 +170,7 @@ fn Pane.right_frame(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
     let x = p.mouse.0+p.left()-p.second_x()
     for r in mut p.split.right {
         if r.width != w || r.height != h || r.theme.size != p.theme.size || r.theme.zoom != p.theme.zoom ||
-            r.theme.accent != p.theme.accent || r.theme.dark != p.theme.dark || r.theme.family != p.theme.family || r.theme.github != p.theme.github {
+            r.theme.changes!=p.theme.changes || r.theme.accent != p.theme.accent || r.theme.dark != p.theme.dark || r.theme.family != p.theme.family || r.theme.github != p.theme.github {
             r.change(papers[i].syntax(),papers[i].content(),p.theme.clone(),w,h)
         }
         if pull { r.scroll_by(if y<0.0 { y*0.25 } else { (y-h)*0.25 }) }

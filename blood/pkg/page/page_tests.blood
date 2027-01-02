@@ -377,7 +377,7 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         let has_gutter = false
         for q in pic.quads {
             if q.fill == solid(p.theme.added_fill(), OPAQUE) && q.at.w > 10.0 { has_highlight = true }
-            if q.fill == solid(p.theme.added_ink(), OPAQUE) && q.at.w == 3.0 { has_gutter = true }
+            if q.fill == solid(p.theme.added_ink(), OPAQUE) && q.at.w == 4.0 { has_gutter = true }
         }
         assert has_highlight && has_gutter
         // Empty document with a deletion mark still renders the deletion indicator.
@@ -406,7 +406,7 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         p.paint(mut pic_u)
         let has_underline = false
         for q in pic_u.over {
-            if q.fill == solid(p.theme.added_ink(), 210) && q.at.h == 1.5 && q.at.w > 4.0 { has_underline = true }
+            if q.fill == solid(p.theme.added_ink(), 210) && q.at.h == 2.25 && q.at.w > 4.0 { has_underline = true }
         }
         let has_word_bg_box = false
         for q in pic_u.quads {

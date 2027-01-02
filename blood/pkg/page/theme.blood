@@ -1,7 +1,24 @@
 /// The reader uses the sizes and colors of the old app.
 namespace page
 
+// A color outside RGB means that the current palette chooses the ink.
+pub const THEME_MARK:u32=0x1000000
+
+@derive(Copy, Eq)
+pub struct ChangeStyle {
+    pub visible:bool=true
+    pub size:u32=1
+    pub added:u32=THEME_MARK
+    pub removed:u32=THEME_MARK
+}
+
+pub fn ChangeStyle.bar(s:ChangeStyle) -> f32 { 3.0+s.size.to_f32() }
+pub fn ChangeStyle.line(s:ChangeStyle) -> f32 { 1.5+s.size.to_f32()*0.75 }
+pub fn ChangeStyle.dot(s:ChangeStyle) -> f32 { 3.5+s.size.to_f32()*3.0 }
+pub fn ChangeStyle.target(s:ChangeStyle) -> f32 { 28.0+s.size.to_f32()*3.0 }
+
 pub struct Theme {
+    pub changes:ChangeStyle=ChangeStyle {}
     pub family: u32 = 0
     pub github: bool = false
     pub reading_face: u32 = 0
@@ -143,6 +160,7 @@ pub fn solid(rgb: u32, alpha: u32) -> u32 { (rgb << 8) | alpha }
 /// Muted red for deleted text, calibrated for >= 4.5:1 WCAG AA contrast
 /// against `back`, `code_back`, and `table_back` in all eight palettes.
 pub fn Theme.deleted_ink(t: Theme) -> u32 {
+    if t.changes.removed!=THEME_MARK { return t.changes.removed }
     match t.family * 2 + if t.dark { 1u32 } else { 0u32 } {
         0 => 0x9b3a3a
         1 => 0xe48b84
@@ -242,6 +260,7 @@ pub fn Theme.underline_ink(t:Theme) -> u32 {
 }
 
 pub fn Theme.added_ink(t:Theme) -> u32 {
+    if t.changes.added!=THEME_MARK { return t.changes.added }
     match t.family {
         1 => if t.dark { 0x74cd92 } else { 0x226b3c }
         2 => if t.dark { 0x84c8a0 } else { 0x306344 }

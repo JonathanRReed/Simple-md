@@ -367,27 +367,41 @@ pub fn Page.code_at(p: Page, tree: markdown.Tree, now: text.Content, at: u64) ->
     std.text.from_utf8_lossy(out.view_of())
 }
 
+// Padding around a dot is clickable in the line gap, never over a
+// neighboring word, link, task, picture or table control.
+pub fn Page.removal_hit(p:Page,mark:Rect,x:f32,y:f32) -> bool needs { Shaper } {
+    if mark.holds(x,y) { return true }
+    let under=p.under(x,y)
+    if under is .Nothing { return true }
+    if !(under is .Text) { return false }
+    let s=p.spot(x,y) ?? { return false }
+    let top= -p.into
+    for i in p.slot(p.first)..s.block { top+=p.blocks[i].laid.height }
+    let r=p.blocks[s.block].laid.rows[s.row]
+    y>top+r.base+1.0 || y<top+r.base-p.theme.size
+}
+
 /// The beginning of the block includes Markdown hidden by Read.
 pub fn Page.edit_start(p: Page, x: f32, y: f32) -> Option<u64> needs { Shaper } {
     if !p.removals.is_empty() {
         for vr in p.visible_removals() {
-            if vr.hit.holds(x, y) { return .None }
+            if vr.hit.holds(x,y) && p.removal_hit(vr.mark,x,y) { return .None }
         }
     }
     if !(p.under(x,y) is .Text) { return .None }
     // On a very narrow page the deletion mark can cover a letter.
-    if !p.marks.is_empty() && deletion_rect(p.left,y).holds(x,y) {
+    if p.theme.changes.visible && !p.marks.is_empty() && p.theme.deletion_rect(p.left,y).holds(x,y) {
         let top= -p.into
         for k in p.slot(p.first)..p.blocks.len() {
             let block: view Block=p.blocks[k]
-            if top>y+1.5 { break }
+            if top>y+p.theme.changes.bar()*0.5 { break }
             let size=p.block_len(block)
-            if top+block.laid.height>=y-1.5 {
+            if top+block.laid.height>=y-p.theme.changes.bar()*0.5 {
                 for mark in p.marks {
                     if mark.from>block.from+size { break }
                     if mark.from!=mark.to || mark.from<block.from || (mark.from==block.from+size && mark.from!=p.len) { continue }
                     let pos=if mark.from==p.len { block.laid.height } else { block.top_of(block.place+mark.from-block.from) }
-                    if deletion_rect(p.left,top+pos).holds(x,y) { return .None }
+                    if p.theme.deletion_rect(p.left,top+pos).holds(x,y) { return .None }
                 }
             }
             top+=block.laid.height

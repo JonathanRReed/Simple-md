@@ -115,7 +115,7 @@ test "tab visits each visible deletion once even across line wraps" {
             page.Removal { at:8,text:long.clone(),inline:page.inline_deletion_excerpt(long),block:true }
         ]
         for index in [0u64,0,1] {
-            p.buttons.push(Press { at:page.Rect { x:0.0,y:0.0,w:8.0,h:12.0 },act:.OpenRemoval { index } })
+            p.buttons.push(Press { at:page.Rect { x:0.0,y:0.0,w:8.0,h:12.0 },act:.OpenRemoval { index,mark:box(0.0,0.0,8.0,12.0),source:false } })
         }
         assert p.focus_removal(false) && p.removal_focus==.Some(0)
         assert p.take_speech(true)[0].0=="Deleted: beta"
