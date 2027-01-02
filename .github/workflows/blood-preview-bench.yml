@@ -38,6 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/simplemd-blood-root"
+          export SIMPLEMD_BLOOD_ROOT="$root"
           echo "SIMPLEMD_BLOOD_ROOT=$root" >> "$GITHUB_ENV"
           dest="$root/toolchain/blood-0.0.30-c28f09053/bin"
           mkdir -p "$dest" "$root/cache"
