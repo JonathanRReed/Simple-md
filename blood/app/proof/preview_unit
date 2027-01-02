@@ -1,25 +1,31 @@
 #!/bin/sh
-# Private-process verification of BloodPreview (Obj-C) and BloodThumbnail (Swift),
-# including ThreadSanitizer (200 back-to-back files), 256 KB linear inline scaling,
-# 500-note two-step==one-step equivalence, and zero-vanished-text checks.
+# Private-process verification of BloodPreview (Obj-C) and BloodThumbnail (Obj-C)
+# sharing one libBloodPreview.dylib (`pkg/markdown` + `pkg/preview`), including:
+#   - Blood unit tests (`pkg/preview`)
+#   - Review 1 & 2 fault checks, 50 MB, broken UTF-8, deep nesting, 256 KB hostile lines
+#   - Scroll-to-top, baseline-locked inline code pills, horizontal-only table borders
+#   - Editorial Light/Dark renders + ThumbnailCard renders
+#   - ThreadSanitizer (200 back-to-back prepares + 100 concurrent multi-thread parses)
+#   - Word-parity check against `pkg/markdown`'s own reading across real repo notes
 # Never creates any .app or .appex bundle, never opens a window, never registers anything.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 blood="$(cd "$here/../.." && pwd)"
 repo="$(cd "$blood/.." && pwd)"
 files="$blood/app/native/preview"
+prev_pkg="$blood/pkg/preview"
 mkdir -p "$blood/build"
 scratch=$(mktemp -d "$blood/build/preview-unit.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 pics="$blood/build/pictures"
-mkdir -p "$pics" "$scratch/main" "$scratch/tsan" "$scratch/thumb"
+mkdir -p "$pics" "$scratch/main" "$scratch/tsan"
 
 plutil -lint -s "$files/Info.plist"
 plutil -lint -s "$files/Thumbnail.plist"
 plutil -lint -s "$files/preview.entitlements"
 plutil -lint -s "$files/thumbnail.entitlements"
 
-if grep -En 'Logger\(|os_log\(|NSLog\(|print\(' "$files"/*.swift "$files"/*.m "$files"/*.h 2>/dev/null; then
+if grep -En 'Logger\(|os_log\(|NSLog\(|print\(' "$files"/*.m "$files"/*.h 2>/dev/null; then
     echo "Provider contains logging calls" >&2
     exit 1
 fi
@@ -31,7 +37,7 @@ import plistlib, sys
 files = Path(sys.argv[1])
 info = plistlib.loads((files / "Info.plist").read_bytes())
 assert info["CFBundleIdentifier"] == "com.jonathanrreed.simplemd-blood.preview"
-assert info["CFBundleExecutable"] == "BloodPreview" and info["LSMinimumSystemVersion"] == "13.0"
+assert info["CFBundleExecutable"] == "BloodPreview" and info["LSMinimumSystemVersion"] == "15.0"
 ext = info["NSExtension"]
 assert ext["NSExtensionPointIdentifier"] == "com.apple.quicklook.preview"
 assert ext["NSExtensionPrincipalClass"] == "BloodPreview"
@@ -44,76 +50,169 @@ assert "QLIsDataBasedPreview" not in attrs and not attrs["QLSupportsSearchableIt
 
 thumb = plistlib.loads((files / "Thumbnail.plist").read_bytes())
 assert thumb["CFBundleIdentifier"] == "com.jonathanrreed.simplemd-blood.thumbnail"
-assert thumb["CFBundleExecutable"] == "BloodThumbnail"
+assert thumb["CFBundleExecutable"] == "BloodThumbnail" and thumb["LSMinimumSystemVersion"] == "15.0"
 assert plistlib.loads((files / "preview.entitlements").read_bytes())["com.apple.security.app-sandbox"]
 assert plistlib.loads((files / "thumbnail.entitlements").read_bytes())["com.apple.security.app-sandbox"]
 PY
 
-# Compile all four targets in parallel (respecting <= 2 concurrent heavy compilers: 3 tiny clang + 1 swiftc).
-xcrun clang -O2 -fobjc-arc -Wall -Werror -target arm64-apple-macos13.0 \
+# 1. Build shared libBloodPreview.dylib once (same flags as build-app) + run Blood preview unit tests.
+root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
+prev_cache="$root/cache/alone/$(printf %s "$(cd "$prev_pkg" && pwd)" | shasum | cut -c1-12)"
+light_arg=light
+[ -n "${MAC_SLOT_HELD:-}" ] && light_arg=
+"$prev_pkg/alone" $light_arg build preview.preview_parse --emit cdylib --release --opt z --lto full -o libBloodPreview.dylib
+lib="$scratch/libBloodPreview.dylib"
+cp "$prev_cache/libBloodPreview.dylib" "$lib"
+install_name_tool -id "@rpath/libBloodPreview.dylib" "$lib"
+strip -x "$lib" 2>/dev/null || true
+
+# 2. Compile production Mach-O binaries + test binaries (parallel clang, no .app/.appex).
+xcrun clang -Oz -flto -fobjc-arc -fvisibility=hidden -fno-objc-exceptions -Wall -Werror -target arm64-apple-macos15.0 \
     -fapplication-extension -e _NSExtensionMain \
+    -Wl,-dead_strip -Wl,-rpath,@loader_path/../../../../Frameworks \
     -framework Foundation -framework AppKit -framework QuickLookUI \
     -framework CoreGraphics -framework CoreText -framework ImageIO \
-    "$files/BloodPreview.m" "$files/PreviewMarkdown.m" \
+    "$files/BloodPreview.m" "$files/PreviewPieces.m" \
     "$files/PreviewPictures.m" "$files/PreviewSource.m" \
-    -o "$scratch/BloodPreview-bin" &
-p_bin=$!
+    "$lib" -o "$scratch/BloodPreview-bin" &
+p_prev=$!
 
-xcrun clang -O2 -fobjc-arc -Wall -Werror -target arm64-apple-macos13.0 \
-    -framework Foundation -framework AppKit -framework QuickLookUI \
-    -framework CoreGraphics -framework CoreText -framework ImageIO \
-    "$files/BloodPreview.m" "$files/PreviewMarkdown.m" \
-    "$files/PreviewPictures.m" "$files/PreviewSource.m" \
-    "$blood/app/proof/PreviewCheck.m" \
-    -o "$scratch/preview-check" &
-p_chk=$!
-
-wait "$p_bin"
-wait "$p_chk"
-
-xcrun clang -O1 -g -fsanitize=thread -fobjc-arc -Wall -Werror -target arm64-apple-macos13.0 \
-    -framework Foundation -framework AppKit -framework QuickLookUI \
-    -framework CoreGraphics -framework CoreText -framework ImageIO \
-    "$files/BloodPreview.m" "$files/PreviewMarkdown.m" \
-    "$files/PreviewPictures.m" "$files/PreviewSource.m" \
-    "$blood/app/proof/PreviewCheck.m" \
-    -o "$scratch/preview-tsan" &
-p_tsan=$!
-
-xcrun swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$blood/build/swift-cache" -parse-as-library \
-    "$files/RegularFile.swift" "$files/ThumbnailCard.swift" \
-    "$blood/app/proof/FinderSamples.swift" "$blood/app/proof/ThumbnailCheck.swift" \
-    -o "$scratch/thumb-check" &
+xcrun clang -Oz -flto -fobjc-arc -fvisibility=hidden -fno-objc-exceptions -DSM_THUMBNAIL_ONLY -Wall -Werror -target arm64-apple-macos15.0 \
+    -fapplication-extension -e _NSExtensionMain \
+    -Wl,-dead_strip -Wl,-rpath,@loader_path/../../../../Frameworks \
+    -framework Foundation -framework AppKit -framework QuickLookThumbnailing \
+    -framework CoreGraphics -framework CoreText \
+    "$files/Thumbnail.m" "$files/ThumbnailCard.m" "$files/PreviewSource.m" \
+    "$lib" -o "$scratch/BloodThumbnail-bin" &
 p_thumb=$!
 
-wait "$p_tsan"
+xcrun clang -O2 -fobjc-arc -DSM_PREVIEW_TESTING -Wall -Werror -target arm64-apple-macos15.0 \
+    -Wl,-rpath,"$scratch" \
+    -framework Foundation -framework AppKit -framework QuickLookUI \
+    -framework CoreGraphics -framework CoreText -framework ImageIO \
+    "$files/BloodPreview.m" "$files/PreviewPieces.m" \
+    "$files/PreviewPictures.m" "$files/PreviewSource.m" \
+    "$files/ThumbnailCard.m" "$blood/app/proof/PreviewCheck.m" \
+    "$lib" -o "$scratch/preview-check" &
+p_chk=$!
+
+xcrun clang -O1 -g -fsanitize=thread -fobjc-arc -DSM_PREVIEW_TESTING -Wall -Werror -target arm64-apple-macos15.0 \
+    -Wl,-rpath,"$scratch" \
+    -framework Foundation -framework AppKit -framework QuickLookUI \
+    -framework CoreGraphics -framework CoreText -framework ImageIO \
+    "$files/BloodPreview.m" "$files/PreviewPieces.m" \
+    "$files/PreviewPictures.m" "$files/PreviewSource.m" \
+    "$files/ThumbnailCard.m" "$blood/app/proof/PreviewCheck.m" \
+    "$lib" -o "$scratch/preview-tsan" &
+p_tsan=$!
+
+wait "$p_prev"
 wait "$p_thumb"
+wait "$p_chk"
+wait "$p_tsan"
 
-# Verify BloodPreview extension linkage & size.
-strip -x "$scratch/BloodPreview-bin" 2>/dev/null || true
-libs=$(otool -L "$scratch/BloodPreview-bin")
-echo "$libs" | grep -q 'libswift' && { echo "ERROR: BloodPreview links Swift!" >&2; exit 1; }
-echo "$libs" | grep -q 'PDFKit' && { echo "ERROR: BloodPreview links PDFKit!" >&2; exit 1; }
-echo "$libs" | grep -q 'WebKit' && { echo "ERROR: BloodPreview links WebKit!" >&2; exit 1; }
-prev_bytes=$(stat -f%z "$scratch/BloodPreview-bin")
-prev_gz=$(gzip -c "$scratch/BloodPreview-bin" | wc -c | tr -d ' ')
-echo "BloodPreview binary: ${prev_bytes} bytes (${prev_gz} bytes gzipped), 0 Swift libs"
+# 3. Verify linkage & sizes (0 Swift, 0 PDFKit, 0 WebKit, single shared dylib).
+strip -x "$scratch/BloodPreview-bin" "$scratch/BloodThumbnail-bin" 2>/dev/null || true
+for b in "$scratch/BloodPreview-bin" "$scratch/BloodThumbnail-bin"; do
+    libs=$(otool -L "$b")
+    echo "$libs" | grep -q 'libswift' && { echo "ERROR: $b links Swift!" >&2; exit 1; }
+    echo "$libs" | grep -q 'PDFKit' && { echo "ERROR: $b links PDFKit!" >&2; exit 1; }
+    echo "$libs" | grep -q 'WebKit' && { echo "ERROR: $b links WebKit!" >&2; exit 1; }
+    echo "$libs" | grep -q '@rpath/libBloodPreview.dylib' || { echo "ERROR: $b missing shared libBloodPreview.dylib!" >&2; exit 1; }
+done
 
-# Run independent checks side by side.
+python3 - "$lib" "$scratch/BloodPreview-bin" "$scratch/BloodThumbnail-bin" <<'PY'
+import gzip, lzma, pathlib, sys
+blob = bytearray()
+for p in map(pathlib.Path, sys.argv[1:]):
+    b = p.read_bytes()
+    blob.extend(b)
+    print(f"  {p.name:24s} installed={len(b):7,d} B  gzip={len(gzip.compress(b,9)):7,d} B  lzma={len(lzma.compress(b)):7,d} B")
+print(f"  TOTAL (solid lzma)       installed={len(blob):7,d} B  lzma={len(lzma.compress(bytes(blob))):7,d} B")
+PY
+
+# 4. Run Blood unit tests (including repo-wide markdown shown_text word parity), Obj-C PreviewCheck, and TSan in parallel.
+parity_files=$(python3 - "$blood" <<'PY'
+import pathlib, sys
+blood = pathlib.Path(sys.argv[1])
+# Real .md notes across the repo's proof & package test folders.
+files = sorted(
+    list((blood / "app/proof").glob("*.md")) +
+    [blood / "AGENTS.md", blood / "LIMITS.md", blood / "README.md"]
+)
+print("\n".join(str(p.resolve()) for p in files if p.exists()))
+PY
+)
+PREVIEW_PARITY_FILES="$parity_files" MAC_SLOT_HELD=1 "$prev_pkg/alone" $light_arg test -k 'preview.' >"$scratch/blood.log" 2>&1 &
+r_blood=$!
 "$scratch/preview-check" "$scratch/main" "$pics" "$repo" >"$scratch/main.log" 2>&1 &
 r_main=$!
 TSAN_OPTIONS="halt_on_error=1" "$scratch/preview-tsan" --tsan "$scratch/tsan" >"$scratch/tsan.log" 2>&1 &
 r_tsan=$!
-"$scratch/thumb-check" "$scratch/thumb" "$pics" >"$scratch/thumb.log" 2>&1 &
-r_thumb=$!
 
 fail=0
+wait "$r_blood" || fail=1
 wait "$r_main" || fail=1
 wait "$r_tsan" || fail=1
-wait "$r_thumb" || fail=1
 
+cat "$scratch/blood.log"
 cat "$scratch/main.log"
 cat "$scratch/tsan.log"
-cat "$scratch/thumb.log"
 if [ "$fail" != 0 ]; then exit 1; fi
 if grep -q KeepThisNamePrivate "$scratch/main.log"; then echo "Provider logged filename" >&2; exit 1; fi
+
+# 5. Word-parity check across real repo Markdown & MDX test notes against pkg/markdown's own reading.
+python3 - "$scratch/preview-check" "$blood" <<'PY'
+import pathlib, re, subprocess, sys
+
+chk = sys.argv[1]
+blood = pathlib.Path(sys.argv[2])
+notes = sorted(
+    list((blood / "app/proof").glob("*.md")) +
+    list((blood / "app/proof").glob("*.mdx")) +
+    list((blood / "pkg/page/examples").glob("*.mdx")) +
+    [blood / "AGENTS.md", blood / "pkg/page/component-cases.mdx"]
+)
+notes = [n for n in notes if n.exists()]
+assert len(notes) >= 8, f"Expected >= 8 test notes, found {len(notes)}"
+
+out = subprocess.check_output([chk, "--dump-words", *[str(n) for n in notes]], text=True, errors="replace")
+rendered = {}
+cur = None
+buf = []
+for line in out.splitlines():
+    if line.startswith("===FILE:") and line.endswith("==="):
+        cur = line[8:-3]
+        buf = []
+    elif line == "===END===" and cur is not None:
+        rendered[cur] = "\n".join(buf)
+        cur = None
+    elif cur is not None:
+        buf.append(line)
+
+assert len(rendered) == len(notes), (len(rendered), len(notes))
+for n in notes:
+    text = rendered[str(n)]
+    src = n.read_text(encoding="utf-8", errors="replace")
+    # Every real heading word in the source (outside frontmatter/code fences/HTML comments)
+    # must appear in BloodPreview's rendered text!
+    in_fence = False
+    checked = 0
+    for raw in src.splitlines():
+        st = raw.strip()
+        if st.startswith("```") or st.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not st.startswith("#"):
+            continue
+        heading = re.sub(r"^#+\s*", "", st)
+        if n.suffix.lower() == ".mdx":
+            heading = re.sub(r"\{[^{}]*\}", " ", heading)
+            heading = re.sub(r"<[^>]+>", " ", heading)
+        heading = re.sub(r"[`*_~\[\]()]", " ", heading)
+        for w in re.findall(r"[A-Za-z]{4,}", heading):
+            assert w in text, f"Heading word {w!r} missing from BloodPreview render of {n.name}"
+            checked += 1
+    assert len(text.strip()) > 0, f"Empty render for {n.name}"
+print(f"Repo note word-parity check passed across {len(notes)} real .md/.mdx notes")
+PY

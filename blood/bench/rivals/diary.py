@@ -135,15 +135,22 @@ def command(app, kind, typing=False):
             '--use-mock-keychain', lib.note(app, kind)]
 
 
-def launch(*args, **kwargs):
+def launch(*args, word=WORD, **kwargs):
     # This process runs one launch at a time. Keep the hosted recipe and the
     # scorecard reader unchanged, including when an interruption unwinds it.
     previous = rounds.WORD, rounds.env, rounds.command
     try:
-        rounds.WORD, rounds.env, rounds.command = WORD, env, command
+        rounds.WORD, rounds.env, rounds.command = word, env, command
         return rounds.launch(*args, **kwargs)
     finally:
         rounds.WORD, rounds.env, rounds.command = previous
+
+
+def compare_copy(directory, saved):
+    old = checked(directory/'compare'/NAME)
+    if old != saved['apps']['compare']:
+        raise ValueError('The comparison copy changed')
+    return old
 
 
 def selected(directory, saved, blood):
@@ -155,10 +162,7 @@ def selected(directory, saved, blood):
                     or info != prepare.check_bundle(app, Path(lib.bundle(app)), '1')):
                 raise ValueError('Wrong stand-in')
         return saved['apps']
-    old = checked(directory/'compare'/NAME)
-    if old != saved['apps']['compare']:
-        raise ValueError('The comparison copy changed')
-    return dict(compare=old, ours=blood)
+    return dict(compare=compare_copy(directory, saved), ours=blood)
 
 
 def plan(seed, count, rehearsal=False):
@@ -172,11 +176,11 @@ def plan(seed, count, rehearsal=False):
                 yield number, 'diary', app, mode
 
 
-def complete(data):
-    return data.get('outcome') == 'ok' and all_runs(data)
+def complete(data, *, require_3s=None):
+    return data.get('outcome') == 'ok' and all_runs(data, require_3s=require_3s)
 
 
-def all_runs(data):
+def all_runs(data, *, require_3s=None):
     rehearsal = data.get('rehearsal', False)
     if (data.get('part') != 'diary' or data['rounds'] != 10 or data['complete_through'] != data['rounds']
             or set(data['apps']) != set(STANDINS if rehearsal else APPS)
@@ -184,7 +188,7 @@ def all_runs(data):
         return False
     cells = {('diary',mode,a):10 for a in data['apps'] if a not in data['left_out'] for mode in ('word','memory')}
     try:
-        outcomes.validate_cells(data,cells)
+        outcomes.validate_cells(data,cells,require_3s=require_3s)
     except (ValueError,KeyError):
         return False
     # The seed fixes the relative order even if a cell ends.

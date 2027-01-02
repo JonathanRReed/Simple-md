@@ -42,7 +42,7 @@ def build(stage):
           "selection_count(p.selected_count.words+1,p.selected_count.characters)} / $label")
     patch("app/outline.blood","p.motion && !reduce","!reduce")
     patch("app/menus.blood",'"Strikethrough", "X", CMD | SHIFT','"Strikethrough", "Y", CMD | SHIFT')
-    patch("app/menus.blood",'"Side by Side", "2", CMD | ALT','"Side by Side", "6", CMD | ALT')
+    patch("app/menus.blood",'"Split", "2", CMD | ALT','"Split", "6", CMD | ALT')
     patch("app/menus.blood",'"Find and Replace…", "f", CMD | ALT','"Find and Replace…", "9", CMD | ALT')
     patch("app/voices.blood","flags: ui.SELECTED, reserved: 0","flags: 0, reserved: 0")
     patch("app/native/toolbar.inc","case 124: case 125: i=(i+1)%4; break;","case 124: case 125: return;")

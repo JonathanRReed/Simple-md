@@ -1,4 +1,4 @@
-"""Offline verification for the Step 1 Quick Look posix_spawn & fallback proof.
+"""Offline verification for the Step 2 Finder preview & purge comparison bench.
 
 Safe to run on any Mac: NEVER creates .app or .appex bundles, NEVER calls
 pluginkit/qlmanage/lsregister, and NEVER opens a window.
@@ -45,68 +45,54 @@ def main() -> None:
         run_cmd(
             "xcrun", "clang", "-O2", "-fobjc-arc", "-Wall", "-Werror",
             "-mmacosx-version-min=15.0",
-            "-framework", "Cocoa",
-            "-framework", "CoreMedia",
-            "-framework", "CoreVideo",
-            "-framework", "QuartzCore",
-            "-framework", "ScreenCaptureKit",
-            "-framework", "UniformTypeIdentifiers",
-            "-framework", "Vision",
+            "-framework", "Cocoa", "-framework", "CoreMedia", "-framework", "CoreVideo",
+            "-framework", "QuartzCore", "-framework", "ScreenCaptureKit",
+            "-framework", "UniformTypeIdentifiers", "-framework", "Vision",
             str(HERE / "ql_press.m"), "-o", str(ql_press),
         )
         assert run_cmd(str(ql_press), "--check", env=clean_env, check=False).returncode == 2
         ql_press.unlink()
 
-        # 3. spawn_probe.m compiles cleanly in both on-demand and early-spawn modes.
-        for early in (0, 1):
-            out = scratch / f"spawn_probe_{early}"
+        # 3. ql_thumb.m compiles with -Wall -Werror and refuses outside GitHub.
+        ql_thumb = scratch / "ql_thumb_check"
+        run_cmd(
+            "xcrun", "clang", "-O2", "-fobjc-arc", "-Wall", "-Werror",
+            "-mmacosx-version-min=15.0",
+            "-framework", "Cocoa", "-framework", "QuickLookThumbnailing",
+            str(HERE / "ql_thumb.m"), "-o", str(ql_thumb),
+        )
+        assert run_cmd(str(ql_thumb), "/tmp/nope", env=clean_env, check=False).returncode == 2
+        ql_thumb.unlink()
+
+        # 4. empty_ext.m compiles cleanly in both EmptyView (0) and EmptyRTF (1) modes.
+        for mode in (0, 1):
+            out = scratch / f"empty_ext_{mode}"
             run_cmd(
-                "xcrun", "clang", "-O2", "-fobjc-arc", "-Wall", "-Werror",
-                "-target", "arm64-apple-macos13.0",
+                "xcrun", "clang", "-Oz", "-fobjc-arc", "-Wall", "-Werror",
+                "-target", "arm64-apple-macos15.0",
                 "-fapplication-extension", "-e", "_NSExtensionMain",
-                f"-DEARLY_SPAWN={early}",
-                "-framework", "Foundation", "-framework", "AppKit", "-framework", "QuickLookUI",
-                str(HERE / "spawn_probe.m"), "-o", str(out),
+                f"-DEMPTY_MODE={mode}",
+                "-framework", "Foundation", "-framework", "AppKit",
+                "-framework", "QuickLookUI", "-framework", "UniformTypeIdentifiers",
+                str(HERE / "empty_ext.m"), "-o", str(out),
             )
             out.unlink()
 
-        # 4. fallback_probe.m compiles cleanly (object compile check).
-        fb_obj = scratch / "fallback_probe.o"
-        run_cmd(
-            "xcrun", "clang", "-c", "-Oz", "-fobjc-arc", "-Wall", "-Werror",
-            "-target", "arm64-apple-macos13.0",
-            "-fapplication-extension",
-            str(HERE / "fallback_probe.m"), "-o", str(fb_obj),
-        )
-        fb_obj.unlink()
+        # 5. Note generators & summary aggregation checks.
+        n = run_bench.make_note("CEDAR", "BEACON", 2)
+        assert n.startswith("# CEDAR BEACON NOTE 02\n")
+        big = run_bench.make_5mb_note("MAPLE", "HARBOR", 1)
+        assert len(big.encode("utf-8")) >= 5_000_000 and big.startswith("# MAPLE HARBOR DIARY 01\n")
 
-        # 5. Summary, note heading, and reply parsing logic checks.
-        note = run_bench.make_probe_note("CEDAR", "BEACON", 3)
-        assert note.startswith("# CEDAR BEACON NOTE 03\n")
-        parsed = run_bench.parse_probe_reply("OK bytes=1582 file_err=1 net_err=1")
-        assert parsed == {"ok": True, "bytes": 1582, "file_err": 1, "net_err": 1}
-
-        logs = [
-            {"mode": "cold_purged", "file": "cold-purged-01.qlprobe", "spawn_rc": 0, "exit_code": 0,
-             "reply": "OK bytes=10", "pid": 100, "early_used": False, "spawn_to_first_byte_ms": 42.0,
-             "write_to_first_byte_ms": 19.0, "prepare_to_first_byte_ms": 43.0, "early_lead_ms": 0.0,
-             "ext_load_to_prepare_ms": 12.0, "read_file_ms": 1.0, "total_ms": 44.0},
-            {"mode": "fb_cold_purged", "file": "fb-cold-purged-01.qlfb", "spawn_rc": 0, "exit_code": 0,
-             "reply": "OK bytes=10 tokens=5", "pid": 200, "parse_ms": 1.5,
-             "ext_load_to_prepare_ms": 14.0, "read_file_ms": 1.0, "total_ms": 3.0},
-        ]
-        fpress = [
-            {"mode": "cold_purged", "file": "cold-purged-01.qlprobe", "outcome": "ok", "word_ms": 310.0, "panel_ms": 180.0},
-            {"mode": "fb_cold_purged", "file": "fb-cold-purged-01.qlfb", "outcome": "ok", "word_ms": 220.0, "panel_ms": 170.0},
-        ]
-        s = run_bench.summarize_probe(logs, fpress)
-        assert s["cold_purged"]["spawn_to_first_byte_ms"]["median"] == 42.0
-        assert s["cold_purged"]["rest_ms"]["median"] == 268.0
-        assert s["fb_cold_purged"]["parse_ms"]["median"] == 1.5
-        assert s["fb_cold_purged"]["rest_ms"]["median"] == 218.5
+        s = run_bench.summarize([
+            {"case": "ours_small_purged", "outcome": "ok", "word_ms": 1400.0, "panel_ms": 900.0},
+            {"case": "empty_rtf_purged", "outcome": "ok", "word_ms": 600.0, "panel_ms": 400.0},
+        ])
+        assert s["ours_small_purged"]["word_ms"]["median"] == 1400.0
+        assert s["empty_rtf_purged"]["word_ms"]["median"] == 600.0
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    print("ALL STEP-1 SPAWN & FALLBACK PROOF CHECKS PASSED")
+    print("ALL STEP-2 BENCH CHECKS PASSED")
 
 
 if __name__ == "__main__":

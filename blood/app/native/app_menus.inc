@@ -85,7 +85,7 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme,uint32_t login
         appItem(statusMenu,@"New File",3);
         appItem(statusMenu,@"Open…",1);
         [statusMenu addItem:NSMenuItem.separatorItem];
-        statusChoices(@"Editing Mode",@[@"Live Preview",@"Side by Side",@"Source"],8,mode);
+        statusChoices(@"Editing Mode",@[@"Write",@"Split",@"Source"],8,mode);
         statusChoices(@"Appearance",@[@"System",@"Light",@"Dark"],0,theme);
         [statusMenu addItem:NSMenuItem.separatorItem];
         if (login) {

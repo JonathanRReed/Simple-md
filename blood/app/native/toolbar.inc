@@ -38,7 +38,7 @@ __attribute__((visibility("hidden")))
             [path stroke];
         }
     }
-    BOOL named=selected && NSWidth(frame)>34;
+    BOOL named=NSWidth(frame)>34;
     NSImage *image=[self imageForSegment:index];
     if (selected && enabled) {
         ink=accent;
@@ -173,7 +173,7 @@ __attribute__((visibility("hidden")))
     _modes.trackingMode=NSSegmentSwitchTrackingSelectOne;
     _modes.target=self;
     _modes.action=@selector(chooseMode:);
-    _modes.accessibilityLabel=@"Editing Mode";
+    _modes.accessibilityLabel=@"View";
     NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]};
     for (NSInteger i=0;i<4;i++) {
         NSString *title=find_item(NSApp.mainMenu,_commands[i].intValue).title;
@@ -182,7 +182,7 @@ __attribute__((visibility("hidden")))
         [_modes setToolTip:[NSString stringWithFormat:@"%@   ⌥⌘%ld",title,(long)i] forSegment:i];
     }
     [self addSubview:_modes];
-    _compact=[self button:@"Mode" commands:_commands];
+    _compact=[self button:@"View" commands:_commands];
     _compact.imagePosition=NSImageOnly;
     _gear=[self button:@"Settings" commands:@[@97,@0,@8,@9,@48,@0,@194,@92,@193,@0,@47,@46]];
     _gear.imagePosition=NSImageOnly;
@@ -206,9 +206,11 @@ __attribute__((visibility("hidden")))
     return self;
 }
 - (void)showName:(NSString *)name {
-    if (![_filename.stringValue isEqual:name]) {
-        _filename.stringValue=name ?: @"";
+    NSString *next=name ?: @"";
+    if (![_filename.stringValue isEqual:next]) {
+        _filename.stringValue=next;
         _filename.toolTip=name;
+        if (self.superview && NSWidth(self.superview.bounds)>0) [self place:NSWidth(self.superview.bounds)];
     }
 }
 - (void)applyInk:(NSColor *)ink accent:(NSColor *)accent {
@@ -238,13 +240,14 @@ __attribute__((visibility("hidden")))
     CGFloat y=round((NSHeight(parent.bounds)-28)/2);
     set_frame(_folder,NSMakeRect(_inset,y,32,28));
     BOOL compact=width<550;
+    BOOL allNames=width>=700;
     set_hidden(_modes,_empty || compact);
     set_hidden(_compact,_empty || !compact);
     set_hidden(_filename,_empty);
     CGFloat size=0;
     NSInteger mode=MAX(0,_modes.selectedSegment);
     for (NSInteger i=0;i<4;i++) {
-        CGFloat segment=32+(i==mode && width>=680?widths[i]:0);
+        CGFloat segment=32+((allNames || i==mode)?widths[i]:0);
         if ([_modes widthForSegment:i]!=segment) [_modes setWidth:segment forSegment:i];
         size+=segment;
     }
@@ -257,9 +260,18 @@ __attribute__((visibility("hidden")))
     set_frame(_gear,NSMakeRect(_empty ? 0 : (compact?44:size)+8,0,32,28));
     CGFloat w=NSMaxX(_gear.frame);
     set_frame(self,NSMakeRect(width-w-12,y,w,28));
-    // Reserve equal room on both sides even with right-aligned controls.
-    CGFloat side=MAX(_inset+56,w+36);
-    set_frame(_filename,NSMakeRect(side,y+5,MAX(0,width-2*side),18));
+    // Center the title in the window when it fits whole; otherwise center it
+    // in the free space between the sidebar button and the view controls.
+    CGFloat leftBound=_inset+32+24;
+    CGFloat rightBound=NSMinX(self.frame)-24;
+    CGFloat available=MAX(0,rightBound-leftBound);
+    CGFloat titleW=ceil([_filename.stringValue sizeWithAttributes:@{NSFontAttributeName:_filename.font}].width)+4;
+    CGFloat centeredHalf=MIN(width/2-leftBound,rightBound-width/2);
+    if (centeredHalf>50 && titleW<=2*centeredHalf) {
+        set_frame(_filename,NSMakeRect(width/2-centeredHalf,y+5,2*centeredHalf,18));
+    } else {
+        set_frame(_filename,NSMakeRect(leftBound,y+5,available,18));
+    }
 }
 @end
 

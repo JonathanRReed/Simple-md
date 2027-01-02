@@ -1,0 +1,122 @@
+/// Compact, versioned, length-prefixed wire format and hard limits for Finder
+/// previews and thumbnails. Every limit lives here in one place.
+namespace preview
+
+pub const WIRE_VERSION: u8 = 1
+
+/// Input flag bits passed to `sm_preview_parse` and `sm_preview_thumb`.
+pub const FLAG_MDX: u32 = 1
+pub const FLAG_INPUT_TRUNCATED: u32 = 2
+
+/// Hard limits so hostile or huge notes finish in milliseconds without hanging
+/// or overwhelming AppKit layout.
+pub const MAX_BLOCKS: u32 = 1200
+pub const MAX_RUNS: u32 = 8000
+pub const MAX_CELLS: u32 = 2000
+pub const MAX_TABLE_COLS: u32 = 64
+pub const MAX_DEPTH: u32 = 16
+pub const MAX_TOKENS: u64 = 250000
+
+/// Record kinds in the preview wire stream.
+pub const REC_BLOCK_START: u8 = 1
+pub const REC_RUN: u8 = 2
+pub const REC_IMAGE: u8 = 3
+pub const REC_BREAK: u8 = 4
+pub const REC_BLOCK_END: u8 = 5
+pub const REC_TRUNCATED: u8 = 6
+
+/// Block kinds (stored in record byte `a` of `REC_BLOCK_START`).
+pub const BLK_PARA: u8 = 1
+pub const BLK_HEADING: u8 = 2
+pub const BLK_CODE: u8 = 3
+pub const BLK_LIST_ITEM: u8 = 4
+pub const BLK_RULE: u8 = 5
+pub const BLK_TABLE_START: u8 = 6
+pub const BLK_TABLE_ROW: u8 = 7
+pub const BLK_TABLE_CELL: u8 = 8
+pub const BLK_TABLE_END: u8 = 9
+pub const BLK_FOOTNOTE: u8 = 10
+pub const BLK_MATH: u8 = 11
+
+/// Inline style bitmask (stored in record byte `a` of `REC_RUN`).
+pub const STYLE_BOLD: u8 = 1
+pub const STYLE_ITALIC: u8 = 2
+pub const STYLE_CODE: u8 = 4
+pub const STYLE_STRIKE: u8 = 8
+pub const STYLE_LINK: u8 = 16
+pub const STYLE_MUTED: u8 = 32
+pub const STYLE_SUP: u8 = 64
+pub const STYLE_SUB: u8 = 128
+
+pub struct Writer {
+    pub buf: std.bytes.Bytes
+    pub cap: u64
+    pub blocks: u32 = 0
+    pub runs: u32 = 0
+    pub cells: u32 = 0
+    pub truncated: bool = false
+    pub full: bool = false
+}
+
+pub fn Writer.new(cap: u64, input_truncated: bool) -> Writer {
+    let w = Writer { buf: std.bytes.Bytes.new(), cap, truncated: input_truncated }
+    // Reserve 8-byte header ("SMPV", version, flags, 0, 0).
+    if cap >= 8 {
+        w.buf.push_byte('S')
+        w.buf.push_byte('M')
+        w.buf.push_byte('P')
+        w.buf.push_byte('V')
+        w.buf.push_byte(WIRE_VERSION)
+        w.buf.push_byte(if input_truncated { 1u8 } else { 0u8 })
+        w.buf.push_byte(0u8)
+        w.buf.push_byte(0u8)
+    } else {
+        w.full = true
+    }
+    w
+}
+
+/// Reserve 64 bytes at the tail so a final `REC_BLOCK_END` / `REC_TRUNCATED`
+/// always fits cleanly when the output buffer fills up.
+priv fn Writer.room(w: Writer, need: u64) -> bool {
+    !w.full && w.buf.len() + need + 64 <= w.cap
+}
+
+pub fn Writer.emit_raw(mut w: Writer, kind: u8, a: u8, b: u8, c: u8, payload: [u8]) {
+    if w.buf.len() + 8 + payload.len() > w.cap {
+        w.full = true
+        w.truncated = true
+        return
+    }
+    w.buf.push_byte(kind)
+    w.buf.push_byte(a)
+    w.buf.push_byte(b)
+    w.buf.push_byte(c)
+    let n = payload.len().to_u32()
+    w.buf.push_byte((n & 255).to_u8())
+    w.buf.push_byte(((n >> 8) & 255).to_u8())
+    w.buf.push_byte(((n >> 16) & 255).to_u8())
+    w.buf.push_byte(((n >> 24) & 255).to_u8())
+    if !payload.is_empty() { w.buf.push_bytes(payload) }
+}
+
+pub fn Writer.emit(mut w: Writer, kind: u8, a: u8, b: u8, c: u8, payload: [u8]) -> bool {
+    if !w.room(8 + payload.len()) {
+        w.full = true
+        w.truncated = true
+        return false
+    }
+    w.emit_raw(kind, a, b, c, payload)
+    true
+}
+
+pub fn Writer.copy_to(w: Writer, mut out: [u8]) -> u64 {
+    let view = w.buf.view_of()
+    let n = std.num.min(view.len(), out.len())
+    if n >= 8 {
+        for i in 0..n { out[i] = view[i] }
+        out[5] = if w.truncated { 1u8 } else { 0u8 }
+        return n
+    }
+    0
+}

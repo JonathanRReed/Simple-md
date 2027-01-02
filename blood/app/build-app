@@ -26,28 +26,41 @@ plutil -lint -s "$app/Contents/Info.plist"
 build_extensions() {
     target_app=$1
     src="$here/native/preview"
+    prev_pkg="$here/../pkg/preview"
+    prev_cache="$root/cache/alone/$(printf %s "$(cd "$prev_pkg" && pwd)" | shasum | cut -c1-12)"
+    rm -f "$prev_cache/libBloodPreview.dylib"
+    "$prev_pkg/alone" $light build preview.preview_parse --emit cdylib --release --opt z --lto full -o libBloodPreview.dylib
+    mkdir -p "$target_app/Contents/Frameworks"
+    lib="$target_app/Contents/Frameworks/libBloodPreview.dylib"
+    cp "$prev_cache/libBloodPreview.dylib" "$lib"
+    install_name_tool -id "@rpath/libBloodPreview.dylib" "$lib"
+    strip -x "$lib" 2>/dev/null || true
+
     prev_contents="$target_app/Contents/PlugIns/BloodPreview.appex/Contents"
     mkdir -p "$prev_contents/MacOS"
     cp "$src/Info.plist" "$prev_contents/Info.plist"
     plutil -lint -s "$prev_contents/Info.plist"
-    xcrun clang -O2 -fobjc-arc -Wall -Werror -target arm64-apple-macos13.0 \
+    xcrun clang -Oz -flto -fobjc-arc -fvisibility=hidden -fno-objc-exceptions -Wall -Werror -target arm64-apple-macos15.0 \
         -fapplication-extension -e _NSExtensionMain \
+        -Wl,-dead_strip -Wl,-rpath,@loader_path/../../../../Frameworks \
         -framework Foundation -framework AppKit -framework QuickLookUI \
         -framework CoreGraphics -framework CoreText -framework ImageIO \
-        "$src/BloodPreview.m" "$src/PreviewMarkdown.m" \
+        "$src/BloodPreview.m" "$src/PreviewPieces.m" \
         "$src/PreviewPictures.m" "$src/PreviewSource.m" \
-        -o "$prev_contents/MacOS/BloodPreview"
+        "$lib" -o "$prev_contents/MacOS/BloodPreview"
     strip -x "$prev_contents/MacOS/BloodPreview" 2>/dev/null || true
 
     thumb_contents="$target_app/Contents/PlugIns/BloodThumbnail.appex/Contents"
     mkdir -p "$thumb_contents/MacOS"
     cp "$src/Thumbnail.plist" "$thumb_contents/Info.plist"
     plutil -lint -s "$thumb_contents/Info.plist"
-    xcrun swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$here/../build/swift-cache" \
-        -parse-as-library -application-extension -module-name BloodThumbnail \
-        -Xlinker -e -Xlinker _NSExtensionMain \
-        "$src/RegularFile.swift" "$src/Thumbnail.swift" "$src/ThumbnailCard.swift" \
-        -o "$thumb_contents/MacOS/BloodThumbnail"
+    xcrun clang -Oz -flto -fobjc-arc -fvisibility=hidden -fno-objc-exceptions -DSM_THUMBNAIL_ONLY -Wall -Werror -target arm64-apple-macos15.0 \
+        -fapplication-extension -e _NSExtensionMain \
+        -Wl,-dead_strip -Wl,-rpath,@loader_path/../../../../Frameworks \
+        -framework Foundation -framework AppKit -framework QuickLookThumbnailing \
+        -framework CoreGraphics -framework CoreText \
+        "$src/Thumbnail.m" "$src/ThumbnailCard.m" "$src/PreviewSource.m" \
+        "$lib" -o "$thumb_contents/MacOS/BloodThumbnail"
     strip -x "$thumb_contents/MacOS/BloodThumbnail" 2>/dev/null || true
 }
 

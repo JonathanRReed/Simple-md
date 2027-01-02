@@ -323,7 +323,7 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
         if (![code containsObject:name]) [code addObject:name];
     }
     NSDictionary *choices = @{@0:@[@"System",@"Light",@"Dark"],@1:themes,@2:themes,@3:@[@"Editorial",@"GitHub"],
-        @8:@[@"Live Preview",@"Side by Side",@"Source"],@9:@[@"Automatic",@"A4",@"Letter"],
+        @8:@[@"Write",@"Split",@"Source"],@9:@[@"Automatic",@"A4",@"Letter"],
         @10:prose,@18:prose,@19:code,
         @13:@[@"Tabs",@"Windows"],@16:@[@"This project",@"Everywhere"],@29:@[@"Top",@"Sidebar"]};
     NSMutableArray *fields = [NSMutableArray array];

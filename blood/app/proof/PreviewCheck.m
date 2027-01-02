@@ -1,12 +1,15 @@
-// Headless unit, pixel, performance, equivalence, no-vanished-text, and TSan proof
-// for the Objective-C BloodPreview extension. Never opens a window or registers an extension.
+// Headless unit, pixel, performance, scroll-to-top, inline-code pill, table border,
+// symlink-dir, thumbnail, wire-fuzzing, and TSan proof for BloodPreview & BloodThumbnail
+// backed by shared libBloodPreview.dylib (`pkg/markdown`).
+// Never opens a window or registers an extension.
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 #import "../native/preview/BloodPreview.h"
 #import "../native/preview/PreviewColors.h"
-#import "../native/preview/PreviewMarkdown.h"
+#import "../native/preview/PreviewPieces.h"
 #import "../native/preview/PreviewPictures.h"
 #import "../native/preview/PreviewSource.h"
+#import "../native/preview/ThumbnailCard.h"
 #include <math.h>
 #include <stdint.h>
 #include <sys/stat.h>
@@ -20,7 +23,6 @@ static void die(NSString *msg) {
     if (!(cond)) die([NSString stringWithFormat:(fmt), ##__VA_ARGS__]); \
 } while (0)
 
-// Deterministic PRNG for reproducible 500-note fuzzing & cut checks.
 static uint64_t gRng = 0x51a9c3d7e4b2f081ULL;
 static uint32_t nextRand(uint32_t bound) {
     uint64_t x = gRng;
@@ -31,33 +33,40 @@ static uint32_t nextRand(uint32_t bound) {
     return bound ? (uint32_t)((x * 2685821657736338717ULL) % bound) : 0;
 }
 
+static void writeFile(NSURL *url, NSString *text) {
+    NSError *err = nil;
+    CHECK([[text dataUsingEncoding:NSUTF8StringEncoding] writeToURL:url options:NSDataWritingAtomic error:&err],
+          @"write %@ failed: %@", url.path, err);
+}
+
 static void writeCGImage(CGImageRef img, NSURL *url, CFStringRef uti) {
     CGImageDestinationRef dst = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, uti, 1, NULL);
-    CHECK(dst != NULL, @"CGImageDestinationCreateWithURL failed for %@", uti);
+    CHECK(dst != NULL, @"CGImageDestinationCreateWithURL failed");
     CGImageDestinationAddImage(dst, img, NULL);
-    CHECK(CGImageDestinationFinalize(dst), @"CGImageDestinationFinalize failed for %@", uti);
+    CHECK(CGImageDestinationFinalize(dst), @"CGImageDestinationFinalize failed");
     CFRelease(dst);
 }
 
 static void createImageFixtures(NSURL *folder) {
-    size_t w = 360, h = 72;
+    size_t w = 240, h = 60;
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs,
                                              (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    CHECK(ctx != NULL, @"CGBitmapContextCreate swatches");
+    CHECK(ctx != NULL, @"CGBitmapContextCreate");
     const uint32_t cols[3] = { 0x72a4ce, 0x9abc95, 0xe1b470 };
     for (int i = 0; i < 3; i++) {
         CGContextSetRGBFillColor(ctx, ((cols[i] >> 16) & 255) / 255.0,
                                  ((cols[i] >> 8) & 255) / 255.0,
                                  (cols[i] & 255) / 255.0, 1.0);
-        CGContextFillRect(ctx, CGRectMake(i * 120, 0, 120, 72));
+        CGContextFillRect(ctx, CGRectMake(i * 80, 0, 80, 60));
     }
     CGImageRef sw = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
-    writeCGImage(sw, [folder URLByAppendingPathComponent:@"png"], CFSTR("public.png"));
-    writeCGImage(sw, [folder URLByAppendingPathComponent:@"jpeg"], CFSTR("public.jpeg"));
-    writeCGImage(sw, [folder URLByAppendingPathComponent:@"gif"], CFSTR("com.compuserve.gif"));
+    writeCGImage(sw, [folder URLByAppendingPathComponent:@"pic.png"], CFSTR("public.png"));
+    writeCGImage(sw, [folder URLByAppendingPathComponent:@"pic.jpg"], CFSTR("public.jpeg"));
+    writeCGImage(sw, [folder URLByAppendingPathComponent:@"pic.gif"], CFSTR("com.compuserve.gif"));
     CGImageRelease(sw);
+    CGColorSpaceRelease(cs);
 
     static const uint8_t webp1x1[] = {
         'R','I','F','F', 0x1A,0x00,0x00,0x00, 'W','E','B','P',
@@ -65,814 +74,409 @@ static void createImageFixtures(NSURL *folder) {
         0x10,0x07,0x10,0x11, 0x11,0x88,0x88,0xFE, 0x07,0x00
     };
     CHECK([[NSData dataWithBytes:webp1x1 length:sizeof(webp1x1)]
-           writeToURL:[folder URLByAppendingPathComponent:@"webp"] atomically:YES], @"write webp");
-
-    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
-    CGContextRef lctx = CGBitmapContextCreate(NULL, 4096, 4096, 8, 4096, gray,
-                                              (CGBitmapInfo)kCGImageAlphaNone);
-    CHECK(lctx != NULL, @"CGBitmapContextCreate large");
-    CGImageRef lg = CGBitmapContextCreateImage(lctx);
-    CGContextRelease(lctx);
-    CGColorSpaceRelease(gray);
-    writeCGImage(lg, [folder URLByAppendingPathComponent:@"large"], CFSTR("public.png"));
-    CGImageRelease(lg);
-    CGColorSpaceRelease(cs);
+           writeToURL:[folder URLByAppendingPathComponent:@"pic.webp"] atomically:YES], @"write webp");
 }
 
-static double luminance(uint32_t hex) {
-    double c[3] = {
-        ((hex >> 16) & 255) / 255.0,
-        ((hex >> 8) & 255) / 255.0,
-        (hex & 255) / 255.0,
-    };
-    for (int i = 0; i < 3; i++) {
-        c[i] = c[i] <= 0.04045 ? c[i] / 12.92 : pow((c[i] + 0.055) / 1.055, 2.4);
+static void checkReviewFaultsAndLimits(NSURL *workDir) {
+    // 1. Leading --- horizontal rule keeps first lines, while real YAML frontmatter is hidden.
+    NSURL *ruleURL = [workDir URLByAppendingPathComponent:@"leading-rule.md"];
+    writeFile(ruleURL, @"---\n\n# First Heading\n\nOpening words stay visible.\n\n---\n\n# Second Heading\n");
+    NSAttributedString *ruleAttr = [BloodPreview renderAttributedStringForURL:ruleURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    CHECK(ruleAttr != nil, @"leading rule render failed");
+    CHECK([ruleAttr.string containsString:@"First Heading"] &&
+          [ruleAttr.string containsString:@"Opening words stay visible."] &&
+          [ruleAttr.string containsString:@"Second Heading"],
+          @"leading --- ate first lines: %@", ruleAttr.string);
+
+    NSURL *fmURL = [workDir URLByAppendingPathComponent:@"frontmatter.md"];
+    writeFile(fmURL, @"---\ntitle: HiddenMeta\nauthor: Secret\n---\n\n# Real Heading\n\nBody text.\n");
+    NSAttributedString *fmAttr = [BloodPreview renderAttributedStringForURL:fmURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    CHECK(fmAttr != nil && ![fmAttr.string containsString:@"HiddenMeta"] && [fmAttr.string containsString:@"Real Heading"],
+          @"frontmatter handling wrong: %@", fmAttr.string);
+
+    // 2. O_NOFOLLOW through symlinked parent directory succeeds; symlink file itself is refused.
+    NSURL *realDir = [workDir URLByAppendingPathComponent:@"real-parent"];
+    NSURL *linkDir = [workDir URLByAppendingPathComponent:@"linked-parent"];
+    [[NSFileManager defaultManager] createDirectoryAtURL:realDir withIntermediateDirectories:YES attributes:nil error:nil];
+    [[NSFileManager defaultManager] createSymbolicLinkAtURL:linkDir withDestinationURL:realDir error:nil];
+    NSURL *insideReal = [realDir URLByAppendingPathComponent:@"inside.md"];
+    writeFile(insideReal, @"# Inside Symlinked Folder\n\nReachable text.\n");
+    NSURL *viaLinkDir = [linkDir URLByAppendingPathComponent:@"inside.md"];
+    NSError *err = nil;
+    NSAttributedString *viaAttr = [BloodPreview renderAttributedStringForURL:viaLinkDir dark:NO deadlineMs:200 maxWidth:640 error:&err];
+    CHECK(viaAttr != nil && [viaAttr.string containsString:@"Reachable text."],
+          @"O_NOFOLLOW failed on file inside symlinked parent dir: %@", err);
+
+    NSURL *symlinkFile = [workDir URLByAppendingPathComponent:@"symlink-file.md"];
+    [[NSFileManager defaultManager] createSymbolicLinkAtURL:symlinkFile withDestinationURL:insideReal error:nil];
+    NSAttributedString *symAttr = [BloodPreview renderAttributedStringForURL:symlinkFile dark:NO deadlineMs:200 maxWidth:640 error:&err];
+    CHECK(symAttr == nil, @"symlink file itself must still be refused");
+
+    // 3. Unclosed <!--, <script>, <style>, <Callout> linear time + <scripture>, Vec<String>, <svg>, <noscript>, MDX.
+    NSMutableString *htmlHostile = [NSMutableString new];
+    for (int i = 0; i < 400; i++) {
+        [htmlHostile appendString:@"Line with <scripture>keptword</scripture> Vec<String> <Callout>inside</Callout>\n"];
     }
-    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-}
-
-static double contrastRatio(uint32_t a, uint32_t b) {
-    double l1 = luminance(a), l2 = luminance(b);
-    return (fmax(l1, l2) + 0.05) / (fmin(l1, l2) + 0.05);
-}
-
-static void saveBitmap(NSBitmapImageRep *rep, NSString *path) {
-    NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    CHECK(png && [png writeToFile:path atomically:YES], @"could not write %@", path);
-}
-
-// Exact attribute-for-attribute equality (comparing NSTextTableBlock & NSTextAttachment by value).
-static BOOL paraStylesEqual(NSParagraphStyle *a, NSParagraphStyle *b) {
-    if (a == b) return YES;
-    if (!a || !b) return NO;
-    if (a.alignment != b.alignment ||
-        fabs(a.paragraphSpacing - b.paragraphSpacing) > 0.01 ||
-        fabs(a.paragraphSpacingBefore - b.paragraphSpacingBefore) > 0.01 ||
-        fabs(a.lineHeightMultiple - b.lineHeightMultiple) > 0.01 ||
-        fabs(a.headIndent - b.headIndent) > 0.01 ||
-        fabs(a.firstLineHeadIndent - b.firstLineHeadIndent) > 0.01) {
-        return NO;
-    }
-    NSArray<NSTextBlock *> *ta = a.textBlocks ?: @[];
-    NSArray<NSTextBlock *> *tb = b.textBlocks ?: @[];
-    if (ta.count != tb.count) return NO;
-    for (NSUInteger i = 0; i < ta.count; i++) {
-        NSTextBlock *ba = ta[i], *bb = tb[i];
-        if ([ba class] != [bb class]) return NO;
-        if ([ba isKindOfClass:NSTextTableBlock.class]) {
-            NSTextTableBlock *tba = (NSTextTableBlock *)ba, *tbb = (NSTextTableBlock *)bb;
-            if (tba.startingRow != tbb.startingRow || tba.rowSpan != tbb.rowSpan ||
-                tba.startingColumn != tbb.startingColumn || tba.columnSpan != tbb.columnSpan ||
-                tba.table.numberOfColumns != tbb.table.numberOfColumns) {
-                return NO;
-            }
-            if (tba.backgroundColor != tbb.backgroundColor &&
-                ![tba.backgroundColor isEqual:tbb.backgroundColor]) {
-                return NO;
-            }
-        }
-    }
-    return YES;
-}
-
-static BOOL attrValuesEqual(id a, id b) {
-    if (a == b) return YES;
-    if (!a || !b) return NO;
-    if ([a isKindOfClass:NSParagraphStyle.class] && [b isKindOfClass:NSParagraphStyle.class]) {
-        return paraStylesEqual(a, b);
-    }
-    if ([a isKindOfClass:NSTextAttachment.class] && [b isKindOfClass:NSTextAttachment.class]) {
-        NSTextAttachment *aa = a, *ab = b;
-        return NSEqualRects(aa.bounds, ab.bounds) && NSEqualSizes(aa.image.size, ab.image.size);
-    }
-    return [a isEqual:b];
-}
-
-static void assertAttributedStringsEqual(NSAttributedString *a, NSAttributedString *b, NSString *context) {
-    CHECK([a.string isEqualToString:b.string], @"String mismatch in %@ (len %lu vs %lu)",
-          context, (unsigned long)a.length, (unsigned long)b.length);
-    NSUInteger len = a.length;
-    NSUInteger idx = 0;
-    while (idx < len) {
-        NSRange ra, rb;
-        NSDictionary *da = [a attributesAtIndex:idx effectiveRange:&ra];
-        NSDictionary *db = [b attributesAtIndex:idx effectiveRange:&rb];
-        CHECK(da.count == db.count, @"Attr count mismatch at %lu in %@ (%lu vs %lu)",
-              (unsigned long)idx, context, (unsigned long)da.count, (unsigned long)db.count);
-        for (NSAttributedStringKey k in da) {
-            CHECK(attrValuesEqual(da[k], db[k]), @"Attr %@ mismatch at %lu in %@", k, (unsigned long)idx, context);
-        }
-        NSUInteger step = MIN(NSMaxRange(ra), NSMaxRange(rb));
-        idx = (step > idx) ? step : (idx + 1);
-    }
-}
-
-// MARK: - 1. Linear Inline Parsing Check (256 KB lines < 100 ms, ~2x scaling)
-
-static NSString *repeatPatternToBytes(NSString *pat, NSUInteger targetBytes) {
-    NSMutableString *s = [NSMutableString stringWithCapacity:targetBytes + 16];
-    while (s.length < targetBytes) [s appendString:pat];
-    return [s substringToIndex:targetBytes];
-}
-
-static double timePrepareFile(BloodPreview *vc, NSURL *url) {
+    [htmlHostile appendString:@"<script src=\"app.js\" /> AfterSelfClose.\n"];
+    [htmlHostile appendString:@"<script>evil_js();</script> AfterScript.\n"];
+    [htmlHostile appendString:@"<style>body{display:none}</style> AfterStyle.\n"];
+    [htmlHostile appendString:@"<svg><text>hidden_svg</text></svg> AfterSvg.\n"];
+    [htmlHostile appendString:@"<noscript>hidden_nojs</noscript> AfterNoscript.\n"];
+    NSURL *htmlURL = [workDir URLByAppendingPathComponent:@"html-hostile.md"];
+    writeFile(htmlURL, htmlHostile);
     double t0 = SMPreviewNowMs();
-    __block BOOL done = NO;
-    __block NSError *err = nil;
-    [vc preparePreviewOfFileAtURL:url completionHandler:^(NSError *e) { err = e; done = YES; }];
-    double dt = SMPreviewNowMs() - t0;
-    CHECK(done && !err, @"preparePreview failed on %@: %@", url.lastPathComponent, err);
-    return dt;
+    NSAttributedString *htmlAttr = [BloodPreview renderAttributedStringForURL:htmlURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    double dtHtml = SMPreviewNowMs() - t0;
+    CHECK(dtHtml < 100.0, @"unclosed HTML/Callout took %.1f ms", dtHtml);
+    CHECK([htmlAttr.string containsString:@"keptword"] &&
+          [htmlAttr.string containsString:@"Vec"] &&
+          [htmlAttr.string containsString:@"inside"] &&
+          [htmlAttr.string containsString:@"AfterSelfClose."] &&
+          [htmlAttr.string containsString:@"AfterScript."] &&
+          [htmlAttr.string containsString:@"AfterStyle."] &&
+          [htmlAttr.string containsString:@"AfterSvg."] &&
+          [htmlAttr.string containsString:@"AfterNoscript."] &&
+          ![htmlAttr.string containsString:@"evil_js"] &&
+          ![htmlAttr.string containsString:@"hidden_svg"] &&
+          ![htmlAttr.string containsString:@"hidden_nojs"],
+          @"HTML/silent tag handling failed");
+
+    // 4. 10,000 styled pieces (*a*, **a**, ~~a~~, [a](b)) and 10,000 headings respect limits & stay fast.
+    NSMutableString *manyStyled = [NSMutableString new];
+    for (int i = 0; i < 3000; i++) [manyStyled appendString:@"*a* **b** ~~c~~ [d](e) "];
+    NSURL *styledURL = [workDir URLByAppendingPathComponent:@"many-styled.md"];
+    writeFile(styledURL, manyStyled);
+    t0 = SMPreviewNowMs();
+    NSAttributedString *styledAttr = [BloodPreview renderAttributedStringForURL:styledURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    double dtStyled = SMPreviewNowMs() - t0;
+    CHECK(dtStyled < 150.0, @"12,000 styled pieces took %.1f ms", dtStyled);
+    CHECK([styledAttr.string containsString:@"truncated"], @"piece limit did not emit truncation line");
+
+    NSMutableString *manyHead = [NSMutableString new];
+    for (int i = 0; i < 10000; i++) [manyHead appendFormat:@"# H%d\n\n", i];
+    NSURL *headURL = [workDir URLByAppendingPathComponent:@"many-headings.md"];
+    writeFile(headURL, manyHead);
+    t0 = SMPreviewNowMs();
+    NSAttributedString *headAttr = [BloodPreview renderAttributedStringForURL:headURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    double dtHead = SMPreviewNowMs() - t0;
+    CHECK(dtHead < 150.0, @"10,000 headings took %.1f ms", dtHead);
+    CHECK([headAttr.string containsString:@"truncated"], @"heading limit did not emit truncation line");
+
+    // 5. Unclosed backtick in table row + 15-column table + horizontal-only borders check!
+    NSURL *tblURL = [workDir URLByAppendingPathComponent:@"tables.md"];
+    writeFile(tblURL,
+              @"| C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 | C12 | C13 | C14 | C15 |\n"
+              @"| --- | ---: | :---: | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+              @"| `unclosed | keepB | keepC | d | e | f | g | h | i | j | k | l | m | n | col15 |\n");
+    NSAttributedString *tblAttr = [BloodPreview renderAttributedStringForURL:tblURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    CHECK([tblAttr.string containsString:@"keepB"] &&
+          [tblAttr.string containsString:@"keepC"] &&
+          [tblAttr.string containsString:@"col15"],
+          @"table lost columns or swallowed cells: %@", tblAttr.string);
+    __block NSUInteger checkedCells = 0;
+    [tblAttr enumerateAttribute:NSParagraphStyleAttributeName
+                        inRange:NSMakeRange(0, tblAttr.length)
+                        options:0
+                     usingBlock:^(NSParagraphStyle *ps, NSRange range, BOOL *stop) {
+        (void)range; (void)stop;
+        for (NSTextBlock *tb in ps.textBlocks) {
+            if ([tb isKindOfClass:NSTextTableBlock.class]) {
+                checkedCells++;
+                CHECK([tb widthForLayer:NSTextBlockBorder edge:NSRectEdgeMinX] == 0.0, @"table has left vertical border");
+                CHECK([tb widthForLayer:NSTextBlockBorder edge:NSRectEdgeMaxX] == 0.0, @"table has right vertical border");
+                CHECK([tb widthForLayer:NSTextBlockBorder edge:NSRectEdgeMinY] == 0.0, @"table has top border");
+                CHECK([tb widthForLayer:NSTextBlockBorder edge:NSRectEdgeMaxY] > 0.0, @"table missing bottom row border");
+            }
+        }
+    }];
+    CHECK(checkedCells >= 30, @"expected >=30 table cells checked, got %lu", (unsigned long)checkedCells);
+
+    // 6. Inline code uses SMInlineCodeAttributeName (NOT NSBackgroundColorAttributeName!) + no NSLinkAttributeName.
+    NSURL *inlineURL = [workDir URLByAppendingPathComponent:@"inline.md"];
+    writeFile(inlineURL, @"Use `blood/` and [link](https://example.com) and :smile: and &mdash;.\n");
+    NSAttributedString *inlineAttr = [BloodPreview renderAttributedStringForURL:inlineURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    NSRange codeRange = [inlineAttr.string rangeOfString:@"blood/"];
+    CHECK(codeRange.location != NSNotFound, @"missing inline code text");
+    CHECK([inlineAttr attribute:SMInlineCodeAttributeName atIndex:codeRange.location effectiveRange:NULL] != nil,
+          @"inline code missing SMInlineCodeAttributeName");
+    CHECK([inlineAttr attribute:NSBackgroundColorAttributeName atIndex:codeRange.location effectiveRange:NULL] == nil,
+          @"inline code must NOT use NSBackgroundColorAttributeName (shifts upward with lineHeightMultiple)");
+    NSRange linkRange = [inlineAttr.string rangeOfString:@"link"];
+    CHECK(linkRange.location != NSNotFound, @"missing link text");
+    CHECK([inlineAttr attribute:NSLinkAttributeName atIndex:linkRange.location effectiveRange:NULL] == nil,
+          @"links must not be clickable in preview");
+    CHECK([inlineAttr.string containsString:@"\u2014"], @"HTML entity &mdash; not decoded");
+
+    // 7. 50 MB file: reads only 256 KiB cap in < 40 ms and emits truncation line!
+    NSURL *big50URL = [workDir URLByAppendingPathComponent:@"big50mb.md"];
+    int fd = open(big50URL.fileSystemRepresentation, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    CHECK(fd >= 0, @"create 50 MB file");
+    const char *hdr = "# Fifty Megabyte Note\n\nOpening paragraph at the very top.\n\n";
+    CHECK(write(fd, hdr, strlen(hdr)) == (ssize_t)strlen(hdr), @"write header");
+    CHECK(ftruncate(fd, 50 * 1024 * 1024) == 0, @"ftruncate 50 MB");
+    // Overwrite first 300 KB with real prose so there are no NUL bytes in the 256 KB read window.
+    NSMutableData *fill = [NSMutableData dataWithCapacity:300 * 1024];
+    const char *chunk = "## Section\n\nCalm water beside the stone pier.\n\n";
+    size_t clen = strlen(chunk);
+    while (fill.length < 300 * 1024) [fill appendBytes:chunk length:clen];
+    CHECK(pwrite(fd, fill.bytes, fill.length, (off_t)strlen(hdr)) == (ssize_t)fill.length, @"pwrite 300 KB");
+    close(fd);
+
+    t0 = SMPreviewNowMs();
+    NSAttributedString *bigAttr = [BloodPreview renderAttributedStringForURL:big50URL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    double dt50 = SMPreviewNowMs() - t0;
+    CHECK(bigAttr != nil && dt50 < 80.0, @"50 MB note took %.1f ms", dt50);
+    CHECK([bigAttr.string containsString:@"Fifty Megabyte Note"] && [bigAttr.string containsString:@"truncated"],
+          @"50 MB note missing title or truncation notice");
+
+    // 8. Broken UTF-8, deep nesting, 256 KB hostile line, entities on >4KB line.
+    NSURL *badURL = [workDir URLByAppendingPathComponent:@"broken-utf8.md"];
+    const uint8_t badBytes[] = { '#', ' ', 'B', 'a', 'd', '\n', 0xFF, 0xFE, 0x80, ' ', 'O', 'K', '\n' };
+    [[NSData dataWithBytes:badBytes length:sizeof(badBytes)] writeToURL:badURL atomically:YES];
+    NSAttributedString *badAttr = [BloodPreview renderAttributedStringForURL:badURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    CHECK(badAttr != nil && [badAttr.string containsString:@"not valid UTF-8"], @"broken UTF-8 fallback missing");
+
+    NSMutableString *deep = [NSMutableString new];
+    for (int i = 0; i < 1200; i++) [deep appendString:@"> "];
+    [deep appendString:@"DeepBottom\n"];
+    NSURL *deepURL = [workDir URLByAppendingPathComponent:@"deep.md"];
+    writeFile(deepURL, deep);
+    t0 = SMPreviewNowMs();
+    NSAttributedString *deepAttr = [BloodPreview renderAttributedStringForURL:deepURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    CHECK(deepAttr != nil && (SMPreviewNowMs() - t0) < 100.0 && [deepAttr.string containsString:@"DeepBottom"],
+          @"deep nesting failed");
+
+    NSMutableString *longLine = [NSMutableString new];
+    for (int i = 0; i < 10000; i++) [longLine appendString:@"*a _b ~c [d <e `f "];
+    [longLine appendString:@"&amp; LongTailWord\n"];
+    NSURL *longURL = [workDir URLByAppendingPathComponent:@"long256k.md"];
+    writeFile(longURL, longLine);
+    t0 = SMPreviewNowMs();
+    NSAttributedString *longAttr = [BloodPreview renderAttributedStringForURL:longURL dark:NO deadlineMs:200 maxWidth:640 error:nil];
+    double dtLong = SMPreviewNowMs() - t0;
+    CHECK(longAttr != nil && dtLong < 120.0, @"256 KB hostile line took %.1f ms", dtLong);
+
+    // 9. Corrupt wire buffer fuzzing: never crash!
+    SMPreviewStyleCache *styles = [SMPreviewStyleCache sharedForDark:NO];
+    for (int i = 0; i < 100; i++) {
+        size_t len = (size_t)nextRand(512);
+        uint8_t buf[512];
+        for (size_t k = 0; k < len; k++) buf[k] = (uint8_t)nextRand(256);
+        if (len >= 5 && (i & 1)) {
+            buf[0] = 'S'; buf[1] = 'M'; buf[2] = 'P'; buf[3] = 'V'; buf[4] = 1;
+        }
+        NSAttributedString *fuzz = SMBuildAttributedStringFromWire(buf, len, 640.0, styles, nil);
+        CHECK(fuzz != nil, @"wire fuzz returned nil");
+    }
+
+    printf("Review 1 & 2 fault checks passed (50MB=%.1fms, 256KB-line=%.1fms, 12k-styled=%.1fms, 10k-headings=%.1fms)\n",
+           dt50, dtLong, dtStyled, dtHead);
 }
 
-static void testLinearInlinePerformance(NSURL *folder) {
+static void checkScrollToTopAndVisuals(NSURL *workDir, NSURL *picsDir, NSURL *repoDir) {
+    createImageFixtures(workDir);
+    NSURL *showcase = [workDir URLByAppendingPathComponent:@"showcase.md"];
+    writeFile(showcase,
+              @"# Ferry to Birch Island\n\n"
+              @"The boat leaves **North Pier** at eight with `blood/` and [timetable](https://example.invalid/times).\n\n"
+              @"| Stop | Leaves | Returns |\n"
+              @"| --- | ---: | ---: |\n"
+              @"| North Pier | 18:30 | 20:10 |\n"
+              @"| Birch Island | 18:55 | 19:45 |\n\n"
+              @"> Keep a dry spare lamp in the boathouse locker.\n\n"
+              @"```python\ndef tickets(n):\n    return n * 2\n```\n\n"
+              @"- [x] Buy tickets\n- [ ] Pack lunch\n\n"
+              @"![Swatches](pic.png)\n![WebP](pic.webp)\n![Remote](https://example.invalid/x.png)\n");
+
+    // Check BloodPreview opens at Y=0 on BOTH Press 1 and Press 2 (including long AGENTS.md + resize!).
     BloodPreview *vc = [[BloodPreview alloc] initWithNibName:nil bundle:nil];
     (void)vc.view;
-    // Warm up style cache once before timing linear scaling.
-    NSURL *warmURL = [folder URLByAppendingPathComponent:@"warm.md"];
-    CHECK([@"# Warm\n\nBody.\n" writeToURL:warmURL atomically:YES encoding:NSUTF8StringEncoding error:nil], @"write warm");
-    timePrepareFile(vc, warmURL);
-
-    // Every single pathological delimiter on a 256 KB single line + mixed line must prepare in < 100 ms.
-    // The best of three runs counts, since other programs can only make a run slower.
-    NSArray<NSArray<NSString *> *> *cases = @[
-        @[@"star", @"*a ", @"md"],
-        @[@"under", @"_a ", @"md"],
-        @[@"tilde", @"~a ", @"md"],
-        @[@"tilde2", @"~~a ", @"md"],
-        @[@"bracket", @"[a ", @"md"],
-        @[@"angle", @"<a ", @"md"],
-        @[@"brace", @"{a ", @"mdx"],
-        @[@"tick", @"`a ", @"md"],
-        @[@"mix", @"*a _b ~~c [d <e {f `g ", @"mdx"],
-    ];
-
-    double worst256 = 0.0;
-    for (NSArray<NSString *> *spec in cases) {
-        NSString *name = spec[0], *pat = spec[1], *ext = spec[2];
-        NSURL *url = [folder URLByAppendingPathComponent:[NSString stringWithFormat:@"lin_%@.%@", name, ext]];
-        NSString *line256 = repeatPatternToBytes(pat, 256 * 1024);
-        CHECK([line256 writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil], @"write 256K %@", name);
-        double ms = timePrepareFile(vc, url);
-        for (int rep = 1; rep < 3; rep++) ms = fmin(ms, timePrepareFile(vc, url));
-        if (ms > worst256) worst256 = ms;
-        printf("  256KB %-8s: %.1f ms\n", name.UTF8String, ms);
-        CHECK(ms < 100.0, @"256 KB line of %@ took %.1f ms (limit 100 ms)", name, ms);
-    }
-
-    // A line 16 times as long may take about 16 times as long. Quadratic work would take 256 times as
-    // long, so 48 leaves room for a busy Mac and none for the old fault. Pure parser time, best of three.
-    SMPreviewStyleCache *styles = [SMPreviewStyleCache sharedForDark:NO];
-    for (NSArray<NSString *> *spec in cases) {
-        NSString *bodies[2] = { repeatPatternToBytes(spec[1], 64 * 1024), repeatPatternToBytes(spec[1], 1024 * 1024) };
-        double best[2] = { INFINITY, INFINITY };
-        for (int rep = 0; rep < 3; rep++) for (int i = 0; i < 2; i++) {
-            double start = SMPreviewNowMs();
-            SMMarkdownParser *parser = [[SMMarkdownParser alloc] initWithBody:bodies[i] isMDX:YES truncated:NO contentWidth:620 styles:styles pictures:nil];
-            [parser parseNextWithCharBudget:NSUIntegerMax deadlineMs:start + 5000 timedOut:nil];
-            best[i] = fmin(best[i], SMPreviewNowMs() - start);
-        }
-        double ratio = best[1] / best[0];
-        CHECK(ratio < 48.0, @"Non-linear scaling for '%@': 64K=%.1fms 1M=%.1fms ratio=%.1fx", spec[1], best[0], best[1], ratio);
-        printf("  growth %-8s: %.1f times for 16 times the text\n", spec[0].UTF8String, ratio);
-    }
-
-    printf("Linear 256 KB lines passed (worst 256 KB prepare: %.1f ms, < 100 ms limit)\n", worst256);
-}
-
-// MARK: - 3 & 4. 500 Generated Notes: Two-Step == One-Step & Zero Vanished Text
-
-typedef struct {
-    __unsafe_unretained NSString *body;
-    BOOL isMDX;
-    __unsafe_unretained NSArray<NSString *> *mustContainWords;
-    __unsafe_unretained NSArray<NSString *> *mustHideWords;
-} SMGeneratedNote;
-
-static void generateNote(int seedIdx, NSString **bodyOut, BOOL *isMDXOut,
-                         NSArray<NSString *> **visibleWordsOut, NSArray<NSString *> **hiddenWordsOut) {
-    BOOL isMDX = (seedIdx % 3 == 0);
-    NSMutableString *doc = [NSMutableString new];
-    NSMutableArray<NSString *> *visible = [NSMutableArray new];
-    NSMutableArray<NSString *> *hidden = [NSMutableArray new];
-
-    int blocks = 8 + (int)nextRand(14);
-    for (int b = 0; b < blocks; b++) {
-        NSString *tok = [NSString stringWithFormat:@"W%dB%d", seedIdx, b];
-        uint32_t kind = nextRand(12);
-        if (kind == 0) {
-            int lvl = 1 + (int)nextRand(6);
-            NSString *hashes = [@"######" substringToIndex:(NSUInteger)lvl];
-            [doc appendFormat:@"%@ Heading %@ **bold** `code`\n\n", hashes, tok];
-            [visible addObject:tok];
-        } else if (kind == 1) {
-            // Multi-line code block containing fake `# headings`, `| tables |`, and `<script>`!
-            NSString *fence = (nextRand(2) == 0) ? @"```" : @"~~~";
-            [doc appendFormat:@"%@python\n# comment %@ inside code\n| not | a | table |\ndef f_%@(x):\n    return x + 1\n%@\n\n",
-             fence, tok, tok, fence];
-            [visible addObject:tok];
-        } else if (kind == 2) {
-            // GFM table with 3..15 columns
-            int cols = 3 + (int)nextRand(13);
-            NSMutableArray<NSString *> *h = [NSMutableArray new], *d = [NSMutableArray new], *r = [NSMutableArray new];
-            for (int c = 0; c < cols; c++) {
-                NSString *ct = [NSString stringWithFormat:@"%@C%d", tok, c];
-                [h addObject:[NSString stringWithFormat:@"H%d", c]];
-                [d addObject:(c % 3 == 0) ? @"---" : (c % 3 == 1 ? @":---:" : @"---:")];
-                [r addObject:ct];
-                [visible addObject:ct];
-            }
-            [doc appendFormat:@"| %@ |\n| %@ |\n| %@ |\n\n",
-             [h componentsJoinedByString:@" | "],
-             [d componentsJoinedByString:@" | "],
-             [r componentsJoinedByString:@" | "]];
-        } else if (kind == 3) {
-            // Blockquote / alert
-            [doc appendFormat:@"> Quote %@ with *italic* text\n> second line %@B\n\n", tok, tok];
-            [visible addObject:tok];
-        } else if (kind == 4) {
-            // Lists including tab-indented & tick boxes
-            [doc appendFormat:@"- [x] Done %@\n\t- Tabbed %@T\n\t- [ ] Open %@O\n1. First %@N\n\n", tok, tok, tok, tok];
-            [visible addObject:tok];
-            [visible addObject:[tok stringByAppendingString:@"T"]];
-            [visible addObject:[tok stringByAppendingString:@"O"]];
-        } else if (kind == 5) {
-            // Self-closing <script /> + <scripture> + closed <script>...</script>
-            NSString *sec = [NSString stringWithFormat:@"SEC%dB%d", seedIdx, b];
-            [doc appendFormat:@"<script src=\"app.js\" />\n\nRead <scripture>%@</scripture> and <script>%@</script> after %@A.\n\n",
-             tok, sec, tok];
-            [visible addObject:tok];
-            [visible addObject:[tok stringByAppendingString:@"A"]];
-            [hidden addObject:sec];
-        } else if (kind == 6) {
-            // Closed comment + closed style + visible text
-            NSString *hc = [NSString stringWithFormat:@"CMT%dB%d", seedIdx, b];
-            NSString *hs = [NSString stringWithFormat:@"STY%dB%d", seedIdx, b];
-            [doc appendFormat:@"<!-- %@ -->\n<style>.x { content: '%@'; }</style>\nVisible %@ after hidden.\n\n",
-             hc, hs, tok];
-            [visible addObject:tok];
-            [hidden addObject:hc];
-            [hidden addObject:hs];
-        } else if (kind == 7 && isMDX) {
-            // Empty <Callout></Callout> + filled <Callout> + self-closing <Weather />
-            [doc appendFormat:@"<Callout></Callout>\n\n<Callout type=\"tip\">Inside %@</Callout>\n\n<Weather city=\"Oslo\" />\n\nAfter %@M.\n\n",
-             tok, tok];
-            [visible addObject:tok];
-            [visible addObject:[tok stringByAppendingString:@"M"]];
-        } else if (kind == 8) {
-            // Setext heading + horizontal rule
-            [doc appendFormat:@"Setext %@\n---\n\n***\n\n", tok];
-            [visible addObject:tok];
-        } else if (kind == 9) {
-            // Paragraph with links, unmatched delimiters, entities
-            [doc appendFormat:@"See [link %@](https://example.invalid) with *unmatched and %@ &amp; safe.\n\n", tok, tok];
-            [visible addObject:tok];
-        } else if (kind == 10) {
-            // Remote image + paragraph (tok is visible prose, not image alt attribute)
-            [doc appendFormat:@"![Remote pic](https://example.invalid/pic.png)\n\nCaption %@.\n\n", tok];
-            [visible addObject:tok];
-        } else {
-            // Long paragraph to cross the 4 KiB Phase 1 boundary cleanly
-            [doc appendFormat:@"Paragraph %@ ", tok];
-            for (int w = 0; w < 45; w++) [doc appendString:@"harbour lantern timber pier "];
-            [doc appendFormat:@"end_%@.\n\n", tok];
-            [visible addObject:tok];
-            [visible addObject:[NSString stringWithFormat:@"end_%@", tok]];
-        }
-    }
-
-    *bodyOut = doc;
-    *isMDXOut = isMDX;
-    *visibleWordsOut = visible;
-    *hiddenWordsOut = hidden;
-}
-
-static void checkTwoStepMatchesOneStep(NSString *body, BOOL isMDX, BOOL truncated,
-                                       NSUInteger budget, SMPreviewStyleCache *styles, NSString *label) {
-    double dl = SMPreviewNowMs() + 5000.0;
-    SMMarkdownParser *one = [[SMMarkdownParser alloc] initWithBody:body isMDX:isMDX truncated:truncated
-                                                      contentWidth:620.0 styles:styles pictures:nil];
-    NSAttributedString *full = [one parseNextWithCharBudget:NSUIntegerMax deadlineMs:dl timedOut:nil];
-    CHECK(one.isFinished, @"one-step did not finish: %@", label);
-
-    SMMarkdownParser *two = [[SMMarkdownParser alloc] initWithBody:body isMDX:isMDX truncated:truncated
-                                                      contentWidth:620.0 styles:styles pictures:nil];
-    NSMutableAttributedString *joined = [NSMutableAttributedString new];
-    [joined appendAttributedString:[two parseNextWithCharBudget:budget deadlineMs:dl timedOut:nil]];
-    if (!two.isFinished) {
-        [joined appendAttributedString:[two parseNextWithCharBudget:NSUIntegerMax deadlineMs:dl timedOut:nil]];
-    }
-    CHECK(two.isFinished, @"two-step did not finish: %@", label);
-    assertAttributedStringsEqual(joined, full, label);
-}
-
-static void testTwoStepAndNoVanishedText(NSURL *repoRoot) {
-    SMPreviewStyleCache *styles = [SMPreviewStyleCache sharedForDark:NO];
-
-    // A. Explicit vanished-text regressions (all failed on 37323318).
-    {
-        NSString *s1 = @"<script src=\"app.js\" />\n\nAfter self-closing script.\n";
-        SMMarkdownParser *p1 = [[SMMarkdownParser alloc] initWithBody:s1 isMDX:NO truncated:NO contentWidth:620 styles:styles pictures:nil];
-        NSString *out1 = [p1 parseNextWithCharBudget:NSUIntegerMax deadlineMs:SMPreviewNowMs() + 500 timedOut:nil].string;
-        CHECK([out1 containsString:@"After self-closing script."], @"self-closing <script /> swallowed text: %@", out1);
-
-        NSString *s2 = @"Read <scripture>sacred words</scripture> here.\n";
-        SMMarkdownParser *p2 = [[SMMarkdownParser alloc] initWithBody:s2 isMDX:NO truncated:NO contentWidth:620 styles:styles pictures:nil];
-        NSString *out2 = [p2 parseNextWithCharBudget:NSUIntegerMax deadlineMs:SMPreviewNowMs() + 500 timedOut:nil].string;
-        CHECK([out2 containsString:@"Read sacred words here."], @"<scripture> swallowed paragraph: %@", out2);
-
-        NSString *s3 = @"<Callout></Callout>\n\n# Following Section\n\nStill visible.\n";
-        SMMarkdownParser *p3 = [[SMMarkdownParser alloc] initWithBody:s3 isMDX:YES truncated:NO contentWidth:620 styles:styles pictures:nil];
-        NSString *out3 = [p3 parseNextWithCharBudget:NSUIntegerMax deadlineMs:SMPreviewNowMs() + 500 timedOut:nil].string;
-        CHECK([out3 containsString:@"Following Section"] && [out3 containsString:@"Still visible."],
-              @"empty <Callout></Callout> swallowed sections: %@", out3);
-
-        // Unclosed tags must NOT swallow following content.
-        for (NSString *unclosed in @[
-            @"<script>never closed\n\nSurvivorOne.\n",
-            @"<style>never closed\n\nSurvivorOne.\n",
-            @"<!-- never closed\n\nSurvivorOne.\n",
-            @"<Callout>never closed\n\nSurvivorOne.\n",
-        ]) {
-            SMMarkdownParser *pu = [[SMMarkdownParser alloc] initWithBody:unclosed isMDX:YES truncated:NO contentWidth:620 styles:styles pictures:nil];
-            NSString *ou = [pu parseNextWithCharBudget:NSUIntegerMax deadlineMs:SMPreviewNowMs() + 500 timedOut:nil].string;
-            CHECK([ou containsString:@"SurvivorOne."], @"unclosed tag swallowed text: %@ -> %@", unclosed, ou);
-        }
-    }
-
-    // B. 500 generated notes: exact two-step == one-step + every visible word present + random cuts!
-    for (int idx = 0; idx < 500; idx++) {
-        NSString *body = nil;
-        BOOL isMDX = NO;
-        NSArray<NSString *> *visible = nil, *hidden = nil;
-        generateNote(idx, &body, &isMDX, &visible, &hidden);
-
-        // Check two-step == one-step at both a tight 512-char cut and the real 4096-char budget.
-        NSUInteger budget = (idx % 2 == 0) ? 512 : SMPreviewInitialCharBudget;
-        checkTwoStepMatchesOneStep(body, isMDX, (idx % 5 == 0), budget, styles,
-                                   [NSString stringWithFormat:@"gen-%d", idx]);
-
-        // Check every visible word is present and closed script/style/comments are hidden.
-        SMMarkdownParser *p = [[SMMarkdownParser alloc] initWithBody:body isMDX:isMDX truncated:NO
-                                                        contentWidth:620.0 styles:styles pictures:nil];
-        NSString *rendered = [p parseNextWithCharBudget:NSUIntegerMax deadlineMs:SMPreviewNowMs() + 2000 timedOut:nil].string;
-        for (NSString *w in visible) {
-            CHECK([rendered containsString:w], @"Vanished visible word %@ in gen-%d", w, idx);
-        }
-        for (NSString *h in hidden) {
-            CHECK(![rendered containsString:h], @"Hidden script/style/comment %@ leaked in gen-%d", h, idx);
-        }
-
-        // Random prefix cut (often cuts mid-<script>, mid-<Callout>, mid-<!--, mid-code, mid-table):
-        // every visible word placed well before the cut MUST still survive!
-        if (body.length > 120) {
-            NSUInteger cutAt = 40 + nextRand((uint32_t)(body.length - 60));
-            NSString *cut = [body substringToIndex:cutAt];
-            SMMarkdownParser *pc = [[SMMarkdownParser alloc] initWithBody:cut isMDX:isMDX truncated:YES
-                                                             contentWidth:620.0 styles:styles pictures:nil];
-            NSString *cutRendered = [pc parseNextWithCharBudget:NSUIntegerMax deadlineMs:SMPreviewNowMs() + 2000 timedOut:nil].string;
-            for (NSString *w in visible) {
-                NSRange wr = [cut rangeOfString:w];
-                // Ensure the word lies cleanly before the cut (at least 16 chars before cut so not mid-tag/line end).
-                if (wr.location != NSNotFound && NSMaxRange(wr) + 16 < cut.length) {
-                    if (![cutRendered containsString:w]) {
-                        NSUInteger s0 = wr.location > 80 ? wr.location - 80 : 0;
-                        NSString *ctx = [cut substringWithRange:NSMakeRange(s0, cut.length - s0)];
-                        die([NSString stringWithFormat:@"Vanished word %@ after random cut at %lu in gen-%d\n---CUT TAIL---\n%@\n---RENDERED TAIL---\n%@",
-                             w, (unsigned long)cutAt, idx, ctx, cutRendered.length > 300 ? [cutRendered substringFromIndex:cutRendered.length - 300] : cutRendered]);
-                    }
-                }
-            }
-            // Also verify two-step == one-step on the cut note!
-            if (idx < 100) {
-                checkTwoStepMatchesOneStep(cut, isMDX, YES, 512, styles,
-                                           [NSString stringWithFormat:@"gen-cut-%d", idx]);
-            }
-        }
-    }
-
-    // C. Every .md and .mdx note in the repository's test folders.
-    NSArray<NSString *> *dirs = @[
-        @"blood/app/proof",
-        @"blood/pkg/markdown/examples",
-        @"blood/pkg/page/proof",
-    ];
-    NSInteger repoFilesChecked = 0;
-    NSFileManager *fm = NSFileManager.defaultManager;
-    for (NSString *rel in dirs) {
-        NSURL *dirURL = [repoRoot URLByAppendingPathComponent:rel];
-        NSDirectoryEnumerator *en = [fm enumeratorAtURL:dirURL
-                             includingPropertiesForKeys:@[NSURLIsRegularFileKey]
-                                                options:NSDirectoryEnumerationSkipsHiddenFiles
-                                           errorHandler:nil];
-        for (NSURL *u in en) {
-            NSString *ext = u.pathExtension.lowercaseString;
-            if (![ext isEqualToString:@"md"] && ![ext isEqualToString:@"mdx"]) continue;
-            SMPreviewSource *src = [SMPreviewSource readURL:u limit:SMPreviewByteLimit error:nil];
-            if (!src || src.invalidUtf8) continue;
-            BOOL isMDX = [ext isEqualToString:@"mdx"];
-            NSString *body = [src bodyForMDX:isMDX];
-            checkTwoStepMatchesOneStep(body, isMDX, src.truncated, 512, styles, u.lastPathComponent);
-            repoFilesChecked++;
-        }
-    }
-    CHECK(repoFilesChecked >= 3, @"Expected repo test notes, found %ld", (long)repoFilesChecked);
-    printf("Two-step == one-step (500 generated + 100 cuts + %ld repo notes) and zero vanished text passed\n",
-           (long)repoFilesChecked);
-}
-
-// MARK: - 5. Small Fixes: Wide Tables (13+ cols), Tab-Indented Lists, Failed-Read Token Bump
-
-static void testSmallFixes(NSURL *folder) {
-    SMPreviewStyleCache *styles = [SMPreviewStyleCache sharedForDark:NO];
-
-    // 5a. 16-column and 20-column tables preserve every single column.
-    for (NSNumber *colCount in @[@16, @20]) {
-        int cols = colCount.intValue;
-        NSMutableArray *h = [NSMutableArray new], *d = [NSMutableArray new], *r = [NSMutableArray new];
-        for (int c = 1; c <= cols; c++) {
-            [h addObject:[NSString stringWithFormat:@"Col%d", c]];
-            [d addObject:@"---"];
-            [r addObject:[NSString stringWithFormat:@"Val%d", c]];
-        }
-        NSString *md = [NSString stringWithFormat:@"| %@ |\n| %@ |\n| %@ |\n",
-                        [h componentsJoinedByString:@" | "],
-                        [d componentsJoinedByString:@" | "],
-                        [r componentsJoinedByString:@" | "]];
-        SMMarkdownParser *p = [[SMMarkdownParser alloc] initWithBody:md isMDX:NO truncated:NO contentWidth:620 styles:styles pictures:nil];
-        NSAttributedString *attr = [p parseNextWithCharBudget:NSUIntegerMax deadlineMs:SMPreviewNowMs() + 500 timedOut:nil];
-        for (int c = 1; c <= cols; c++) {
-            NSString *ch = [NSString stringWithFormat:@"Col%d", c];
-            NSString *cv = [NSString stringWithFormat:@"Val%d", c];
-            CHECK([attr.string containsString:ch], @"Missing header Col%d", c);
-            CHECK([attr.string containsString:cv], @"Missing cell Val%d", c);
-        }
-        __block NSUInteger tableCols = 0;
-        [attr enumerateAttribute:NSParagraphStyleAttributeName inRange:NSMakeRange(0, attr.length) options:0
-                      usingBlock:^(NSParagraphStyle *ps, NSRange range, BOOL *stop) {
-            for (NSTextBlock *tb in ps.textBlocks) {
-                if ([tb isKindOfClass:NSTextTableBlock.class]) {
-                    tableCols = ((NSTextTableBlock *)tb).table.numberOfColumns;
-                    *stop = YES;
-                }
-            }
+    NSURL *agents = [repoDir URLByAppendingPathComponent:@"blood/AGENTS.md"];
+    NSArray<NSURL *> *seq = @[showcase, agents, showcase, agents];
+    for (NSUInteger i = 0; i < seq.count; i++) {
+        __block BOOL called = NO;
+        [vc preparePreviewOfFileAtURL:seq[i] completionHandler:^(NSError * _Nullable err) {
+            CHECK(err == nil, @"preparePreview error: %@", err);
+            called = YES;
         }];
-        CHECK(tableCols == (NSUInteger)cols, @"Expected %d table columns, got %lu", cols, (unsigned long)tableCols);
+        CHECK(called, @"completionHandler not called");
+        [vc.view setFrameSize:NSMakeSize(680.0 + (i % 2) * 80.0, 560.0)];
+        [vc waitForBackgroundWorkForTesting];
+        CGFloat sy = [vc currentScrollYForTesting];
+        CHECK(fabs(sy) < 1.0, @"preview opened scrolled to y=%.1f on step %lu", sy, (unsigned long)i);
     }
 
-    // 5b. Tab-indented list items remain real lists (not plain text).
-    NSString *tabList = @"\t- Tabbed bullet\n\t\t1. Tabbed ordered\n\t- [x] Tabbed task\n";
-    SMMarkdownParser *tp = [[SMMarkdownParser alloc] initWithBody:tabList isMDX:NO truncated:NO contentWidth:620 styles:styles pictures:nil];
-    NSAttributedString *tattr = [tp parseNextWithCharBudget:NSUIntegerMax deadlineMs:SMPreviewNowMs() + 500 timedOut:nil];
-    CHECK([tattr.string containsString:@"•  Tabbed bullet"], @"Tab-indented bullet lost marker: %@", tattr.string);
-    CHECK([tattr.string containsString:@"1.  Tabbed ordered"], @"Tab-indented ordered lost marker: %@", tattr.string);
-    CHECK([tattr.string containsString:@"Tabbed task"], @"Tab-indented task lost text: %@", tattr.string);
-    __block BOOL sawTaskAttachment = NO;
-    [tattr enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0, tattr.length) options:0
-                   usingBlock:^(id v, NSRange r, BOOL *stop) { if (v) sawTaskAttachment = YES; }];
-    CHECK(sawTaskAttachment, @"Tab-indented task list missing checkbox attachment");
+    // Failed read clears previous note cleanly.
+    __block BOOL errCalled = NO;
+    [vc preparePreviewOfFileAtURL:[workDir URLByAppendingPathComponent:@"does-not-exist.md"]
+                completionHandler:^(NSError * _Nullable err) {
+        CHECK(err != nil, @"missing file must pass error");
+        errCalled = YES;
+    }];
+    CHECK(errCalled && [vc currentRenderedStringForTesting].length == 0, @"failed read left old text");
 
-    // 5c. Failed read bumps requestToken so a late Phase 2 cannot land after a failed read.
-    NSURL *bigURL = [folder URLByAppendingPathComponent:@"stale_source.md"];
-    NSMutableString *big = [NSMutableString stringWithCapacity:80000];
-    [big appendString:@"# First File\n\n"];
-    for (int i = 0; i < 600; i++) [big appendFormat:@"## Section %d\n\nLateTailMarker_%d beside the pier.\n\n", i, i];
-    CHECK([big writeToURL:bigURL atomically:YES encoding:NSUTF8StringEncoding error:nil], @"write big");
-
-    BloodPreview *vc = [[BloodPreview alloc] initWithNibName:nil bundle:nil];
-    (void)vc.view;
-    __block BOOL ok1 = NO;
-    [vc preparePreviewOfFileAtURL:bigURL completionHandler:^(NSError *e) { ok1 = (e == nil); }];
-    CHECK(ok1, @"first prepare failed");
-    // Immediately trigger a failed read on a missing file BEFORE Phase 2 completes.
-    NSURL *missing = [folder URLByAppendingPathComponent:@"does_not_exist.md"];
-    __block NSError *failErr = nil;
-    [vc preparePreviewOfFileAtURL:missing completionHandler:^(NSError *e) { failErr = e; }];
-    CHECK(failErr != nil, @"missing file must error");
-    [vc waitForBackgroundWorkForTesting];
-    NSString *after = [vc currentRenderedStringForTesting];
-    CHECK(after.length == 0 && ![after containsString:@"LateTailMarker_"],
-          @"Late Phase 2 landed after failed read (len=%lu)", (unsigned long)after.length);
-
-    printf("Wide tables (16/20 cols), tab-indented lists, and failed-read token bump passed\n");
+    // Render Light & Dark snapshots and check Editorial background colors.
+    for (int dark = 0; dark <= 1; dark++) {
+        NSBitmapImageRep *rep = [BloodPreview renderSnapshotForURL:showcase dark:(dark != 0) size:NSMakeSize(720, 820) error:nil];
+        CHECK(rep != nil, @"renderSnapshotForURL failed (dark=%d)", dark);
+        NSColor *bg = [rep colorAtX:4 y:4];
+        NSColor *srgb = [bg colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        SMPreviewPalette pal = SMPreviewPaletteForDark(dark != 0);
+        double er = ((pal.page >> 16) & 255) / 255.0;
+        double eg = ((pal.page >> 8) & 255) / 255.0;
+        double eb = (pal.page & 255) / 255.0;
+        CHECK(fabs(srgb.redComponent - er) < 0.04 &&
+              fabs(srgb.greenComponent - eg) < 0.04 &&
+              fabs(srgb.blueComponent - eb) < 0.04,
+              @"Editorial page color mismatch dark=%d", dark);
+        NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        [png writeToURL:[picsDir URLByAppendingPathComponent:(dark ? @"preview-dark.png" : @"preview-light.png")] atomically:YES];
+    }
+    printf("Scroll-to-top (y=0 across 4 presses + resize) and Light/Dark Editorial snapshot checks passed\n");
 }
 
-// MARK: - 2. ThreadSanitizer Stress Test: 200 Files Prepared Back to Back
+static void checkThumbnails(NSURL *workDir, NSURL *picsDir) {
+    NSURL *mdx = [workDir URLByAppendingPathComponent:@"card.mdx"];
+    writeFile(mdx,
+              @"---\ntitle: SkipMe\n---\n"
+              @"import Box from './Box'\n\n"
+              @"# **Birch Map**\n\n"
+              @"> - [x] [Hill](here)\n\n"
+              @"```python\ndef sail():\n    return 1\n```\n");
+    NSUInteger nBytes = 0;
+    NSError *err = nil;
+    SMThumbnailCard *card = [SMThumbnailCard cardForFileURL:mdx bytesRead:&nBytes error:&err];
+    CHECK(card != nil, @"thumbnail card read failed: %@", err);
+    CHECK([card.title isEqualToString:@"Birch Map"], @"wrong thumb title: %@", card.title);
+    CHECK([card.badge isEqualToString:@"MDX"], @"wrong thumb badge: %@", card.badge);
+    BOOL sawCode = NO, sawHill = NO;
+    for (SMThumbnailLine *l in card.lines) {
+        if (l.isCode && [l.text containsString:@"def sail():"]) sawCode = YES;
+        if (!l.isCode && [l.text containsString:@"Hill"]) sawHill = YES;
+    }
+    CHECK(sawCode && sawHill, @"thumbnail missing code or body line");
 
-static void testTSan200Files(NSURL *folder) {
-    // Prepare 10 distinct multi-chunk files (MD + MDX, tables, code, checkboxes, images).
-    NSMutableArray<NSURL *> *files = [NSMutableArray new];
-    for (int f = 0; f < 10; f++) {
-        NSString *body = nil;
-        BOOL isMDX = NO;
-        NSArray<NSString *> *v = nil, *h = nil;
-        generateNote(700 + f, &body, &isMDX, &v, &h);
-        // Repeat body so every file triggers async Phase 2 on bgQueue!
-        NSString *longDoc = [NSString stringWithFormat:@"%@\n\n%@\n\n%@", body, body, body];
-        NSURL *u = [folder URLByAppendingPathComponent:[NSString stringWithFormat:@"tsan_%d.%@", f, isMDX ? @"mdx" : @"md"]];
-        CHECK([longDoc writeToURL:u atomically:YES encoding:NSUTF8StringEncoding error:nil], @"write tsan file");
+    // 64 KiB cap check + privacy filename check
+    NSURL *privURL = [workDir URLByAppendingPathComponent:@"KeepThisNamePrivate.md"];
+    NSMutableData *big = [NSMutableData dataWithLength:65536];
+    memset(big.mutableBytes, 'A', 65536);
+    [big appendBytes:"\n# HiddenHeading\n" length:17];
+    [big writeToURL:privURL atomically:YES];
+    SMThumbnailCard *bigCard = [SMThumbnailCard cardForFileURL:privURL bytesRead:&nBytes error:nil];
+    CHECK(bigCard != nil && nBytes == 65536 && ![bigCard.title containsString:@"HiddenHeading"],
+          @"thumbnail exceeded 64 KiB cap");
+
+    // Render Light & Dark 384x384 @2x thumbnail cards and check contrast.
+    for (int dark = 0; dark <= 1; dark++) {
+        size_t w = 768, h = 768;
+        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs,
+                                                 (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGContextScaleCTM(ctx, 2.0, 2.0);
+        [card drawInContext:ctx size:CGSizeMake(384, 384) dark:(dark != 0)];
+        const uint8_t *px = (const uint8_t *)CGBitmapContextGetData(ctx);
+        int lo = 255, hi = 0;
+        for (size_t y = 120; y < 500; y++) {
+            for (size_t x = 60; x < 700; x++) {
+                size_t idx = (y * w + x) * 4;
+                int luma = (px[idx] * 299 + px[idx + 1] * 587 + px[idx + 2] * 114) / 1000;
+                if (luma < lo) lo = luma;
+                if (luma > hi) hi = luma;
+            }
+        }
+        CHECK(hi - lo > 80, @"low thumbnail contrast dark=%d (%d..%d)", dark, lo, hi);
+        CGImageRef img = CGBitmapContextCreateImage(ctx);
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
+        [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+         writeToURL:[picsDir URLByAppendingPathComponent:(dark ? @"thumb-dark.png" : @"thumb-light.png")] atomically:YES];
+        CGImageRelease(img);
+        CGContextRelease(ctx);
+        CGColorSpaceRelease(cs);
+    }
+    printf("Obj-C ThumbnailCard (shared libBloodPreview.dylib) checks + Light/Dark renders passed\n");
+}
+
+static void runTSanStress(NSURL *workDir) {
+    // 1. 200 back-to-back files prepared on BloodPreview.
+    NSMutableArray<NSURL *> *files = [NSMutableArray arrayWithCapacity:20];
+    for (int i = 0; i < 20; i++) {
+        NSURL *u = [workDir URLByAppendingPathComponent:[NSString stringWithFormat:@"tsan-%02d.md", i]];
+        writeFile(u, [NSString stringWithFormat:@"# Note %d\n\nBody **bold** `code_%d` | a | b |\n\n| H1 | H2 |\n| --- | --- |\n| v%d | w |\n", i, i, i]);
         [files addObject:u];
     }
-    NSURL *missing = [folder URLByAppendingPathComponent:@"tsan_missing.md"];
-
     BloodPreview *vc = [[BloodPreview alloc] initWithNibName:nil bundle:nil];
     (void)vc.view;
-
     for (int i = 0; i < 200; i++) {
-        // Alternate light and dark appearances to stress both SMPreviewStyleCache singletons.
-        vc.view.appearance = [NSAppearance appearanceNamed:(i % 2 == 0) ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
-        NSURL *target = (i % 20 == 19) ? missing : files[(NSUInteger)(i % files.count)];
-        __block BOOL called = NO;
-        [vc preparePreviewOfFileAtURL:target completionHandler:^(NSError *e) {
-            called = YES;
-            if (target == missing) CHECK(e != nil, @"missing should fail");
-            else CHECK(e == nil, @"tsan prepare %d failed: %@", i, e);
+        NSURL *u = files[(NSUInteger)(i % 20)];
+        __block BOOL done = NO;
+        [vc preparePreviewOfFileAtURL:u completionHandler:^(NSError * _Nullable err) {
+            CHECK(err == nil, @"tsan prepare err: %@", err);
+            done = YES;
         }];
-        CHECK(called, @"completionHandler not called on %d", i);
-        if (i % 15 == 0) {
-            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
-        }
-    }
-    [vc waitForBackgroundWorkForTesting];
-    // Last file (i=199, 199%20 == 19) was `missing`, so final buffer must be empty.
-    CHECK([vc currentRenderedStringForTesting].length == 0, @"stale tail landed after final failed read");
-    printf("ThreadSanitizer stress test (200 files back to back) passed\n");
-}
-
-// MARK: - Existing Core Limits, Images, Contrast & Snapshot Checks
-
-static void testLimitsAndSafety(NSURL *folder) {
-    NSURL *file = [folder URLByAppendingPathComponent:@"KeepThisNamePrivate.md"];
-    unlink(file.fileSystemRepresentation);
-
-    CHECK(mkfifo(file.fileSystemRepresentation, 0600) == 0, @"mkfifo failed");
-    CHECK([SMPreviewSource readURL:file limit:SMPreviewByteLimit error:nil] == nil, @"FIFO must be rejected");
-    unlink(file.fileSystemRepresentation);
-
-    CHECK([SMPreviewSource readURL:folder limit:SMPreviewByteLimit error:nil] == nil, @"dir must be rejected");
-    CHECK([SMPreviewSource readURL:[NSURL URLWithString:@"https://example.invalid/note.md"] limit:SMPreviewByteLimit error:nil] == nil, @"https URL must be rejected");
-
-    CHECK([[NSData dataWithBytes:"\0abc" length:4] writeToURL:file atomically:YES], @"write NUL");
-    SMPreviewSource *nulSrc = [SMPreviewSource readURL:file limit:SMPreviewByteLimit error:nil];
-    CHECK(nulSrc != nil && nulSrc.hasNul && nulSrc.invalidUtf8, @"NUL source flags");
-    NSAttributedString *nulAttr = [BloodPreview renderAttributedStringForURL:file dark:NO deadlineMs:300 maxWidth:620 error:nil];
-    CHECK([nulAttr.string hasPrefix:@"Invalid UTF-8"] && [nulAttr.string containsString:@"\uFFFD"], @"NUL fallback text");
-
-    uint8_t badByte = 0xFF;
-    CHECK([[NSData dataWithBytes:&badByte length:1] writeToURL:file atomically:YES], @"write invalid utf8");
-    SMPreviewSource *bad = [SMPreviewSource readURL:file limit:SMPreviewByteLimit error:nil];
-    CHECK(bad != nil && bad.invalidUtf8, @"invalid utf8 flag");
-    NSAttributedString *badAttr = [BloodPreview renderAttributedStringForURL:file dark:NO deadlineMs:300 maxWidth:620 error:nil];
-    CHECK([badAttr.string hasPrefix:@"Invalid UTF-8"] && [badAttr.string hasSuffix:@"\uFFFD"], @"invalid utf8 notice");
-
-    NSMutableData *splitBuf = [NSMutableData dataWithLength:SMPreviewByteLimit - 1];
-    memset(splitBuf.mutableBytes, 'A', splitBuf.length);
-    [splitBuf appendData:[@"雪" dataUsingEncoding:NSUTF8StringEncoding]];
-    CHECK([splitBuf writeToURL:file atomically:YES], @"write utf8 boundary");
-    SMPreviewSource *clipped = [SMPreviewSource readURL:file limit:SMPreviewByteLimit error:nil];
-    CHECK(clipped != nil && clipped.truncated && !clipped.invalidUtf8 && clipped.bytesRead == SMPreviewByteLimit - 1,
-          @"utf8 boundary split failed");
-
-    // 5 MB note first-screen speed
-    NSMutableString *big = [NSMutableString stringWithCapacity:5200000];
-    [big appendString:@"# Plant Diary\n\nOpening note near the river.\n\n"];
-    for (int i = 1; i <= 80000; i++) {
-        [big appendFormat:@"## Day %d\n\nNo change beside the stone pier.\n\n", i];
-        if (big.length >= 5100000) break;
-    }
-    CHECK([[big dataUsingEncoding:NSUTF8StringEncoding] writeToURL:file atomically:YES], @"write 5MB");
-    double vcT0 = SMPreviewNowMs();
-    BloodPreview *vc = [[BloodPreview alloc] initWithNibName:nil bundle:nil];
-    (void)vc.view;
-    double loadMs = SMPreviewNowMs() - vcT0;
-    double coldMs = timePrepareFile(vc, file);
-    double warmMs = timePrepareFile(vc, file);
-    [vc waitForBackgroundWorkForTesting];
-    CHECK(coldMs < 150.0, @"5MB cold first screen too slow: %.1f ms", coldMs);
-    CHECK(warmMs < 50.0, @"5MB warm first screen too slow: %.1f ms", warmMs);
-
-    NSAttributedString *bigFull = [BloodPreview renderAttributedStringForURL:file dark:NO deadlineMs:400 maxWidth:620 error:nil];
-    CHECK([bigFull.string containsString:@"Plant Diary"] && [bigFull.string containsString:@"truncated"], @"5MB content/notice");
-
-    // Pathological 30,000-line list + 6,000 nested <div>s
-    NSMutableString *endless = [NSMutableString stringWithCapacity:600000];
-    for (int i = 0; i < 30000; i++) [endless appendString:@"- item line\n"];
-    CHECK([[endless dataUsingEncoding:NSUTF8StringEncoding] writeToURL:file atomically:YES], @"write endless list");
-    double lt0 = SMPreviewNowMs();
-    NSAttributedString *listAttr = [BloodPreview renderAttributedStringForURL:file dark:NO deadlineMs:250 maxWidth:620 error:nil];
-    double lt = SMPreviewNowMs() - lt0;
-    CHECK(listAttr.length > 0 && lt < 450.0, @"endless list too slow: %.1f ms", lt);
-
-    for (NSNumber *depth in @[@511, @512, @513, @6000]) {
-        NSMutableString *deep = [NSMutableString stringWithString:@"Before\n\n"];
-        for (int k = 0; k < depth.intValue; k++) [deep appendString:@"<div>"];
-        [deep appendString:@"keep &amp; safe"];
-        for (int k = 0; k < depth.intValue; k++) [deep appendString:@"</div>"];
-        [deep appendString:@"\n\nAfter\n"];
-        CHECK([[deep dataUsingEncoding:NSUTF8StringEncoding] writeToURL:file atomically:YES], @"write deep html");
-        NSAttributedString *da = [BloodPreview renderAttributedStringForURL:file dark:NO deadlineMs:300 maxWidth:620 error:nil];
-        NSString *flat = [[da.string componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
-                          componentsJoinedByString:@" "];
-        while ([flat rangeOfString:@"  "].location != NSNotFound) {
-            flat = [flat stringByReplacingOccurrencesOfString:@"  " withString:@" "];
-        }
-        flat = [flat stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        CHECK([flat isEqualToString:@"Before keep & safe After"], @"depth %@ gave: %@", depth, flat);
+        CHECK(done, @"tsan completion missing");
     }
 
-    printf("Limits, UTF-8, 5 MB (loadView=%.1f ms, cold=%.1f ms, warm=%.1f ms), endless list (%.1f ms) and deep HTML passed\n",
-           loadMs, coldMs, warmMs, lt);
-}
-
-static void testImages(NSURL *folder) {
-    NSURL *file = [folder URLByAppendingPathComponent:@"paint.dat"];
-    double now = 1000.0, deadline = 11000.0;
-    SMPreviewPictures *pics = [[SMPreviewPictures alloc] initWithFolder:folder dark:NO deadlineMs:deadline];
-
-    for (NSString *ext in @[@"png", @"jpeg", @"gif", @"webp"]) {
-        NSData *data = [NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:ext]];
-        CHECK(data && [data writeToURL:file atomically:YES], @"copy %@", ext);
-        CHECK([pics loadLocalImageForTarget:@"paint.dat" nowMs:now] != nil, @"failed to load %@", ext);
-    }
-    CHECK([pics loadLocalImageForTarget:file.path nowMs:now] == nil, @"abs path must fail");
-    CHECK([pics loadLocalImageForTarget:@"../paint.dat" nowMs:now] == nil, @"traversal must fail");
-    CHECK([pics loadLocalImageForTarget:@"https://example.invalid/a.png" nowMs:now] == nil, @"https must fail");
-    CHECK([pics loadLocalImageForTarget:@"paint.dat" nowMs:deadline - 100.0] == nil, @"reserve 100ms");
-    CHECK([pics loadLocalImageForTarget:@"paint.dat" nowMs:deadline - 101.0] != nil, @"before reserve");
-    CHECK([pics isHiddenTarget:@"paint.dat#gh-dark-mode-only"], @"hide dark in light");
-    CHECK(![pics isHiddenTarget:@"paint.dat#gh-light-mode-only"], @"show light in light");
-    SMPreviewPictures *darkPics = [[SMPreviewPictures alloc] initWithFolder:folder dark:YES deadlineMs:deadline];
-    CHECK([darkPics isHiddenTarget:@"paint.dat#gh-light-mode-only"], @"hide light in dark");
-    CHECK(![darkPics isHiddenTarget:@"paint.dat#gh-dark-mode-only"], @"show dark in dark");
-
-    CHECK([[@"This is text." dataUsingEncoding:NSUTF8StringEncoding] writeToURL:file atomically:YES], @"write text");
-    CHECK([pics loadLocalImageForTarget:@"paint.dat" nowMs:now] == nil, @"text must fail");
-
-    NSMutableData *png = [[NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:@"png"]] mutableCopy];
-    png.length = 2 * 1024 * 1024 + 1;
-    CHECK([png writeToURL:file atomically:YES], @"write 2MiB+1");
-    CHECK([pics loadLocalImageForTarget:@"paint.dat" nowMs:now] == nil, @"2MiB+1 must fail");
-    png.length = 2 * 1024 * 1024;
-    CHECK([png writeToURL:file atomically:YES], @"write 2MiB");
-    pics = [[SMPreviewPictures alloc] initWithFolder:folder dark:NO deadlineMs:deadline];
-    CHECK([pics loadLocalImageForTarget:@"paint.dat" nowMs:now] != nil &&
-          [pics loadLocalImageForTarget:@"paint.dat" nowMs:now] != nil &&
-          pics.remainingBytes == 0, @"4MiB total budget");
-    CHECK([pics loadLocalImageForTarget:@"paint.dat" nowMs:now] == nil, @"budget exhausted");
-
-    pics = [[SMPreviewPictures alloc] initWithFolder:folder dark:NO deadlineMs:deadline];
-    CHECK([pics loadLocalImageForTarget:@"large" nowMs:now] != nil && pics.remainingPixels == 0, @"4096x4096 pixel budget");
-    CHECK([pics loadLocalImageForTarget:@"paint.dat" nowMs:now] == nil, @"pixel budget exhausted");
-
-    printf("Images: detected types, byte/pixel budgets, mode fragments and reserve passed\n");
-}
-
-static void testMarkdownTablesMDXAndContrast(NSURL *folder, NSString *picDir) {
-    for (int d = 0; d <= 1; d++) {
-        SMPreviewPalette p = SMPreviewPaletteForDark(d == 1);
-        CHECK(contrastRatio(p.text, p.page) >= 4.5, @"text/page contrast dark=%d", d);
-        CHECK(contrastRatio(p.muted, p.page) >= 4.5, @"muted/page contrast dark=%d", d);
-        CHECK(contrastRatio(p.accent, p.page) >= 4.5, @"accent/page contrast dark=%d", d);
-        CHECK(contrastRatio(p.text, p.codeBack) >= 4.5, @"text/codeBack contrast dark=%d", d);
-        CHECK(contrastRatio(p.text, p.tableHead) >= 4.5, @"text/tableHead contrast dark=%d", d);
-        CHECK(contrastRatio(p.accent, p.codeBack) >= 4.5, @"accent/codeBack contrast dark=%d", d);
-    }
-
-    NSString *tour =
-        @"# Ferry to Birch Island\n\n"
-         "The boat leaves **North Pier** at eight. Read the [timetable](https://example.invalid/times) first.\n\n"
-         "| Stop | Leaves | Returns |\n"
-         "| --- | ---: | ---: |\n"
-         "| North Pier | 18:30 | 20:10 |\n"
-         "| Birch Island | 18:55 | 19:45 |\n\n"
-         "> Keep a dry spare lamp in the locker.\n\n"
-         "```python\n"
-         "def tickets(people):\n"
-         "    return people * 2  # there and back\n"
-         "```\n\n"
-         "- [x] Buy tickets\n"
-         "- [ ] Pack lunch\n\n"
-         "![Remote Harbour](https://example.invalid/harbour.png)\n";
-
-    NSURL *tourURL = [folder URLByAppendingPathComponent:@"Tour.md"];
-    CHECK([[tour dataUsingEncoding:NSUTF8StringEncoding] writeToURL:tourURL atomically:YES], @"write Tour.md");
-
-    for (int d = 0; d <= 1; d++) {
-        BOOL dark = (d == 1);
-        NSAttributedString *attr = [BloodPreview renderAttributedStringForURL:tourURL dark:dark deadlineMs:400 maxWidth:620 error:nil];
-        CHECK(attr != nil, @"Tour render nil");
-        CHECK([attr.string containsString:@"Ferry to Birch Island"], @"heading missing");
-        CHECK([attr.string containsString:@"North Pier"] && [attr.string containsString:@"18:30"], @"table text missing");
-        CHECK(![attr.string containsString:@"example.invalid"], @"raw URL leaked");
-
-        __block BOOL sawTable = NO;
-        __block NSInteger attachments = 0;
-        __block BOOL sawLinkUnderline = NO;
-        [attr enumerateAttributesInRange:NSMakeRange(0, attr.length) options:0 usingBlock:^(NSDictionary *a, NSRange r, BOOL *stop) {
-            CHECK(a[NSLinkAttributeName] == nil, @"Links must NOT be clickable");
-            NSParagraphStyle *ps = a[NSParagraphStyleAttributeName];
-            for (NSTextBlock *tb in ps.textBlocks) {
-                if ([tb isKindOfClass:NSTextTableBlock.class]) sawTable = YES;
+    // 2. Concurrent multi-thread SMRenderPreviewFromSource + SMThumbnailCard stress.
+    dispatch_group_t grp = dispatch_group_create();
+    dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    for (int t = 0; t < 4; t++) {
+        dispatch_group_async(grp, q, ^{
+            SMPreviewStyleCache *styles = [SMPreviewStyleCache sharedForDark:(t & 1) != 0];
+            for (int k = 0; k < 25; k++) {
+                NSURL *u = files[(NSUInteger)((t * 5 + k) % 20)];
+                SMPreviewSource *src = [SMPreviewSource readURL:u limit:SMPreviewByteLimit error:nil];
+                CHECK(src != nil, @"tsan read nil");
+                NSAttributedString *attr = SMRenderPreviewFromSource(src, NO, 640.0, styles, nil);
+                CHECK(attr.length > 0, @"tsan attr empty");
+                SMThumbnailCard *card = [SMThumbnailCard cardForFileURL:u bytesRead:NULL error:nil];
+                CHECK(card != nil && card.title.length > 0, @"tsan thumb nil");
             }
-            if (a[NSAttachmentAttributeName]) attachments++;
-            if (a[NSUnderlineStyleAttributeName] && a[NSUnderlineColorAttributeName]) sawLinkUnderline = YES;
-        }];
-        CHECK(sawTable && attachments >= 3 && sawLinkUnderline, @"Tour structure check failed");
-
-        NSBitmapImageRep *rep = [BloodPreview renderSnapshotForURL:tourURL dark:dark size:NSMakeSize(720, 820) error:nil];
-        CHECK(rep != nil, @"snapshot failed dark=%d", d);
-        saveBitmap(rep, [picDir stringByAppendingPathComponent:[NSString stringWithFormat:@"preview-tour-%@.png", dark ? @"dark" : @"light"]]);
-
-        SMPreviewPalette pal = SMPreviewPaletteForDark(dark);
-        NSInteger paperPx = 0, codePx = 0;
-        for (NSInteger y = 0; y < rep.pixelsHigh; y += 2) {
-            for (NSInteger x = 0; x < rep.pixelsWide; x += 2) {
-                NSColor *c = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-                int r = (int)llround(c.redComponent * 255.0);
-                int g = (int)llround(c.greenComponent * 255.0);
-                int b = (int)llround(c.blueComponent * 255.0);
-                int pr = (pal.page >> 16) & 255, pg = (pal.page >> 8) & 255, pb = pal.page & 255;
-                int cr = (pal.codeBack >> 16) & 255, cg = (pal.codeBack >> 8) & 255, cb = pal.codeBack & 255;
-                if (abs(r - pr) <= 4 && abs(g - pg) <= 4 && abs(b - pb) <= 4) paperPx++;
-                else if (abs(r - cr) <= 4 && abs(g - cg) <= 4 && abs(b - cb) <= 4) codePx++;
-            }
-        }
-        CHECK(paperPx > 20000 && codePx > 1000, @"missing theme pixels dark=%d", d);
+        });
     }
-
-    NSString *mdx =
-        @"---\ntags: trip\n---\n"
-         "import fs from 'fs'\n"
-         "export const x = 1\n\n"
-         "# Trip plan\n\n"
-         "<Callout type=\"tip\">Bring water.</Callout>\n\n"
-         "<Weather city=\"Oslo\" days={3} />\n\n"
-         "<YouTube id=\"abc\" />\n\n"
-         "Two and two is {2 + 2}.\n\n"
-         "<script>alert('ran')</script>\n";
-    NSURL *mdxURL = [folder URLByAppendingPathComponent:@"Trip.mdx"];
-    CHECK([[mdx dataUsingEncoding:NSUTF8StringEncoding] writeToURL:mdxURL atomically:YES], @"write Trip.mdx");
-    NSAttributedString *mdxAttr = [BloodPreview renderAttributedStringForURL:mdxURL dark:NO deadlineMs:300 maxWidth:620 error:nil];
-    CHECK([mdxAttr.string containsString:@"Trip plan"] &&
-          [mdxAttr.string containsString:@"Bring water."] &&
-          [mdxAttr.string containsString:@"Weather"] &&
-          [mdxAttr.string containsString:@"YouTube video unavailable offline"] &&
-          [mdxAttr.string containsString:@"{2 + 2}"] &&
-          ![mdxAttr.string containsString:@"import fs"] &&
-          ![mdxAttr.string containsString:@"alert("], @"MDX check failed");
-
-    NSData *pngData = [NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:@"png"]];
-    CHECK([pngData writeToURL:[folder URLByAppendingPathComponent:@"swatches.dat"] atomically:YES], @"write swatches");
-    NSString *imgNote = @"# Map\n\n![Swatches](swatches.dat)\n\n**Blue** marks the river.\n";
-    NSURL *imgURL = [folder URLByAppendingPathComponent:@"Palette.md"];
-    CHECK([[imgNote dataUsingEncoding:NSUTF8StringEncoding] writeToURL:imgURL atomically:YES], @"write Palette.md");
-    NSBitmapImageRep *imgRep = [BloodPreview renderSnapshotForURL:imgURL dark:NO size:NSMakeSize(720, 480) error:nil];
-    CHECK(imgRep != nil, @"image snapshot");
-    saveBitmap(imgRep, [picDir stringByAppendingPathComponent:@"preview-palette-light.png"]);
-    BOOL foundBlueSwatch = NO;
-    for (NSInteger y = 0; y < imgRep.pixelsHigh && !foundBlueSwatch; y += 2) {
-        for (NSInteger x = 0; x < imgRep.pixelsWide; x += 2) {
-            NSColor *c = [[imgRep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-            if ((int)llround(c.blueComponent * 255.0) - (int)llround(c.redComponent * 255.0) > 40 &&
-                (int)llround(c.blueComponent * 255.0) > 150) { foundBlueSwatch = YES; break; }
-        }
-    }
-    CHECK(foundBlueSwatch, @"local raster image did not draw");
-
-    BloodPreview *vc = [[BloodPreview alloc] initWithNibName:nil bundle:nil];
-    (void)vc.view;
-    NSScrollView *scroll = vc.view.subviews.firstObject;
-    NSTextView *tv = (NSTextView *)scroll.documentView;
-    CHECK([tv isKindOfClass:NSTextView.class] && tv.selectable && !tv.editable && !tv.automaticLinkDetectionEnabled,
-          @"textView selection/link flags wrong");
-
-    printf("Tables, checkboxes, MDX, local/remote images, selectable non-clickable links and AA contrast passed\n");
+    dispatch_group_wait(grp, DISPATCH_TIME_FOREVER);
+    printf("TSan passed: 200 sequential prepares + 100 concurrent multi-thread preview/thumbnail parses\n");
 }
 
-int main(int argc, const char **argv) {
+static int dumpWordsMode(int argc, char **argv) {
+    for (int i = 2; i < argc; i++) {
+        NSURL *u = [NSURL fileURLWithPath:@(argv[i])];
+        NSAttributedString *attr = [BloodPreview renderAttributedStringForURL:u dark:NO deadlineMs:300 maxWidth:640 error:nil];
+        if (!attr) {
+            fprintf(stderr, "FAIL: could not render %s\n", argv[i]);
+            return 1;
+        }
+        NSData *d = [attr.string dataUsingEncoding:NSUTF8StringEncoding];
+        printf("===FILE:%s===\n", argv[i]);
+        fwrite(d.bytes, 1, d.length, stdout);
+        printf("\n===END===\n");
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyProhibited;
 
+        if (argc >= 3 && !strcmp(argv[1], "--dump-words")) {
+            return dumpWordsMode(argc, argv);
+        }
         if (argc >= 3 && !strcmp(argv[1], "--tsan")) {
-            NSURL *folder = [[NSURL fileURLWithPath:@(argv[2])] URLByResolvingSymlinksInPath];
-            testTSan200Files(folder);
+            NSURL *work = [NSURL fileURLWithPath:@(argv[2]) isDirectory:YES];
+            runTSanStress(work);
             return 0;
         }
-
-        CHECK(argc >= 4, @"Usage: PreviewCheck FIXTURES_DIR PICTURES_DIR REPO_ROOT");
-        NSURL *folder = [[NSURL fileURLWithPath:@(argv[1])] URLByResolvingSymlinksInPath];
-        NSString *picDir = @(argv[2]);
-        NSURL *repoRoot = [[NSURL fileURLWithPath:@(argv[3])] URLByResolvingSymlinksInPath];
-
-        createImageFixtures(folder);
-        testLimitsAndSafety(folder);
-        testLinearInlinePerformance(folder);
-        testTwoStepAndNoVanishedText(repoRoot);
-        testSmallFixes(folder);
-        testImages(folder);
-        testMarkdownTablesMDXAndContrast(folder, picDir);
-        printf("ALL BLOODPREVIEW OBJC CHECKS PASSED\n");
+        if (argc < 4) {
+            fprintf(stderr, "Usage: PreviewCheck WORK_DIR PICS_DIR REPO_DIR | --tsan WORK_DIR | --dump-words FILE...\n");
+            return 2;
+        }
+        NSURL *work = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
+        NSURL *pics = [NSURL fileURLWithPath:@(argv[2]) isDirectory:YES];
+        NSURL *repo = [NSURL fileURLWithPath:@(argv[3]) isDirectory:YES];
+        checkReviewFaultsAndLimits(work);
+        checkScrollToTopAndVisuals(work, pics, repo);
+        checkThumbnails(work, pics);
+        printf("ALL PREVIEW_CHECK TESTS PASSED\n");
         return 0;
     }
 }

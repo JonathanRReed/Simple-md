@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Opening an existing note must keep its unsaved text and its editor.
     routes=[(folder,"context-target open sibling.md"),(folder,"at Here\nclick"),(folder,"context-target tab sibling.md"),
             (folder,"menu 35\ntype sibling\nkey 13 0"),(folder,"menu 37\npicker-row sibling.md\nclick"),
-            (folder,"menu 194\nfolder-choice sibling.md\nclick"),(alias,"at Here\nclick")]
+            (folder,"menu 194\nat-button Files\nclick\nfolder-choice sibling.md\nclick"),(alias,"at Here\nclick")]
     for i,(opened,action) in enumerate(routes):
         profile=root/f"route-{i}"
         profile.mkdir()

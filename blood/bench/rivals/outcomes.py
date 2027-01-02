@@ -1,5 +1,6 @@
 """Outcomes shared by the local collector, receipt checks and tables."""
 
+import math
 from lib import VIEWS
 
 # Native recorder and process census failures. Input, safety gates and app
@@ -30,11 +31,34 @@ def key(row):
     return row['round'], row['kind'], row['app'], row['mode']
 
 
+def finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def positive_number(value):
+    return finite_number(value) and value > 0
+
+
+def valid_3s(row):
+    if not positive_number(row.get('memory_3s_mb')):
+        return False
+    at, window = row.get('memory_3s_ms'), row.get('window_ms')
+    return finite_number(at) and finite_number(window) and 2999 <= at - window <= 3300
+
+
+def recorded_3s(row):
+    """A late reading leaves that app without a three-second result. It does not void the set."""
+    at, window = row.get('memory_3s_ms'), row.get('window_ms')
+    return finite_number(at) and finite_number(window) and (valid_3s(row) or at - window > 3300)
+
+
 def measured(row):
     mode = row['mode']
     if mode == 'scroll':
         return moved(row) and all(k in row for k in ('still_share','standstill_ms','empty_share'))
-    field = {'word':'word_ms','memory':'memory_mb','typing':'letters'}.get(mode)
+    if mode == 'memory':
+        return positive_number(row.get('memory_mb'))
+    field = {'word':'word_ms','typing':'letters'}.get(mode)
     return field and row.get(field) is not None
 
 
@@ -82,9 +106,11 @@ def reason(data,kind,mode,app):
     return describe(end)
 
 
-def validate_cells(data, cells):
+def validate_cells(data, cells, *, require_3s=None):
     """Replay endings against the raw attempts, then require each surviving round."""
     rows = data['runs']
+    need_3s = (bool(require_3s) or bool(data.get('both_memory'))
+               or (data.get('part') != 'diary' and 'compare' in data.get('apps', {})))
     stops = [e for batch in data.get('stopped_rounds',[]) for r in batch
              if (e:=ending(r)) and e['safety']]
     ends = []
@@ -112,6 +138,11 @@ def validate_cells(data, cells):
             ends.append(end)
         elif m=='scroll' and not moved(row):
             raise ValueError(f'No scrolling distance for {a}')
+        elif m=='memory':
+            if 'memory_mb' in row and not positive_number(row['memory_mb']):
+                raise ValueError(f'Invalid memory reading for {a}')
+            if (need_3s or 'memory_3s_mb' in row or 'memory_3s_ms' in row) and not recorded_3s(row):
+                raise ValueError(f'Invalid or missing 3 s memory reading for {a}')
     if retries or sorted(ends+stops,key=key)!=sorted(data.get('endings',[]),key=key):
         raise ValueError('Missing or inconsistent launch evidence')
     for (k,m,a),last in cells.items():

@@ -150,7 +150,8 @@ def rehearse(root):
             checks = row.get('memory_checks', [])
             require(checks and all(c['read_ms'] <= c['check_ms'] for c in checks), label+' readiness after memory')
             require(row.get('memory_anchor_ms') == row.get('window_ms') and
-                    2999 <= row['memory_3s_ms']-row['window_ms'] <= 3300, label+' memory timing')
+                    2999 <= row['memory_3s_ms']-row['window_ms'] <= 3300 and
+                    isinstance(row.get('memory_3s_mb'), (int, float)) and row['memory_3s_mb'] > 0, label+' memory timing')
             if kind == 'chrome':
                 require(len(checks)>1 and not any(c['readable'] for c in checks)
                         and 'memory_mb' not in row, label+' accepted a blank note')

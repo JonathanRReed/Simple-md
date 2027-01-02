@@ -72,8 +72,9 @@ int main(int argc,const char **argv) {
         [bar showName:@(argv[8])];
         [bar place:width];
         assert(!root.window && !bar.window && !NSApp.windows.count);
-        assert(NSMidX(bar.filename.frame)==width/2 && NSMaxX(bar.filename.frame)+24<=NSMinX(bar.frame));
-        assert(NSMaxX(bar.folder.frame)+24<=NSMinX(bar.filename.frame));
+        CGFloat leftBound=NSMaxX(bar.folder.frame)+24, rightBound=NSMinX(bar.frame)-24;
+        assert(NSMinX(bar.filename.frame)>=leftBound && NSMaxX(bar.filename.frame)<=rightBound);
+        assert(fabs(NSMidX(bar.filename.frame)-width/2)<=0.5 || fabs(NSMidX(bar.filename.frame)-(leftBound+rightBound)/2)<=0.5);
         root.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
         NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:width*2
             pixelsHigh:height*2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
