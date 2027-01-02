@@ -3,7 +3,7 @@ name: SimpleMD Blood CI
 on:
   push:
     branches: [blood]
-    paths-ignore: [blood/bench/rivals/RUN, blood/bench/rivals/APART, blood/bench/rivals/REHEARSAL, blood/bench/rivals/EYE, 'blood/packaging/signed/**', 'blood/packaging/claims/**']
+    paths-ignore: [blood/bench/rivals/RUN, blood/bench/rivals/APART, blood/bench/rivals/REHEARSAL, blood/bench/rivals/EYE, 'blood/packaging/signed/**', 'blood/packaging/claims/**', 'blood/packaging/preview_bench/**', .github/workflows/blood-preview-bench.yml]
   workflow_dispatch:
     inputs:
       check_upgrade:
