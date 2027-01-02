@@ -94,14 +94,16 @@ jobs:
           } 2>&1 | tee "$OUT/logs/rehearsal.log"
 
           t0=$(date +%s)
-          "$WORK/video/reel/record" --out "$BATCH" 2>&1 | tee -a "$OUT/logs/rehearsal.log"
-          rec_rc=${PIPESTATUS[0]}
+          "$WORK/video/reel/record" --out "$BATCH" > "$OUT/logs/record.log" 2>&1
+          rec_rc=$?
           t1=$(date +%s)
+          cat "$OUT/logs/record.log" | tee -a "$OUT/logs/rehearsal.log"
           echo "Record finished in $((t1 - t0))s (exit $rec_rc)" | tee -a "$OUT/logs/rehearsal.log"
 
           echo "=== Cut ===" | tee -a "$OUT/logs/rehearsal.log"
-          "$WORK/video/reel/cut" --no-captions "$BATCH" "$OUT/clips" 2>&1 | tee -a "$OUT/logs/rehearsal.log"
-          cut_rc=${PIPESTATUS[0]}
+          "$WORK/video/reel/cut" --no-captions "$BATCH" "$OUT/clips" > "$OUT/logs/cut.log" 2>&1
+          cut_rc=$?
+          cat "$OUT/logs/cut.log" | tee -a "$OUT/logs/rehearsal.log"
           echo "Cut exit $cut_rc" | tee -a "$OUT/logs/rehearsal.log"
 
           echo "=== Inspect outputs ===" | tee -a "$OUT/logs/rehearsal.log"
@@ -128,7 +130,7 @@ jobs:
             info=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate:format=duration -of csv=p=0 "$mp4" | tr '\n' ' ')
             echo "  $base: $info" | tee -a "$OUT/logs/rehearsal.log"
             if [[ "$base" == clip-* ]]; then
-              ffmpeg -v error -i "$mp4" -vf "fps=0.5,scale=960:-1" "$OUT/stills/${base}-%02d.jpg" || true
+              ffmpeg -v error -i "$mp4" -vf "fps=2,scale=960:-1" "$OUT/stills/${base}-%03d.jpg" || true
             fi
           done
 
