@@ -1437,44 +1437,102 @@ def full():
     run(*(["hdiutil", "detach", "-force", room] if mac else ["sudo", "umount", room]), check=False)
 
 
-def focus():
-    """Settings has to open in front of the notes. Ten tries each: one window, two windows, and a note that came back after a crash."""
+def again(*args):
+    """The system needs a moment after a kill before it starts the app again."""
+    for _ in range(6):
+        try:
+            return run("open", "-a", APP, *args)
+        except RuntimeError as error:
+            print("open again:", str(error)[:120])
+            time.sleep(1.5)
+    raise RuntimeError("the app doesn't start")
+
+
+def shown_first(listed):
+    return [x.strip() for x in listed.split("|")[0].split(";") if x.strip().startswith("shown")][0].split('"')[1]
+
+
+def keyboard(listed):
+    return listed.split('AXFocusedWindow "')[1].split('"')[0]
+
+
+def left_over(turn):
+    """A note whose unsaved words come back at the next start."""
+    left = put(f"Left {turn}.md", "# Left\n\nA quiet line.\n")
+    again(left)
+    see("quiet line", 15)
+    keys("cmd", "alt", "3")
+    time.sleep(.6)
+    write("Unsaved words")
+    time.sleep(1.2)
+    kill()
+    return left
+
+
+def fronts():
+    """After a crash a note gets opened, not the app. Two windows come: which one is in front, and which one has the keyboard?"""
     if not mac:
         return
     config("autosave = false\n")
-    in_front = lambda w: [x for x in w.split(";") if x.strip().startswith("shown")][0].endswith('"Settings"')
+    good = []
+    for turn in range(14):
+        left = left_over(turn)
+        tour = put(f"Opened {turn}.md", "# Opened\n\nNorth Pier\n")
+        again(tour)
+        time.sleep(4)
+        listed = windows()
+        same = shown_first(listed) == keyboard(listed)
+        good.append(same)
+        if not same:
+            look(f"behind-{turn}")
+        keys("cmd", "alt", "3")
+        time.sleep(.6)
+        write("zqk")
+        time.sleep(.8)
+        after = windows()
+        name = [x.split('"')[1] for x in listed.split(";") if '"Left' in x]
+        raised = run(os.environ["HAND"], "raise", name[0]) if name else "no window"
+        time.sleep(1)
+        text = whole()
+        keys("cmd", "s")
+        note(f"try {turn}: the unsaved words are in their window", "Unsaved words" in text, same=same, raised=raised, listed=listed, after_typing=after, text=text[:80])
+        kill()
+        shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+    note("the front window has the keyboard after a crash and opening a note", all(good), good=sum(good), of=len(good))
+    config("")
+
+
+def settings_front():
+    """Settings has to open in front of the notes."""
+    if not mac:
+        return
+    config("autosave = false\n")
     tally = {}
-    for turn in range(10):
+    for turn in range(7):
         for kind in ("one window", "two windows", "a note that came back"):
-            tour = put(f"Opened {kind} {turn}.md", "# Opened\n\nNorth Pier\n")
+            tour = put(f"Opened {turn}.md", "# Opened\n\nNorth Pier\n")
             if kind == "a note that came back":
-                left = put(f"Left {turn}.md", "# Left\n\nA quiet line.\n")
-                run("open", "-a", APP, left)
-                time.sleep(2)
-                keys("cmd", "alt", "3")
-                time.sleep(.5)
-                write("Unsaved words")
-                time.sleep(1.2)
-                kill()
-            run("open", "-a", APP, tour)
-            time.sleep(2)
+                left_over(turn)
+            again(tour)
+            time.sleep(3)
             if kind == "two windows":
                 keys("cmd", "shift", "p")
                 time.sleep(.6)
                 write("New Window")
                 time.sleep(.5)
                 keys("Return")
-                time.sleep(1.2)
+                time.sleep(1.5)
+            before_it = windows()
             keys("cmd", ",")
-            time.sleep(1.5)
-            shown = windows()
-            good = in_front(shown)
+            time.sleep(2)
+            listed = windows()
+            good = shown_first(listed) == "Settings"
             tally.setdefault(kind, []).append(good)
             if not good:
                 look(f"settings-behind-{turn}")
                 keys("cmd", ",")
-                time.sleep(1.2)
-                note(f"Settings opened behind with {kind}, and the same keys again bring it forward", in_front(windows()), turn=turn, windows=shown)
+                time.sleep(1.5)
+                note(f"Settings opened behind with {kind}, and the same keys again bring it forward", shown_first(windows()) == "Settings", turn=turn, before=before_it, windows=listed)
             kill()
             shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
     for kind, tries in tally.items():
@@ -1513,13 +1571,14 @@ CASES = [("install", install), ("first", first), ("typing", typing), ("writing",
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
          ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced),
-         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("focus", focus), ("button", button),
+         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("fronts", fronts), ("settings-front", settings_front), ("button", button),
          ("settings-remove", settings_remove)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
              dialogs="install dialogs", replace="install replaced",
-             rest="install picked full focus button settings-remove")
+             rest="install picked full button settings-remove",
+             fronts="install first fronts", settings="install first settings-front")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue

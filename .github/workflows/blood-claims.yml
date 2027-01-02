@@ -18,12 +18,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [Mac, Windows, Linux]
-        part: [rest]
+        system: [Mac]
+        part: [fronts, settings]
+        turn: [1, 2]
         include:
           - {system: Mac, runner: macos-26, artifact: signed-mac-image, run: 53257528598, old: SimpleMD-0.5.0-mac-arm64.dmg}
-          - {system: Windows, runner: windows-latest, artifact: simplemd-blood-windows-x64, run: 53256663115, old: SimpleMD-0.5.0-win-x64.exe}
-          - {system: Linux, runner: ubuntu-24.04, artifact: simplemd-blood-linux-x86_64, run: 53256663115, old: ''}
     defaults:
       run:
         shell: bash
@@ -78,6 +77,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: walk-${{ matrix.system }}-${{ matrix.part }}
+          name: walk-${{ matrix.system }}-${{ matrix.part }}-${{ matrix.turn }}
           path: pictures
           retention-days: 14

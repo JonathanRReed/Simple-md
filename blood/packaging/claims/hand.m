@@ -1,4 +1,4 @@
-// hand size | click X Y | key CODE,MODS... | handler FILE | choose APP FILE | windows: the mouse, the screen and the default app on GitHub's Mac. Used by walk.py only.
+// hand size | click X Y | key CODE,MODS... | handler FILE | choose APP FILE | windows | raise TITLE: the mouse, the screen and the default app on GitHub's Mac. Used by walk.py only.
 #import <Cocoa/Cocoa.h>
 int main(int n, char **v) { @autoreleasepool {
     if (!getenv("GITHUB_ACTIONS")) return 1;
@@ -18,6 +18,22 @@ int main(int n, char **v) { @autoreleasepool {
                 dispatch_semaphore_signal(done);
             }];
         dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
+    } else if ([what isEqual:@"raise"]) {
+        // raise TITLE: brings the app's window with this title forward, as a click on it does.
+        AXUIElementRef app = AXUIElementCreateApplication(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
+        CFTypeRef list = NULL;
+        AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &list);
+        int raised = 0;
+        for (id w in (__bridge NSArray *)list) {
+            CFTypeRef title = NULL;
+            AXUIElementCopyAttributeValue((__bridge AXUIElementRef)w, kAXTitleAttribute, &title);
+            if (!title || ![(__bridge NSString *)title isEqual:@(v[2])]) continue;
+            AXUIElementSetAttributeValue((__bridge AXUIElementRef)w, kAXMainAttribute, kCFBooleanTrue);
+            AXUIElementPerformAction((__bridge AXUIElementRef)w, kAXRaiseAction);
+            raised = 1;
+            break;
+        }
+        printf("%s\n", raised ? "raised" : "not there");
     } else if ([what isEqual:@"windows"]) {
         // The app's windows from front to back, and which one has the keyboard.
         for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID))) {
