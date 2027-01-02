@@ -449,18 +449,15 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
         bar.count = count;
         bar.selected = selected;
         bar.paper = tabColor(back);
+        w.backgroundColor = bar.paper;
         bar.accent = tabColor(sidebar>>8);
         bar.ink = tabColor(ink);
         bar.hidden = count<2 || titleStrip(w).hidden;
         bar.highContrast=!!(sidebar&2);
         if (count<2 || (sidebar&1)) [bar removeFromSuperview];
         else if (!bar.superview) {
-            NSView *parent = titleStrip(w) ?: w.contentView;
-            CGFloat inset = NSMaxX([parent convertRect:[w standardWindowButton:NSWindowZoomButton].bounds
-                                                  fromView:[w standardWindowButton:NSWindowZoomButton]]) + 12;
-            bar.frame = NSMakeRect(inset,round((NSHeight(parent.bounds)-28)/2),MAX(1,NSWidth(parent.bounds)-inset-27),28);
-            bar.autoresizingMask = NSViewWidthSizable|NSViewMinYMargin;
-            [parent addSubview:bar positioned:NSWindowAbove relativeTo:nil];
+            bar.autoresizingMask = NSViewWidthSizable | (w.contentView.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin);
+            [w.contentView addSubview:bar];
         }
     }
 }

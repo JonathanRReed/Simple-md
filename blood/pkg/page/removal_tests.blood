@@ -200,3 +200,44 @@ test "shown removals never move the end caret past deleted words or anchor to a 
         assert p.display_motion(0,"gj",1) is .None
     }
 }
+
+test "change sizes share a target and its padding yields to neighboring links and text" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let now="See [pier](pier.md) today."
+        let doc=text.Document.open(std.bytes.of_str(now),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(now,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.removals=[Removal { at:now.find("pier")?,text:"old ",inline:"old " }]
+        p.marks=[Match { from:0,to:3 }]
+        p.word_marks=p.marks.clone()
+        while !p.settle(tree,doc.text()) {}
+        let pic=Picture.new()
+        for i in 0..3u32 {
+            p.theme.changes=ChangeStyle { size:i,added:0x225544,removed:0xd41559 }
+            let v=p.visible_removals()[0]
+            assert v.hit.w>=28.0 && v.hit.h>=28.0
+            assert v.mark.w==3.5+i.to_f32()*3.0 && v.mark.h==v.mark.w
+            let x=v.mark.x+v.mark.w*0.5
+            let y=v.mark.y-5.0
+            assert v.hit.holds(x+10.0,y) && v.hit.holds(x-10.0,y)
+            assert p.under(x+10.0,y) is .Link { .. }
+            assert p.under(x-10.0,y) is .Text
+            assert !p.removal_hit(v.mark,x+10.0,y) && !p.removal_hit(v.mark,x-10.0,y)
+            assert p.removal_hit(v.mark,x,v.mark.y+1.0)
+            p.paint(mut pic)
+            assert (for q in pic.quads { if q.fill==solid(0x225544,255) && q.at.w==3.0+i.to_f32() { break true } } else { false })
+            assert (for q in pic.over { if q.fill==solid(0x225544,210) && q.at.h==1.5+i.to_f32()*0.75 { break true } } else { false })
+            assert (for q in pic.over { if q.fill>>8==0xd41559 && q.at.w==v.mark.w { break true } } else { false })
+        }
+        p.theme.changes.visible=false
+        p.paint(mut pic)
+        assert p.visible_removals().is_empty() && pic.over.is_empty()
+        for q in pic.quads { assert q.fill>>8!=0x225544 }
+        assert p.marks.len()==1 && p.removals.len()==1 && p.word_marks.len()==1
+    }
+}

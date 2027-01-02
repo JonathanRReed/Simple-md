@@ -129,7 +129,7 @@ test "double click starts at heading marker and Live uses the original footnote 
     }
 }
 
-test "revealing punctuation preserves the reader caret when the row fits" {
+test "revealing punctuation keeps the row in the column and the caret on the source byte" {
     let state = std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { Even(state) } {
@@ -145,11 +145,12 @@ test "revealing punctuation preserves the reader caret when the row fits" {
         let row=p.blocks[0].laid.rows[0]
         let first=raw.find("this")?
         for at in first..first+4 {
-            let offset=p.blocks[0].laid.shown.place_of(at)
-            let expected=p.left+row.x+Shaper.caret(row.text,row.line,offset-row.origin)
             let live=p.focus(tree,doc.text(),at)
             defer live.close()
-            assert live.id!=0 && std.f32.abs(live.caret-expected)<0.01
+            assert live.id!=0 && std.f32.abs(live.x-p.left-row.x)<0.01
+            let expected=p.left+row.x+Shaper.caret(live.id,live.line,live.shown.place_of(at))
+            assert std.f32.abs(live.caret-expected)<0.01
+            assert live.hit(live.caret,live.y+live.height*0.5)==.Some(at)
         }
     }
 }

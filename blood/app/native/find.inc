@@ -259,8 +259,8 @@ void sm_search(uint64_t host, uint32_t open) {
                 [bar addSubview:b];
             }
             NSView *parent = w.contentView;
-            bar.frame = NSMakeRect(0,parent.isFlipped ? sm_top(host) : parent.bounds.size.height-sm_top(host)-64,
-                                   parent.bounds.size.width,64);
+            NSRect page=blood_ui_editor_view(host).frame;
+            bar.frame = NSMakeRect(NSMinX(page),parent.isFlipped ? NSMinY(page) : NSMaxY(page)-64,NSWidth(page),64);
             bar.autoresizingMask = NSViewWidthSizable | (parent.isFlipped?NSViewMaxYMargin:NSViewMinYMargin);
             [parent addSubview:bar];
             objc_setAssociatedObject(w,&FindKey,bar,OBJC_ASSOCIATION_RETAIN_NONATOMIC);

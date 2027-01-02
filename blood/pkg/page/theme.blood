@@ -1,7 +1,24 @@
 /// The reader uses the sizes and colors of the old app.
 namespace page
 
+// A color outside RGB means that the current palette chooses the ink.
+pub const THEME_MARK:u32=0x1000000
+
+@derive(Copy, Eq)
+pub struct ChangeStyle {
+    pub visible:bool=true
+    pub size:u32=1
+    pub added:u32=THEME_MARK
+    pub removed:u32=THEME_MARK
+}
+
+pub fn ChangeStyle.bar(s:ChangeStyle) -> f32 { 3.0+s.size.to_f32() }
+pub fn ChangeStyle.line(s:ChangeStyle) -> f32 { 1.5+s.size.to_f32()*0.75 }
+pub fn ChangeStyle.dot(s:ChangeStyle) -> f32 { 3.5+s.size.to_f32()*3.0 }
+pub fn ChangeStyle.target(s:ChangeStyle) -> f32 { 28.0+s.size.to_f32()*3.0 }
+
 pub struct Theme {
+    pub changes:ChangeStyle=ChangeStyle {}
     pub family: u32 = 0
     pub github: bool = false
     pub reading_face: u32 = 0
@@ -24,6 +41,13 @@ pub struct Theme {
     pub link: u32
     pub custom_accent: Option<u32> = .None
     pub accent: u32 = 0
+    pub frame: u32 = 0
+    pub sidebar: u32 = 0
+    pub added: u32 = 0
+    pub removed: u32 = 0
+    pub diagram_line: u32 = 0
+    pub diagram_fill: u32 = 0
+    pub diagram_text: u32 = 0
     pub rule: u32
     pub code_back: u32
     pub table_back: u32
@@ -97,11 +121,14 @@ pub fn Theme.styled(dark: bool, zoom: f32, a: Appearance) -> Theme needs { Shape
     colors.family=family
     colors.dark=dark
     let accent=colors.resolve_accent(a.system_accent)
+    let frame=if dark { mix(0,colors.back,28) } else { mix(colors.ink,colors.back,9) }
     let zero = Shaper.font(READING, size, 400, 0).zero
     let code_zero = Shaper.font("mono", code_size, 400, CODE_FONT).zero
     Theme {
         dark, zoom, github, family, reading_size: px
-        accent,select:mix(accent,colors.back,12)
+        frame,sidebar:frame,accent,select:mix(accent,colors.back,12)
+        added:default_added(family,dark),removed:default_removed(family,dark)
+        diagram_line:colors.muted,diagram_fill:colors.code_back,diagram_text:colors.ink
         link:if family==0 { colors.ink } else { colors.link }
         size, line: size * if github { 1.5 } else { 1.68 }
         code_size, code_line: code_size * 1.55
@@ -149,7 +176,11 @@ pub fn solid(rgb: u32, alpha: u32) -> u32 { (rgb << 8) | alpha }
 /// Muted red for deleted text, calibrated for >= 4.5:1 WCAG AA contrast
 /// against `back`, `code_back`, and `table_back` in all eight palettes.
 pub fn Theme.deleted_ink(t: Theme) -> u32 {
-    match t.family * 2 + if t.dark { 1u32 } else { 0u32 } {
+    if t.changes.removed==THEME_MARK { t.removed } else { t.changes.removed }
+}
+
+fn default_removed(family:u32,dark:bool) -> u32 {
+    match family * 2 + if dark { 1u32 } else { 0u32 } {
         0 => 0x9b3a3a
         1 => 0xe48b84
         2 => 0xa63238
@@ -231,7 +262,20 @@ priv fn brightness(rgb:u32) -> f64 {
 pub fn Theme.resolve_accent(t:Theme,system:u32) -> u32 {
     let ink=t.custom_accent ?? system
     let least=if t.family==3 { 7.0f64 } else { 4.5 }
-    let paper=brightness(t.back)
+    readable_ink(ink,t.back,least)
+}
+
+// Resolve overrides once per settings change. Keep the configured RGB intact
+// so the same preference can be applied again when the paper changes.
+pub fn Theme.mark_style(t:Theme, style:ChangeStyle) -> ChangeStyle {
+    let result=style
+    if style.added!=THEME_MARK { result.added=readable_ink(style.added,t.back,4.5) }
+    if style.removed!=THEME_MARK { result.removed=readable_ink(style.removed,t.back,4.5) }
+    result
+}
+
+priv fn readable_ink(ink:u32,back:u32,least:f64) -> u32 {
+    let paper=brightness(back)
     let value=brightness(ink)
     if value>=least*paper || paper>=least*value { return ink }
     let end=if paper<0.23 { 0xffffffu32 } else { 0u32 }
@@ -250,11 +294,15 @@ pub fn Theme.underline_ink(t:Theme) -> u32 {
 }
 
 pub fn Theme.added_ink(t:Theme) -> u32 {
-    match t.family {
-        1 => if t.dark { 0x74cd92 } else { 0x226b3c }
-        2 => if t.dark { 0x84c8a0 } else { 0x306344 }
-        3 => if t.dark { 0x93efaa } else { 0x00551b }
-        _ => if t.dark { 0x92c89c } else { 0x366544 }
+    if t.changes.added==THEME_MARK { t.added } else { t.changes.added }
+}
+
+fn default_added(family:u32,dark:bool) -> u32 {
+    match family {
+        1 => if dark { 0x74cd92 } else { 0x226b3c }
+        2 => if dark { 0x84c8a0 } else { 0x306344 }
+        3 => if dark { 0x93efaa } else { 0x00551b }
+        _ => if dark { 0x92c89c } else { 0x366544 }
     }
 }
 

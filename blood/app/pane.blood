@@ -201,7 +201,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern, OpenRemoval { index: u64 }, CopyRemoval, RestoreRemoval, JumpChange { above:bool, right:bool }, Undo }
+pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern, OpenRemoval { index:u64, mark:page.Rect, source:bool }, CopyRemoval, RestoreRemoval, JumpChange { above:bool, right:bool }, Undo }
 
 const WORDS_TAKEN: str = "Another program removed words you typed."
 const BUTTON_OVER:u64 = 1_000_000_000_000
@@ -370,7 +370,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
         }
     }
     if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }
-    if p.ready && p.source_view.is_none() && (p.editor.client == 0 || p.editor.live || p.editor.split || p.git_compare) {
+    if p.ready && p.source_view.is_none() && p.theme.changes.visible {
         let is_split_edit = p.editor.client != 0 && p.editor.split
         let page_left = if is_split_edit { p.left() + p.source_width() } else { p.left() }
         let page_w = if is_split_edit { p.preview_width() } else { p.column() }
@@ -378,7 +378,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
         let source=p.editor.client!=0 && !p.editor.live
         let visible_rems:Vec<page.VisibleRemoval> = if source && !is_split_edit { [] } else { p.page.visible_removals() }
         let preview_count=visible_rems.len()
-        if source && p.git_compare && p.editor.marked.at==ui.MAC_NONE { p.source_removals(mut visible_rems) }
+        if source && p.editor.marked.at==ui.MAC_NONE { p.source_removals(mut visible_rems) }
         let anchor:Option<page.Rect> = .None
         let in_source=false
         for j in 0..visible_rems.len() {
@@ -387,7 +387,12 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
             if p.editor.client!=0 && p.editor.live && p.editor.preview.replaces_row(vr.hit.y+vr.hit.h*0.5) { continue }
             let hit = box(offset+vr.hit.x,down+vr.hit.y,vr.hit.w,vr.hit.h)
             if hit.y+hit.h>down && hit.y<down+p.room() {
-                p.buttons.push(Press { at:hit, act:.OpenRemoval { index:vr.index } })
+                let mark=box(offset+vr.mark.x,down+vr.mark.y,vr.mark.w,vr.mark.h)
+                p.buttons.push(Press { at:hit, act:.OpenRemoval { index:vr.index,mark,source:j>=preview_count } })
+                if p.removal_anchor is .Some(active) && active.x==hit.x && active.y==hit.y && p.removal_popup.is_some() && !p.page.show_deleted {
+                    let halo=box(p.left()+mark.x-2.0,mark.y-2.0,mark.w+4.0,mark.h+4.0)
+                    p.stage.quad(plain(halo,all,0,page.solid(p.theme.deleted_ink(),255),halo.h*0.5),true)
+                }
                 if p.removal_focus==.Some(vr.index) && p.editor.client==0 && !p.find.open && p.picker.kind==0 {
                     let ring=plain(box(p.left()+hit.x,hit.y,hit.w,hit.h),all,0,page.solid(p.theme.accent,255),3.0)
                     ring.line=2.0

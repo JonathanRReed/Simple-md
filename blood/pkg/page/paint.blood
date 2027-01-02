@@ -110,10 +110,10 @@ fn Page.paint_text(p: Page, spelling: [text.Span], mut out: Picture) needs { Sha
         y += b.laid.height
         k += 1
     }
-    if p.blocks.is_empty() && !p.marks.is_empty() && p.removals.is_empty() {
-        deletion(mut out,view_,p.left,16.0,p.theme.deleted_ink())
+    if p.theme.changes.visible && p.blocks.is_empty() && !p.marks.is_empty() && p.removals.is_empty() {
+        deletion(mut out,view_,p.left,16.0,p.theme)
     }
-    if !p.show_deleted && !p.removals.is_empty() {
+    if p.theme.changes.visible && !p.show_deleted && !p.removals.is_empty() {
         let del_rgb = p.theme.deleted_ink()
         for vr in p.visible_removals() {
             let hovered = if p.mouse is .Some(m) { vr.hit.holds(m.0, m.1) } else { false }
@@ -249,19 +249,20 @@ fn Page.paint_bar(p: Page, mut out: Picture) {
 fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mut out: Picture) needs { Shaper } {
     let size = p.block_len(b)
     let lo: u64 = 0
-    let hi = p.marks.len()
+    let hi_marks=if p.theme.changes.visible { p.marks.len() } else { 0u64 }
+    let hi=hi_marks
     while lo < hi {
         let mid = (lo+hi)/2
         if p.marks[mid].to < b.from { lo = mid+1 } else { hi = mid }
     }
-    for i in lo..p.marks.len() {
+    for i in lo..hi_marks {
         let m = p.marks[i]
         if m.from > b.from+size { break }
         if m.from == m.to {
             if !p.removals.is_empty() { continue }
             if m.from < b.from || (m.from == b.from+size && m.from != p.len) { continue }
             let top = if m.from == p.len { b.laid.height } else { b.top_of(b.place + m.from-b.from) }
-            deletion(mut out,clips[0],p.left,y+top,p.theme.deleted_ink())
+            deletion(mut out,clips[0],p.left,y+top,p.theme)
         } else if m.to > b.from && m.from < b.from+size {
             let a = b.place + m.from.saturating_sub(b.from)
             let z = b.place + std.num.min(size,m.to-b.from)
@@ -276,13 +277,13 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
                 last.top + last.height
             } else { b.laid.height }
             let bottom = if z == b.place+size { real_bottom } else { b.top_of(z-1)+p.theme.line }
-            let at = Rect { x: std.num.max(p.left-10.0,1.0), y: y+top, w: 3.0, h: std.num.max(bottom-top,4.0) }
-            out.quads.push(Quad { at, clip: clips[0], fill: solid(p.theme.added_ink(),OPAQUE), edge: 0, line: 0.0, radii: [1.5,1.5,1.5,1.5] })
+            let at = Rect { x: std.num.max(p.left-10.0,1.0), y: y+top, w:p.theme.changes.bar(), h: std.num.max(bottom-top,4.0) }
+            out.quads.push(Quad { at, clip: clips[0], fill: solid(p.theme.added_ink(),OPAQUE), edge: 0, line: 0.0, radii: [at.w*0.5;4] })
         }
     }
     // Thin underline for mapped word-level changes (no background box).
     for wm in p.word_marks {
-        if wm.from >= b.from + size { break }
+        if !p.theme.changes.visible || wm.from >= b.from + size { break }
         if p.revealed is .Some(link) && wm.from<link.to && wm.to>link.from { continue }
         if wm.to > b.from && wm.from < b.from + size {
             let a = b.place + wm.from.saturating_sub(b.from)
@@ -338,7 +339,8 @@ fn Page.paint_underline(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32],
         let i = r.area.to_u64()
         let seg_a = std.num.max(a, r.from)
         let seg_z = std.num.min(z, r.to)
-        let under_y = std.num.min(p.snap(y + r.base + std.num.max(p.theme.size * 0.16, 3.0)), p.snap(y + r.top + r.height) - 1.5)
+        let thickness=if color==SPELL_INK { 1.5f32 } else { p.theme.changes.line() }
+        let under_y = std.num.min(p.snap(y + r.base + std.num.max(p.theme.size * 0.16, 3.0)), p.snap(y + r.top + r.height) - thickness)
         each_real_span(b.laid.shown, seg_a, seg_z) { sa, sz =>
             let spans: Vec<f32> = []
             Shaper.spans(r.text, r.line, sa - r.origin, sz - r.origin, mut spans)
@@ -352,9 +354,9 @@ fn Page.paint_underline(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32],
                     x1 -= 0.5
                 }
                 if x1 > x0 {
-                    let at = Rect { x: x0, y: under_y, w: x1 - x0, h: 1.5 }
+                    let at = Rect { x: x0, y: under_y, w: x1 - x0, h: thickness }
                     if color==SPELL_INK { out.spell_dots(at,clips[i]) }
-                    else { out.over.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii: [0.75,0.75,0.75,0.75] }) }
+                    else { out.over.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii:[thickness*0.5;4] }) }
                 }
             }
         }
@@ -429,11 +431,12 @@ fn Page.matches_in(p: Page, from: u64, to: u64) -> Vec<u64> {
     out
 }
 
-fn deletion_rect(left: f32,y: f32) -> Rect {
-    Rect { x: std.num.max(left-14.0,1.0), y: y-1.5, w: 11.0, h: 3.0 }
+fn Theme.deletion_rect(t:Theme,left:f32,y:f32) -> Rect {
+    Rect { x: std.num.max(left-14.0,1.0), y:y-t.changes.bar()*0.5,w:11.0,h:t.changes.bar() }
 }
 
-priv fn deletion(mut out: Picture, clip: Rect, left: f32, y: f32, ink: u32) {
-    let at = deletion_rect(left,y)
-    out.over.push(Quad { at, clip, fill: solid(ink,OPAQUE), edge: 0, line: 0.0, radii: [1.5,1.5,1.5,1.5] })
+priv fn deletion(mut out: Picture, clip: Rect, left:f32,y:f32,t:Theme) {
+    let at=t.deletion_rect(left,y)
+    let ink=t.deleted_ink()
+    out.over.push(Quad { at, clip, fill: solid(ink,OPAQUE), edge: 0, line: 0.0, radii: [at.h*0.5;4] })
 }

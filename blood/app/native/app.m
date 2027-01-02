@@ -3,6 +3,8 @@
 // which the main loop empties. No document is read here.
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
+#import <QuartzCore/QuartzCore.h>
+#include "window_frame.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <stdatomic.h>
@@ -354,6 +356,8 @@ uint32_t sm_dark(void) {
 }
 
 // A window that the shell opened: it takes drops, shows its title, and can become a tab of another.
+static void fitDocument(NSWindow *w);
+static void updateFilename(NSWindow *w);
 void sm_attach(uint64_t host) {
     atomic_store(&attached, true);
     @autoreleasepool {
@@ -380,6 +384,11 @@ void sm_attach(uint64_t host) {
                         }
                     });
                 }];
+            for (NSString *event in @[NSWindowDidEnterFullScreenNotification,NSWindowDidExitFullScreenNotification]) {
+                [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:nil usingBlock:^(NSNotification *note) {
+                    if (host_of(note.object)) fitDocument(note.object);
+                }];
+            }
             installDropHandlers(v.class);
             NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
             [workspace addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
@@ -407,6 +416,7 @@ void sm_attach(uint64_t host) {
         w.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
         w.tabbingMode = NSWindowTabbingModeDisallowed;
         w.excludedFromWindowsMenu = YES;
+        fitDocument(w);
     }
 }
 
@@ -468,6 +478,7 @@ void sm_title(uint64_t host, const uint8_t *title, size_t n, const uint8_t *path
         NSWindow *w = window_of(host);
         w.title = text_of(title, n);
         w.representedURL = m ? [NSURL fileURLWithPath:text_of(path, m)] : nil;
+        updateFilename(w);
     }
 }
 
@@ -506,13 +517,35 @@ void sm_zen(uint64_t host, uint32_t enabled) {
 
     titleStrip(w).hidden = enabled;
     tabsFor(w).hidden = enabled || tabsFor(w).count<2;
+    fitDocument(w);
 }
 
-// Height of the title bar and the tabs, which the page starts below.
+static CGFloat sheetTop(NSWindow *w) {
+    if (!w || (w.styleMask & NSWindowStyleMaskFullScreen) || titleStrip(w).hidden) return 0;
+    SmTabs *tabs=tabsFor(w);
+    return titleHeight(w)+(tabs.superview && tabs.count>=2 ? 32 : 0);
+}
+
+static void fitDocument(NSWindow *w) {
+    if (!w) return;
+    CGFloat top=sheetTop(w);
+    SmTabs *tabs=tabsFor(w);
+    if (tabs.superview) {
+        tabs.hidden=top==0 || tabs.count<2;
+        if (!tabs.hidden) {
+            NSRect bounds=w.contentView.bounds;
+            tabs.frame=NSMakeRect(8,w.contentView.isFlipped?top-32:NSHeight(bounds)-top+4,NSWidth(bounds)-16,28);
+            [tabs reveal];
+        }
+    }
+    layoutDocument(blood_ui_editor_view(host_of(w)),top);
+}
+
+// Unlike hosts with painted controls, AppKit places the entire title
+// strip above the document view, outside the reader's coordinates.
 float sm_top(uint64_t host) {
-    NSWindow *w = window_of(host);
-    if (!w || titleStrip(w).hidden) return 0;
-    return titleHeight(w);
+    fitDocument(window_of(host));
+    return 0;
 }
 
 void sm_frame(uint64_t host, float *f, size_t n) {
@@ -603,6 +636,10 @@ static NSMenuItem *find_item(NSMenu *m, int32_t tag) {
 }
 
 #include "toolbar.inc"
+static void updateFilename(NSWindow *w) {
+    SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
+    if (bar) [bar showName:w.representedURL.lastPathComponent ?: w.title];
+}
 
 // A hidden group must not leave a leading, trailing or second separator.
 static void menuSeparators(NSMenu *list) {
@@ -1013,9 +1050,9 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         if ([step isEqual:@"toolbar"]) {
             SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
             NSInteger width=value.integerValue;
-            return bar && !bar.hidden && bar.modes.hidden==(width<=679 || bar.shortTitle) && bar.compact.hidden!=bar.modes.hidden &&
-                !bar.gear.hidden && !bar.reading.hidden && [bar.reading.menu itemWithTag:97] &&
-                [bar.reading.menu itemWithTag:194] && [bar.reading.menu itemWithTag:193] && [bar.reading.menu itemWithTag:92] &&
+            return bar && !bar.hidden && bar.modes.hidden==(width<550) && bar.compact.hidden!=bar.modes.hidden &&
+                !bar.gear.hidden && !bar.filename.hidden && [bar.gear.menu itemWithTag:97] &&
+                [bar.gear.menu itemWithTag:194] && [bar.gear.menu itemWithTag:193] && [bar.gear.menu itemWithTag:92] &&
                 bar.modes.selectedSegment==0 && bar.modes.segmentCount==4;
         }
         if ([step isEqual:@"expire-copy"]) return checkLease();
@@ -1154,9 +1191,9 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             NSView *strip = titleStrip(w);
             BOOL hidden = value.boolValue;
             fprintf(stderr, "chrome height %.1f top %.1f tabs %lu hidden %d\n",
-                strip.frame.size.height,sm_top(host),tabsFor(w).count,strip.hidden);
+                strip.frame.size.height,sheetTop(w),tabsFor(w).count,strip.hidden);
             return strip && strip.hidden == hidden && tabsFor(w).count == 2 &&
-                !w.contentView.hidden && (sm_top(host) == 0) == hidden &&
+                !w.contentView.hidden && (sheetTop(w) == 0) == hidden &&
                 w.titleVisibility == NSWindowTitleHidden &&
                 [w standardWindowButton:NSWindowCloseButton].hiddenOrHasHiddenAncestor == hidden;
         } else if ([step isEqual:@"find-option"]) {

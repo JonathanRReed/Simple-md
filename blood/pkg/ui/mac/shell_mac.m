@@ -3470,7 +3470,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
         // Strictly opaque backing behind non-overlay content panes, so the desktop cannot bleed
         // through; OverlayHud windows stay transparent so rounded Metal pills clip cleanly.
         NSView *cbg = nil;
-        if (!s->is_overlay) {
+        if (!s->is_overlay && !document_mode) {
             cbg = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, (CGFloat)s->w_pt, (CGFloat)s->h_pt)];
             cbg.wantsLayer = YES;
             cbg.layer.opaque = YES;
@@ -4535,7 +4535,10 @@ void blood_ui_suspend_document(uint64_t host, bool hidden) {
     // text input client intact.
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    s->metal_view.layer = [s->metal_view makeBackingLayer];
+    CALayer *replacement = [s->metal_view makeBackingLayer];
+    replacement.cornerRadius = s->metal_view.layer.cornerRadius;
+    replacement.masksToBounds = s->metal_view.layer.masksToBounds;
+    s->metal_view.layer = replacement;
     ((CAMetalLayer *)s->metal_view.layer).drawableSize = CGSizeMake(1, 1);
     ((CAMetalLayer *)s->overlay_metal_view.layer).drawableSize = CGSizeMake(1, 1);
     [CATransaction commit];

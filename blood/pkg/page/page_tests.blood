@@ -377,7 +377,7 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         let has_gutter = false
         for q in pic.quads {
             if q.fill == solid(p.theme.added_fill(), OPAQUE) && q.at.w > 10.0 { has_highlight = true }
-            if q.fill == solid(p.theme.added_ink(), OPAQUE) && q.at.w == 3.0 { has_gutter = true }
+            if q.fill == solid(p.theme.added_ink(), OPAQUE) && q.at.w == 4.0 { has_gutter = true }
         }
         assert has_highlight && has_gutter
         // Empty document with a deletion mark still renders the deletion indicator.
@@ -406,7 +406,7 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         p.paint(mut pic_u)
         let has_underline = false
         for q in pic_u.over {
-            if q.fill == solid(p.theme.added_ink(), 210) && q.at.h == 1.5 && q.at.w > 4.0 { has_underline = true }
+            if q.fill == solid(p.theme.added_ink(), 210) && q.at.h == 2.25 && q.at.w > 4.0 { has_underline = true }
         }
         let has_word_bg_box = false
         for q in pic_u.quads {
@@ -658,5 +658,26 @@ test "lay_text handles non-zero text handle with zero shaped lines without panic
         let p = new_page(tree, doc.text())
         defer p.forget_all()
         while !p.settle(tree, doc.text()) {}
+    }
+}
+
+test "configured marks keep readable colors and adjust low contrast without losing theme defaults" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for family in 0..4u32 {
+            for dark in [false,true] {
+                let t=Theme.styled(dark,1.0,Appearance {family})
+                let style=ChangeStyle {added:t.back, removed:t.ink, size:2}
+                t.changes=t.mark_style(style)
+                assert t.changes.size==2 && t.deleted_ink()==t.ink
+                assert wcag_contrast(t.added_ink(),t.back)>=4.5
+                assert style.added==t.back
+                t.changes=t.mark_style(ChangeStyle {removed:t.back, added:t.ink})
+                assert t.added_ink()==t.ink && wcag_contrast(t.deleted_ink(),t.back)>=4.5
+                t.changes=t.mark_style(ChangeStyle {})
+                assert t.added_ink()==t.added && t.deleted_ink()==t.removed
+            }
+        }
     }
 }
