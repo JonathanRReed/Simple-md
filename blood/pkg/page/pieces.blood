@@ -262,7 +262,7 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
         for c in 0..many {
             if i+c<row_end && cells[i+c].source!=0xFFFF_FFFF_FFFF_FFFF {
                 let rect = Rect { x:left, y:at, w:widths[c], h:tall+2.0*t.cell_y() }
-                out.cell_boxes.push(CellBox { rect, area, source:cells[i+c].source, first:firsts[c], end:firsts[c+1] })
+                out.cell_boxes.push(CellBox { rect, area, source:cells[i+c].source, first:firsts[c], end:firsts[c+1], head:cells[i+c].head })
             }
             left+=widths[c]
         }

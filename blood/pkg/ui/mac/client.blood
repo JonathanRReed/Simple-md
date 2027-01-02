@@ -215,8 +215,8 @@ fn mac_geometry(c: MacClient, op: u64, at: u64, len: u64, mut out: [f32]) -> u64
             let b = n
             while a < n && row.stops[a] < at { a += 1 }
             while b > a && row.stops[b-1] >= at + len { b -= 1 }
-            let x = row.xs[a]
-            let right = std.num.max(x + 1.5, row.xs[b])
+            let x = std.num.min(row.xs[a], row.xs[b])
+            let right = std.num.max(x + 1.5, std.num.max(row.xs[a], row.xs[b]))
             if !found {
                 out[0] = x
                 out[1] = row.y
