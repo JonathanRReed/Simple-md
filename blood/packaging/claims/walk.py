@@ -134,8 +134,21 @@ def front():
         run("open", "-a", "/Applications/SimpleMD Blood.app")
         time.sleep(1)
     elif win:
+        import win32gui
         run("taskkill", "/F", "/IM", "msedge.exe", check=False)
+        # After an export Windows shows the new file in its Explorer. Close that, as a person would.
+        found = []
+        win32gui.EnumWindows(lambda w, _: found.append((w, win32gui.GetClassName(w), win32gui.GetWindowText(w))) or True, None)
+        for w, kind, title in found:
+            if kind == "CabinetWClass":
+                win32gui.PostMessage(w, 16, 0, 0)
         time.sleep(1)
+        for w, kind, title in found:
+            if title.endswith("| SimpleMD Blood") and win32gui.IsWindowVisible(w):
+                left, top, right, _ = win32gui.GetWindowRect(w)
+                click((left+right)/2, top+12)
+                break
+        time.sleep(.5)
 
 
 def leave():
