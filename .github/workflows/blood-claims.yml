@@ -19,8 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         system: [Mac]
-        part: [fronts, settings]
-        turn: [1, 2]
+        part: [last]
+        turn: [1, 2, 3, 4]
         include:
           - {system: Mac, runner: macos-26, artifact: signed-mac-image, run: 53257528598, old: SimpleMD-0.5.0-mac-arm64.dmg}
     defaults:
@@ -29,6 +29,7 @@ jobs:
     env:
       PYTHONUTF8: '1'
       PART: ${{ matrix.part }}
+      TURN: ${{ matrix.turn }}
       DOWNLOADS: ${{ github.workspace }}/downloads
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

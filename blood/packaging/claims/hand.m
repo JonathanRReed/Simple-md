@@ -36,7 +36,7 @@ int main(int n, char **v) { @autoreleasepool {
         printf("%s\n", raised ? "raised" : "not there");
     } else if ([what isEqual:@"windows"]) {
         // The app's windows from front to back, and which one has the keyboard.
-        for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID))) {
+        for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID))) {
             if (![w[(id)kCGWindowOwnerName] isEqual:@"SimpleMD"] && ![w[(id)kCGWindowOwnerName] isEqual:@"simplemd-blood"]) continue;
             NSDictionary *b = w[(id)kCGWindowBounds];
             if ([b[@"Width"] intValue] < 100 || [b[@"Height"] intValue] < 100) continue;

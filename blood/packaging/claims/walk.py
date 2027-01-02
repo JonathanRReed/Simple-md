@@ -1540,6 +1540,44 @@ def settings_front():
     config("")
 
 
+def last_time():
+    """Two notes were open last time. The app gets closed or dies, and then somebody opens one of them, another note or just the app."""
+    if not mac:
+        return
+    style, end = [("tab", "quit"), ("tab", "kill"), ("window", "quit"), ("window", "kill")][int(os.environ["TURN"])-1]
+    config(f"open-in = {style}\n")
+    good = []
+    for turn in range(3):
+        for target in ("first", "second", "another", "nothing"):
+            kill()
+            notes = {n: put(f"{n} {turn}.md", f"# The {n} note\n\nNorth Pier\n") for n in ("first", "second", "another")}
+            again(notes["first"])
+            time.sleep(2.5)
+            again(notes["second"])
+            time.sleep(2.5)
+            leave() if end == "quit" else kill()
+            time.sleep(1)
+            again(*([] if target == "nothing" else [notes[target]]))
+            time.sleep(4)
+            listed = windows()
+            look(f"{turn}-{target}")
+            keys("cmd", "alt", "3")
+            time.sleep(1)
+            write("zqk")
+            time.sleep(1)
+            typed = "zqk" in squeeze(words(look(f"{turn}-{target}-typed")))
+            keys("cmd", ",")
+            time.sleep(2)
+            after = windows()
+            ok = typed and shown_first(listed) == keyboard(listed) and shown_first(after) == "Settings"
+            good.append(ok)
+            note(f"{style}, {end}, then {target} ({turn}): the front window has the keyboard, and Settings opens", ok, typed=typed, listed=listed, after=after)
+            kill()
+            shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+    note(f"{style}, {end}: every try", all(good), good=sum(good), of=len(good))
+    config("")
+
+
 def settings_remove():
     """Installed apps, Uninstall: Windows runs the line the installer registered."""
     if not win:
@@ -1571,14 +1609,14 @@ CASES = [("install", install), ("first", first), ("typing", typing), ("writing",
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
          ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced),
-         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("fronts", fronts), ("settings-front", settings_front), ("button", button),
+         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("fronts", fronts), ("settings-front", settings_front), ("last-time", last_time), ("button", button),
          ("settings-remove", settings_remove)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
              dialogs="install dialogs", replace="install replaced",
              rest="install picked full button settings-remove",
-             fronts="install first fronts", settings="install first settings-front")
+             fronts="install first fronts", settings="install first settings-front", last="install first last-time")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue
