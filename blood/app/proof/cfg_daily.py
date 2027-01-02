@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "choices Alpha.md|Beta.md|Gamma.md",
     ])
 
-    # 2. CFG-118 & CFG-17: Reading size steps by 2 px within 10..40 px (same commands 8/9 as Aa toolbar menu).
+    # 2. CFG-118 & CFG-17: Reading size steps by 2 px within 10..40 px (same commands 8/9 as the gear menu).
     #    GitHub style shows fixed 16 px and leaves stored reading size intact on return.
     home118 = root / "cfg118"
     home118.mkdir()
@@ -127,9 +127,9 @@ with tempfile.TemporaryDirectory() as tmp:
             "writing-select 0 5",
             "selection-tint",
         ], extra_env=env)
-        # Light paper with the link color #26557d at 140/255 in linear light.
+        # Light paper with the test accent #c04012 at 140/255 in linear light.
         paper = (255, 255, 255) if high else (249, 246, 240)
-        ink = (192, 64, 18) if high else (177, 182, 188)
+        ink = (159, 53, 15) if high else (220, 178, 169)
         for image in (idle, mouse):
             check_ring(image, paper, paper, 2)
         for image in (keyboard, back):

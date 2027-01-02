@@ -14,11 +14,10 @@ static FindHost *hostView;
 static NSPasteboard *testFindBoard,*testBoard;
 static BOOL privateFind=YES;
 static NSWindow *window_of(uint64_t host) { assert(host==1); return (id)hostView; }
-static CGFloat sm_top(uint64_t host) { assert(host==1); return 0; }
 static void sm_wake(void) { abort(); }
 static void add(int a,int b,uint64_t c,NSString *s) { abort(); }
 static NSString *text_of(const uint8_t *s,size_t n) { abort(); }
-NSView *blood_ui_editor_view(uint64_t host) { abort(); }
+NSView *blood_ui_editor_view(uint64_t host) { assert(host==1); return hostView.contentView; }
 #include "../native/find.inc"
 
 // Supply only the window's focus and undo stack. Use the native text view

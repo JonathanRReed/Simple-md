@@ -252,3 +252,26 @@ test "palette switches recolor syntax tokens without parsing or highlighting aga
         }
     }
 }
+
+test "a document carries its frame, sidebar, change marks and diagram colors" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for family in 0..4u32 {
+            for dark in [false,true] {
+                let t=Theme.styled(dark,1.0,Appearance {family})
+                let frame=if dark { mix(0,t.back,28) } else { mix(t.ink,t.back,9) }
+                assert t.frame==frame && t.sidebar==frame
+                let focus=Theme.styled(dark,1.0,Appearance {family,system_accent:0xc04012})
+                assert focus.accent==focus.resolve_accent(0xc04012)
+                if family==3 { assert focus.accent==if dark { 0xd57f60 } else { 0x9f350f } }
+                assert t.diagram_line==t.muted && t.diagram_text==t.ink && t.diagram_fill==t.code_back
+                assert t.added!=t.removed && t.removed!=0 && t.added!=0
+                t.added=0x187541
+                t.removed=0xa51628
+                let w=t.for_writing()
+                assert w.frame==frame && w.added_ink()==0x187541 && w.deleted_ink()==0xa51628
+            }
+        }
+    }
+}

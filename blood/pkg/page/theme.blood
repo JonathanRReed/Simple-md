@@ -24,6 +24,13 @@ pub struct Theme {
     pub link: u32
     pub custom_accent: Option<u32> = .None
     pub accent: u32 = 0
+    pub frame: u32 = 0
+    pub sidebar: u32 = 0
+    pub added: u32 = 0
+    pub removed: u32 = 0
+    pub diagram_line: u32 = 0
+    pub diagram_fill: u32 = 0
+    pub diagram_text: u32 = 0
     pub rule: u32
     pub code_back: u32
     pub table_back: u32
@@ -92,12 +99,19 @@ pub fn Theme.styled(dark: bool, zoom: f32, a: Appearance) -> Theme needs { Shape
     let size = px.to_f32() * zoom
     let code_size: f32 = 14.0 * zoom
     let colors = palette(family,dark)
+    // Palette literals contain only RGB values. Resolve contrast with the
+    // actual family so Contrast mode applies its 7:1 threshold.
+    colors.family=family
+    colors.dark=dark
     let accent=colors.resolve_accent(a.system_accent)
+    let frame=if dark { mix(0,colors.back,28) } else { mix(colors.ink,colors.back,9) }
     let zero = Shaper.font(READING, size, 400, 0).zero
     let code_zero = Shaper.font("mono", code_size, 400, CODE_FONT).zero
     Theme {
         dark, zoom, github, family, reading_size: px
-        accent,select:mix(accent,colors.back,12)
+        frame,sidebar:frame,accent,select:mix(accent,colors.back,12)
+        added:default_added(family,dark),removed:default_removed(family,dark)
+        diagram_line:colors.muted,diagram_fill:colors.code_back,diagram_text:colors.ink
         link:if family==0 { colors.ink } else { colors.link }
         size, line: size * if github { 1.5 } else { 1.68 }
         code_size, code_line: code_size * 1.55
@@ -114,6 +128,8 @@ pub fn swatches(system:u32) -> Vec<u32> {
     for dark in [false,true] {
         for family in 0..4u32 {
             let t = palette(family,dark)
+            t.family=family
+            t.dark=dark
             out.push(t.back)
             out.push(t.ink)
             out.push(t.resolve_accent(system))
@@ -142,8 +158,10 @@ pub fn solid(rgb: u32, alpha: u32) -> u32 { (rgb << 8) | alpha }
 
 /// Muted red for deleted text, calibrated for >= 4.5:1 WCAG AA contrast
 /// against `back`, `code_back`, and `table_back` in all eight palettes.
-pub fn Theme.deleted_ink(t: Theme) -> u32 {
-    match t.family * 2 + if t.dark { 1u32 } else { 0u32 } {
+pub fn Theme.deleted_ink(t: Theme) -> u32 { t.removed }
+
+fn default_removed(family:u32,dark:bool) -> u32 {
+    match family * 2 + if dark { 1u32 } else { 0u32 } {
         0 => 0x9b3a3a
         1 => 0xe48b84
         2 => 0xa63238
@@ -243,12 +261,14 @@ pub fn Theme.underline_ink(t:Theme) -> u32 {
     if t.family==0 { t.accent } else { t.link }
 }
 
-pub fn Theme.added_ink(t:Theme) -> u32 {
-    match t.family {
-        1 => if t.dark { 0x74cd92 } else { 0x226b3c }
-        2 => if t.dark { 0x84c8a0 } else { 0x306344 }
-        3 => if t.dark { 0x93efaa } else { 0x00551b }
-        _ => if t.dark { 0x92c89c } else { 0x366544 }
+pub fn Theme.added_ink(t:Theme) -> u32 { t.added }
+
+fn default_added(family:u32,dark:bool) -> u32 {
+    match family {
+        1 => if dark { 0x74cd92 } else { 0x226b3c }
+        2 => if dark { 0x84c8a0 } else { 0x306344 }
+        3 => if dark { 0x93efaa } else { 0x00551b }
+        _ => if dark { 0x92c89c } else { 0x366544 }
     }
 }
 

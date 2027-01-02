@@ -121,7 +121,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64, background: bool = false) -> u
     let (w, h): (f32, f32) = if known { (f[2], f[3]) } else { (INITIAL_WIDTH, INITIAL_HEIGHT) }
     // Linux and Windows draw only into a window that shows.
     let late = std.os.target_os()==1u8 && beside==0 && !background && !d.office.headless
-    let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 420.0, min_h_pt: 320.0, start_hidden: beside != 0 || d.office.testing || background || late } }
+    let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 420.0, min_h_pt: 320.0, unified_toolbar:std.os.target_os()==1u8, start_hidden: beside != 0 || d.office.testing || background || late } }
     let id = d.office.next
     d.office.next += 1
     let theme = d.theme()
@@ -1402,8 +1402,14 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         if !loading && visible && !d.office.headless && (returning || p.dirty || p.needs_fit || edits!=p.toolbar_edits) {
             p.toolbar_edits=edits
             let mode=if p.source_view.is_some() { 3u32 } else if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
-            let compact=p.compact_modes()
-            Mac.toolbar(p.host,mode,if edits { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }) | (if compact { 8u32 } else { 0 }) | (p.theme.accent<<8))
+            let compact=std.os.target_os()!=1u8 && p.compact_modes()
+            let side=if p.outline.open || p.picker.docked { 16u32 } else { 0u32 }
+            let outline=p.outline.open || (!folder && p.picker.kind!=SIBLINGS)
+            let mac_side=if std.os.target_os()==1u8 {
+                side | if p.picker.kind==TAB_LIST || d.office.settings.prefs.side_tabs() && !p.outline.open && p.picker.kind!=SIBLINGS { 64u32 }
+                    else if outline { 32u32 } else { 0u32 }
+            } else { 0u32 }
+            Mac.toolbar(p.host,mode,if edits { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }) | (if compact { 8u32 } else { 0 }) | mac_side | (p.theme.accent<<8))
         }
         // An empty page took the place of one that was drawn before the window showed.
         if fresh && visible && !p.ready && p.checking && p.words.0 == "" { d.office.unshown[turn].2 = false }

@@ -91,12 +91,12 @@ fn draw_chart(path: str, t: page.Theme, vector: bool) -> Decoded needs { Brush }
     }
     let st = if t.dark { mermaid.Style.dark() } else { mermaid.Style.light() }
     st.font_pt = 16.0
-    st.text = chart_color(t.ink)
+    st.text = chart_color(t.diagram_text)
     st.muted = chart_color(t.muted)
     st.surface = chart_color(t.back)
-    st.node_fill = chart_color(t.code_back)
-    st.node_border = chart_color(t.muted)
-    st.line = chart_color(t.muted)
+    st.node_fill = chart_color(t.diagram_fill)
+    st.node_border = chart_color(t.diagram_line)
+    st.line = chart_color(t.diagram_line)
     st.cluster_fill = chart_color(t.table_back)
     st.cluster_border = chart_color(t.muted)
     st.label_bg = st.surface

@@ -8,6 +8,7 @@
 @interface SmTabs : NSView
 - (void)reveal;
 @property NSInteger count,pins;
+@property NSColor *ink;
 @property (readonly) CGFloat leading;
 @end
 static NSWindow *window_of(uint64_t host) { (void)host; return nil; }
@@ -91,7 +92,7 @@ int main(int argc,const char *argv[]) {
         assert(bar.folder.hidden);
         bar.folder.hidden=NO;
         bar.inset=80;
-        [bar.gear performClick:nil];
+        choose(bar.gear,97);
         assert(selected==97 && [bar.gear.toolTip isEqual:@"Settings"] && [bar.gear.accessibilityLabel isEqual:@"Settings"]);
         [bar.folder performClick:nil];
         assert(selected==37 && [bar.folder.accessibilityLabel isEqual:@"Files in This Folder"]);
@@ -104,20 +105,26 @@ int main(int argc,const char *argv[]) {
             if (argc==2 && (width==514 || width==679 || width==900)) {
                 for (NSNumber *dark in @[@NO,@YES]) render(bar,[NSString stringWithUTF8String:argv[1]],width,dark.boolValue,NO);
             }
-            assert(bar.compact.hidden==(width>679) && bar.modes.hidden==(width<=679));
-            assert(!bar.reading.hidden && !bar.gear.hidden);
-            assert(NSHeight(bar.frame)==28 && NSMaxX(bar.frame)==width-8 && NSMinX(bar.frame)>80);
+            assert(bar.compact.hidden==(width>=550) && bar.modes.hidden==(width<550));
+            assert(!bar.filename.hidden && !bar.gear.hidden);
+            assert(NSHeight(bar.frame)==28 && NSMaxX(bar.frame)==width-12 && NSMinX(bar.frame)>80);
             for (NSNumber *tag in @[@46,@47]) {
-                assert(![bar.reading.menu itemWithTag:tag.intValue].hidden);
-                choose(bar.reading,tag.intValue);
+                assert(![bar.gear.menu itemWithTag:tag.intValue].hidden);
+                choose(bar.gear,tag.intValue);
             }
             NSRect active=bar.compact.hidden ? bar.modes.frame : bar.compact.frame;
             assert(!NSIntersectsRect(active,bar.gear.frame));
             assert(bar.folder.superview==parent && NSMinX(bar.folder.frame)==80);
             assert(NSMaxX(bar.folder.frame)<NSMinX(bar.frame) && NSMaxX(bar.gear.frame)==NSWidth(bar.bounds));
-            if (!bar.reading.hidden) {
-                assert(!NSIntersectsRect(bar.reading.frame,active));
-                assert(!NSIntersectsRect(bar.reading.frame,bar.gear.frame));
+            assert(NSMidX(bar.filename.frame)==width/2);
+            assert(NSMaxX(bar.filename.frame)+12<=NSMinX(bar.frame));
+            assert(NSMaxX(bar.folder.frame)<NSMinX(bar.filename.frame));
+            for (int i=0;i<4;i++) {
+                assert([bar.modes imageForSegment:i]);
+                NSString *title=[bar.modes labelForSegment:i];
+                NSString *help=[NSString stringWithFormat:@"%@   ⌥⌘%d",title,i];
+                assert([[bar.modes toolTipForSegment:i] isEqual:help]);
+                assert([[bar.modes imageForSegment:i].accessibilityDescription isEqual:help]);
             }
         }
         assert([bar.modes.cell isKindOfClass:SmModeCell.class]);
@@ -142,7 +149,7 @@ int main(int argc,const char *argv[]) {
             BOOL readerReady=ready.boolValue;
             for (NSNumber *tag in @[@46,@47]) catalogue[tag].enabled=readerReady;
             menuRevision++;
-            for (NSPopUpButton *button in @[bar.reading]) {
+            for (NSPopUpButton *button in @[bar.gear]) {
                 [button.menu update];
                 for (NSNumber *tag in @[@46,@47]) {
                     NSMenuItem *item=[button.menu itemWithTag:tag.integerValue];
@@ -153,24 +160,27 @@ int main(int argc,const char *argv[]) {
                 }
             }
         }
-        choose(bar.reading,8);
-        choose(bar.reading,9);
-        choose(bar.reading,48);
-        choose(bar.reading,97);
-        choose(bar.reading,194);
-        choose(bar.reading,92);
-        choose(bar.reading,193);
-        bar.hasTabs=YES;
-        // One or two tabs leave the four modes one click away in a normal window.
-        for (NSNumber *n in @[@1,@2,@3]) {
-            bar.tabRoom=120+27+112*n.doubleValue;
-            for (NSNumber *w in @[@740,@860,@1440]) {
-                [parent setFrameSize:NSMakeSize(w.doubleValue,34)];
+        choose(bar.gear,8);
+        choose(bar.gear,9);
+        choose(bar.gear,48);
+        choose(bar.gear,97);
+        choose(bar.gear,194);
+        choose(bar.gear,92);
+        choose(bar.gear,193);
+
+        // Tabs have a separate row. Long names truncate before the controls.
+        [bar showName:@"The height of the tide at the north pier after the storm.md"];
+        for (int mode=0;mode<4;mode++) {
+            bar.modes.selectedSegment=mode;
+            for (NSNumber *w in @[@680,@740,@860,@1440]) {
+                [parent setFrameSize:NSMakeSize(w.doubleValue,48)];
                 [bar place:w.doubleValue];
-                BOOL open=NSMinX(bar.frame)-8>=bar.tabRoom;
-                assert(bar.modes.hidden || open);
-                if (w.intValue==1440 || (w.intValue==860 && n.intValue<3)) assert(!bar.modes.hidden);
-                if (w.intValue==860 && n.intValue==3) assert(!bar.modes.hidden && open);
+                assert(!bar.modes.hidden && bar.compact.hidden);
+                assert([bar.modes widthForSegment:mode]>60);
+                assert(NSMidX(bar.filename.frame)==w.doubleValue/2);
+                assert(NSMaxX(bar.filename.frame)+12<=NSMinX(bar.frame));
+                assert(NSMaxX(bar.folder.frame)<NSMinX(bar.filename.frame));
+                assert(NSWidth(bar.filename.frame)>100);
             }
         }
         for (NSNumber *n in @[@420,@514,@550,@740,@860,@1440,@740]) {
@@ -178,20 +188,19 @@ int main(int argc,const char *argv[]) {
             [parent setFrameSize:NSMakeSize(width,34)];
             [bar place:width];
             CGFloat strip=NSMinX(bar.frame)-90-8;
-            assert(strip>=(width>=740 ? 392 : 194));
+            assert(strip>=(width>=740 ? 360 : 194));
             assert(!NSIntersectsRect(bar.compact.frame,bar.gear.frame));
-            assert((bar.compact.imagePosition==NSImageOnly)==(width<550));
-            choose(bar.reading,194);
+            assert(bar.compact.imagePosition==NSImageOnly && bar.compact.hidden==(width>=550));
+            choose(bar.gear,194);
             choose(bar.compact,59);
         }
         bar.empty=YES;
         [bar place:420];
-        assert(!bar.gear.hidden && bar.modes.hidden && bar.compact.hidden && bar.reading.hidden);
+        assert(!bar.gear.hidden && bar.modes.hidden && bar.compact.hidden && bar.filename.hidden);
         bar.empty=NO;
-        bar.hasTabs=NO;
-        bar.shortTitle=YES;
+        [parent setFrameSize:NSMakeSize(900,48)];
         [bar place:900];
-        assert(!bar.compact.hidden && !bar.gear.hidden);
+        assert(!bar.modes.hidden && !bar.gear.hidden && !bar.filename.hidden);
         assert(!bar.window);
         puts("Detached toolbar geometry, mode arrows, Home and End, Settings and Layout dispatch passed");
     }

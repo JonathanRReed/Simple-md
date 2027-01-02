@@ -93,8 +93,8 @@ with candidate(mirror) as stage:
     if os.getenv("LOOK_MEMORY"):
         # Keep the window and surface sizes fixed. Change only the space
         # reserved for the previous tab strip and footer in the test copy.
-        patch("app/native/app.m","return titleHeight(w);",
-              'return titleHeight(w)+(getenv("LOOK_OLD_ROOM") ? 32+(tabsFor(w).count>=2 ? 28 : 0) : 0);')
+        patch("app/native/app.m","fitDocument(window_of(host));\n    return 0;",
+              'fitDocument(window_of(host));\n    return getenv("LOOK_OLD_ROOM") ? 32+(tabsFor(window_of(host)).count>=2 ? 28 : 0) : 0;')
         patch("app/measure.blood","if !trial && i==0", "if i==0")
         patch("app/measure.blood","if trial && path.lines().len()==10", "if !trial && path.lines().len()==10")
         patch("pkg/ui/mac/paint.inc","pool->shown=b;", """pool->shown=b;

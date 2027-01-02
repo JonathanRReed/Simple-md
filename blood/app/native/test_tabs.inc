@@ -151,8 +151,12 @@ static BOOL framePicture(NSWindow *window, NSString *path, BOOL page) {
         if (!image) return NO;
         paper = [NSImageView imageViewWithImage:image];
         paper.imageScaling = NSImageScaleAxesIndependently;
-        paper.frame = content.bounds;
-        [content addSubview:paper positioned:NSWindowAbove relativeTo:content.subviews.firstObject];
+        NSView *view=blood_ui_editor_view(host_of(window));
+        paper.frame = view.frame;
+        paper.wantsLayer = YES;
+        paper.layer.cornerRadius = view.layer.cornerRadius;
+        paper.layer.masksToBounds = view.layer.masksToBounds;
+        [content addSubview:paper positioned:NSWindowAbove relativeTo:view];
     }
     [frame layoutSubtreeIfNeeded];
     NSBitmapImageRep *bitmap = [frame bitmapImageRepForCachingDisplayInRect:frame.bounds];

@@ -1601,7 +1601,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         }
         "selection-tint" => {
             let p:view Pane=d.panes[k]
-            let expected=page.mix(0xc04012,p.theme.back,12)
+            let expected=page.mix(if p.theme.family==3 { 0x9f350f } else { 0xc04012 },p.theme.back,12)
             if p.editor.client!=0 { return p.editor.selection_ink==expected && p.editor.last.anchor!=p.editor.last.head }
             return p.page.chosen() is .Some(_) && p.page.theme.select==expected
         }
