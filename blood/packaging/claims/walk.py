@@ -333,6 +333,8 @@ def first():
     text = squeeze(words(look("read-top")))
     for part in ("Birch Island", "Leaves", "18:30", "def tickets"):
         note(f"the page shows {part}", squeeze(part) in text)
+    image = screen()
+    click(image.width*.75, image.height*.6)
     keys("cmd", "Down") if mac else keys("ctrl", "End")
     time.sleep(1.2)
     bottom = squeeze(words(look("read-bottom")))
@@ -444,8 +446,42 @@ def export():
             else:
                 text = p.read_text(encoding="utf-8")
                 note("the exported page holds no script", "<script" not in text.lower())
-            note(f"the words are in the {kind}", all(w in text for w in ("North Pier", "18:30", "Lighthouse")))
+            note(f"the words are in the {kind}", all(w in text for w in ("North Pier", "18:30", "tickets(people)")))
     leave()
+
+
+def paper():
+    """Every piece of a page on paper, looked at as a picture."""
+    exe = "/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" if mac else "/usr/bin/simplemd-blood" if linux else \
+        str(Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood/SimpleMD Blood.exe")
+    done = sp.run([sys.executable, "-B", str(Path(__file__).resolve().parents[2]/"app/proof/paper_picture.py"), exe, str(OUT/"paper")],
+                  capture_output=True, text=True, encoding="utf-8", timeout=120)
+    print(done.stdout, done.stderr)
+    note("every piece of a page is in the PDF", done.returncode == 0,
+         missing=[line for line in done.stdout.splitlines() if line.startswith("MISSING")], error=done.stderr[-300:] if done.returncode else "")
+
+
+def chosen():
+    """Somebody who has chosen an app for Markdown keeps it, whether they chose before or after installing ours."""
+    if not linux:
+        return
+    package = next(FILES.glob("*.deb"))
+    place = HOME/".local/share/applications"
+    place.mkdir(parents=True, exist_ok=True)
+    (place/"walk-editor.desktop").write_text("[Desktop Entry]\nType=Application\nName=Walk editor\nExec=true %f\nMimeType=text/markdown;text/mdx;\n")
+    want = "walk-editor.desktop walk-editor.desktop"
+    run("sudo", "apt-get", "remove", "-y", "simplemd-blood", limit=120)
+    for kind in ("text/markdown", "text/mdx"):
+        run("xdg-mime", "default", "walk-editor.desktop", kind)
+    note("another app is chosen", default_app() == want, now=default_app())
+    run("sudo", "apt-get", "install", "-y", package, limit=300)
+    note("the chosen app stays after installing", default_app() == want, now=default_app())
+    start(NOTES/"Tour.md")
+    time.sleep(4)
+    kill()
+    note("the chosen app stays after opening a note", default_app() == want, now=default_app())
+    run("sudo", "apt-get", "install", "--reinstall", "-y", package, limit=300)
+    note("the chosen app stays after installing again", default_app() == want, now=default_app())
 
 
 LUNCH = """# Lunch on Birch Island
@@ -490,17 +526,25 @@ def agent():
     # Window buttons can be red too: a dot that was there before the change isn't one.
     fresh = [d for d in dots(image) if all(abs(d[0]-q[0]) > 6 or abs(d[1]-q[1]) > 6 for q in quiet)]
     note("red dots show where words were taken out", len(fresh) >= 2, found=len(fresh))
-    if fresh:
-        click(*fresh[-1])
+    line = next((t for t in read(image) if "blanketincase" in squeeze(t[0])), None)
+    # Smoothed letters have reddish edges. The dot hangs under the line, at its foot.
+    at = [d for d in fresh if line and line[1] < d[0] < line[3] and (line[2]+line[4])/2 < d[1] < line[4]+12]
+    at.sort(key=lambda d: -d[1])
+    note("the line that lost a word has a dot", bool(at), places=[[round(float(v)) for v in d] for d in at])
+    for dot in at[:3]:
+        click(*dot)
         time.sleep(1)
         look("dot-clicked")
+        if see("Restore", 1):
+            break
+    if at:
         note("a click on the dot shows the word", see("Restore", 3) and see("red", 2))
         clipboard("nothing")
         note("Copy can be clicked", press("Copy"))
         note("Copy takes the removed word", clipboard().strip() == "red", clipboard=clipboard()[:40])
         look("copied")
         if not see("Restore", 1):
-            click(*fresh[-1])
+            click(*dot)
             time.sleep(1)
         note("Restore can be clicked", press("Restore"))
         time.sleep(2.5)
@@ -673,7 +717,9 @@ def dark():
 def latest():
     start(put("Night.md", TOUR))
     see("North Pier", 20)
-    if mac:
+    if linux:
+        run("xdg-settings", "set", "default-web-browser", "google-chrome.desktop", check=False)
+    if not win or see("Help", 2):
         note("there is a Help menu", press("Help", last=False))
         look("help-menu")
         note("Get the Latest Version is in the Help menu", press("Get the Latest Version", last=False))
@@ -733,12 +779,12 @@ def remove():
     note("the default editor is the same after removing", default_app() == before["default"], now=default_app())
 
 
-CASES = [("install", install), ("first", first), ("typing", typing), ("writing", writing), ("mdx", mdx), ("export", export),
+CASES = [("install", install), ("first", first), ("typing", typing), ("writing", writing), ("mdx", mdx), ("export", export), ("paper", paper),
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
-         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove)]
+         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
-PARTS = dict(writing="install first typing writing mdx export big beside remove",
+PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
