@@ -1507,6 +1507,12 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         "removal-restore" => {
             return d.panes[k].restore_change(d.office)
         }
+        // One line of the list of changes: how many there are, and Restore on one of them.
+        "listed-count" => { return d.panes[k].changes.items.len() == n.to_u64() }
+        "listed-restore" => {
+            let i = paper_of(papers, d.panes[k].id) ?? { return false }
+            return d.panes[k].restore_listed(d.office, n.to_u64(), papers[i].content())
+        }
         "removal-state" => {
             let open = d.panes[k].removal_popup is .Some(_)
             let can_r = d.panes[k].can_restore_removal(d.office)

@@ -484,3 +484,68 @@ test "marks repair random 4000 pairs: exact piece restore in random order, visib
         assert failures == 0
     }
 }
+
+/// Two texts that differ only where nobody can see it.
+priv fn mr_same_ink(a: [u8], b: [u8]) -> bool {
+    let strip = fn(d: [u8]) -> Vec<u8> {
+        let out: Vec<u8> = []
+        for i in 0..d.len() { if d[i] > 32 && !(i < 3 && d.len() >= 3 && d[0] == 239 && d[1] == 187 && d[2] == 191) { out.push(d[i]) } }
+        out
+    }
+    strip(a) == strip(b)
+}
+
+test "every change in the list restores byte for byte, additions too, in any order" {
+    let failures = 0u64
+    let restored = 0u64
+    let additions = 0u64
+    for seed in 1u64..=1500 {
+        let r = MrRng { x: seed * 7368787 + 77 }
+        let blocks: Vec<str> = []
+        for _ in 0..2 + r.next(5) { blocks.push(mr_block(mut r, r.next(8))) }
+        let pick = r.next(6)
+        let eol = if pick == 0 { "\r\n" } else if pick == 1 { "\r" } else { "\n" }
+        let bom = r.next(8) == 0
+        let trailing = r.next(4) != 0
+        let rb = MrRng { x: seed * 7919 + 13 }
+        let before = mr_build(mut rb, blocks.view_of(), eol.clone(), bom, trailing, false)
+        let after = mr_mutate(mut r, blocks.view_of(), eol, bom, trailing, false)
+        let b = std.bytes.of_str(before)
+        let cur = std.bytes.of_str(after).to_vec()
+        let c = ChangesOnDisk {}
+        let first = 0u64
+        let clicks = 0u64
+        loop {
+            let odoc = text.Document.open(b, text.Options {})?
+            defer odoc.close()
+            let doc = text.Document.open(cur.view_of(), text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(std.text.from_utf8_lossy(cur.view_of()), markdown.Options.github())
+            defer tree.close()
+            c.accept_trees(odoc.text(), doc.text(), .None, .Some(tree))
+            if clicks == 0 { first = c.items.len() }
+            // One line for each mark with a tab, and nothing in the list without a mark.
+            let tabs = 0u64
+            for item in c.items { if item.removal is .Some(_) { tabs += 1 } }
+            if tabs != c.removals.len() || c.items.is_empty() != c.marks.is_empty() { failures += 1; break }
+            if c.items.is_empty() { break }
+            if clicks >= first + 2 { failures += 1; break }
+            let i = r.next(c.items.len())
+            let .Some(back) = c.restore_of(i, doc.text()) else { failures += 1; break }
+            let q = c.items[i].piece
+            if c.items[i].removal is .Some(k) && c.removals[k].can_restore &&
+                (c.removals[k].restore_text != back.restore_text || c.removals[k].replace_from != back.replace_from || c.removals[k].replace_to != back.replace_to) { failures += 1; break }
+            if back.restore_text.is_empty() { additions += 1 }
+            let (old_side, new_side) = c.sides(i, doc.text())
+            if old_side.is_empty() != (q.old_from == q.old_to) || new_side.is_empty() != (q.new_from == q.new_to) { failures += 1; break }
+            let next = apply_removal_restore(cur.view_of(), back)
+            if next.view_of() != apply_piece_restore(b, cur.view_of(), q).view_of() { failures += 1; break }
+            cur = move next
+            clicks += 1
+            restored += 1
+        }
+        if !mr_same_ink(cur.view_of(), b) { failures += 1 }
+    }
+    assert failures == 0
+    assert restored > 1500 && additions > 200
+}
