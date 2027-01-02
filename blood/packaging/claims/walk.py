@@ -1288,7 +1288,7 @@ def button():
     keys("cmd", "," if mac else "comma")
     time.sleep(2.5)
     look("settings")
-    label = "Choose Default Apps" if win else "Default"
+    label = "Set default"
     found = [t[0] for t in read(screen()) if "default" in t[0].lower()]
     note("Settings has the default app option", bool(found), shown=found)
     press(label)
@@ -1334,10 +1334,21 @@ def mapped():
     run("net", "use", "Z:", "/delete", "/y", check=False)
 
 
-def full():
-    """No room for the recovery copy. Either the words come back after a crash, or the app says that they wouldn't."""
-    if win:
-        return
+def windows():
+    return run(os.environ["HAND"], "windows") if mac else ""
+
+
+def every_window():
+    """The words of each open note, window by window."""
+    got = []
+    for _ in range(4):
+        got.append(whole())
+        keys("cmd", "`") if mac else keys("alt", "Tab")
+        time.sleep(1)
+    return got
+
+
+def small_disk():
     room = Path(os.environ["RUNNER_TEMP"])/"small-disk"
     room.mkdir()
     if mac:
@@ -1348,61 +1359,126 @@ def full():
         run("sudo", "mount", "-t", "tmpfs", "-o", f"size=2m,uid={os.getuid()},mode=700", "tmpfs", room)
     (room/"simplemd-blood").mkdir()
     (room/"simplemd-blood/config").write_text("autosave = false\n")
+    return room
+
+
+def fill(room):
+    for size in (65536, 1024, 1):
+        try:
+            with open(room/f"fill{size}", "wb", buffering=0) as f:
+                while f.write(b"x"*size):
+                    pass
+        except OSError:
+            pass
+
+
+def empty(room):
+    for f in [*room.glob("fill*"), *(room/"simplemd-blood/drafts").glob("*.smd")]:
+        f.unlink()
+
+
+def full():
+    """No room for the recovery copy. Either the words come back after a crash, or the app says that they wouldn't."""
+    if win:
+        return
+    room = small_disk()
     said = lambda: "recoveryfailed" in squeeze(words())
-
-    def fill():
-        for size in (65536, 1024, 1):
-            try:
-                with open(room/f"fill{size}", "wb", buffering=0) as f:
-                    while f.write(b"x"*size):
-                        pass
-            except OSError:
-                pass
-
-    def opened(name):
-        path = put(name, "# Full\n\nA quiet line.\n")
+    for name, filled in (("Roomy", False), ("Few words", True)):
+        path = put(name+".md", "# Full\n\nA quiet line.\n")
         started(path, XDG_CONFIG_HOME=room)
         see("quiet line", 20)
         keys("cmd", "alt", "3")
         time.sleep(1)
-        fill()
+        if filled:
+            fill(room)
         to_end()
-        return path
-
-    path = opened("Few words.md")
-    write("\nThe lantern stayed on")
-    time.sleep(4)
-    look("full-disk-few-words")
-    told = said()
-    kill()
-    for f in room.glob("fill*"):
-        f.unlink()
+        write("\nThe lantern stayed on")
+        time.sleep(4)
+        look(name+"-typed")
+        told = said()
+        drafts = [(f.name, f.stat().st_size, f.stat().st_blocks) for f in (room/"simplemd-blood/drafts").glob("*.smd")]
+        kill()
+        for f in room.glob("fill*"):
+            f.unlink()
+        started(path, XDG_CONFIG_HOME=room)
+        time.sleep(6)
+        look(name+"-again")
+        seen = windows()
+        texts = every_window()
+        back = any("The lantern stayed on" in t for t in texts)
+        note(f"{name}: the words come back after a crash, or the app warned", told or back, told=told, back=back, drafts=drafts, windows=seen, texts=texts)
+        kill()
+        empty(room)
+    path = put("Many words.md", "# Full\n\nA quiet line.\n")
     started(path, XDG_CONFIG_HOME=room)
-    time.sleep(5)
-    text = whole()
-    look("full-disk-few-words-again")
-    note("a few words on a full disk come back after a crash, or the app warned", told or "The lantern stayed on" in text, told=told, back="The lantern stayed on" in text)
-    kill()
-
-    path = opened("Many words.md")
+    see("quiet line", 20)
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    fill(room)
+    to_end()
     clipboard("\n"+"Many more words went into this note today.\n"*3000)
     keys("cmd", "v")
-    time.sleep(3)
-    look("full-disk-many-words")
-    at = None
-    for second in range(45):
-        if said():
-            at = second+3
-            break
-        time.sleep(1)
-    look("full-disk-many-words-later")
-    note("the app says that it can't keep a recovery copy", at is not None, seconds=at, shown=words()[-300:], free=shutil.disk_usage(room).free)
+    time.sleep(4)
+    shown = words(look("Many-words"))
+    note("the app says that it can't keep a recovery copy", "recoveryfailed" in squeeze(shown), shown=shown[-120:], free=shutil.disk_usage(room).free)
     keys("cmd", "s")
     time.sleep(2)
-    look("full-disk-saved")
+    look("Many-words-saved")
     note("saving still works", path.read_text(encoding="utf-8").count("Many more words") == 3000)
     kill()
     run(*(["hdiutil", "detach", "-force", room] if mac else ["sudo", "umount", room]), check=False)
+
+
+def focus():
+    """Which window has the keyboard after a start, also when an unsaved note comes back beside the one that was opened."""
+    if not mac:
+        return
+    for turn in range(4):
+        back = turn % 2
+        if back:
+            path = put(f"Left {turn}.md", "# Left\n\nA quiet line.\n")
+            config("autosave = false\n")
+            start(path)
+            see("quiet line", 20)
+            keys("cmd", "alt", "3")
+            time.sleep(1)
+            to_end()
+            write("\nUnsaved words")
+            time.sleep(1.5)
+            kill()
+        tour = put(f"Opened {turn}.md", "# Opened\n\nNorth Pier\n")
+        start(tour)
+        see("North Pier", 20)
+        kind = "with a note that came back" if back else "alone"
+        at_once = windows()
+        time.sleep(3)
+        later = windows()
+        look(f"focus-{turn}")
+        note(f"the opened note has the keyboard, {kind}", f'AXFocusedWindow "{tour.stem}' in later or None, at_once=at_once, later=later)
+        keys("cmd", "alt", "3")
+        time.sleep(1)
+        write("zqk")
+        time.sleep(.8)
+        keys("cmd", "s")
+        time.sleep(1.5)
+        note(f"typing goes into the opened note, {kind}", "zqk" in tour.read_text(), text=tour.read_text()[:80])
+        keys("cmd", ",")
+        time.sleep(3)
+        shown = windows()
+        look(f"focus-{turn}-settings")
+        note(f"Settings comes to the front, {kind}", 'AXFocusedWindow "Settings"' in shown and shown.split(";")[0].endswith('"Settings"'), windows=shown)
+        kill()
+        # Settings right after the window shows, as in the try that looked wrong.
+        start(tour)
+        see("North Pier", 20)
+        keys("cmd", ",")
+        time.sleep(3)
+        shown = windows()
+        look(f"focus-{turn}-settings-at-once")
+        note(f"Settings comes to the front right after the start, {kind}", 'AXFocusedWindow "Settings"' in shown and shown.split(";")[0].endswith('"Settings"'), windows=shown)
+        kill()
+        shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+    config("")
 
 
 def settings_remove():
@@ -1436,13 +1512,13 @@ CASES = [("install", install), ("first", first), ("typing", typing), ("writing",
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
          ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced),
-         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("button", button),
+         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("focus", focus), ("button", button),
          ("settings-remove", settings_remove)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
              dialogs="install dialogs", replace="install replaced",
-             rest="install picked places terminal mapped full button settings-remove")
+             rest="install terminal full focus button settings-remove")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue

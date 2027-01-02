@@ -1,4 +1,4 @@
-// hand size | click X Y | key CODE,MODS... | handler FILE | choose APP FILE: the mouse, the screen and the default app on GitHub's Mac. Used by walk.py only.
+// hand size | click X Y | key CODE,MODS... | handler FILE | choose APP FILE | windows: the mouse, the screen and the default app on GitHub's Mac. Used by walk.py only.
 #import <Cocoa/Cocoa.h>
 int main(int n, char **v) { @autoreleasepool {
     if (!getenv("GITHUB_ACTIONS")) return 1;
@@ -18,6 +18,25 @@ int main(int n, char **v) { @autoreleasepool {
                 dispatch_semaphore_signal(done);
             }];
         dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
+    } else if ([what isEqual:@"windows"]) {
+        // The app's windows from front to back, and which one has the keyboard.
+        for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID))) {
+            if (![w[(id)kCGWindowOwnerName] isEqual:@"SimpleMD"] && ![w[(id)kCGWindowOwnerName] isEqual:@"simplemd-blood"]) continue;
+            NSDictionary *b = w[(id)kCGWindowBounds];
+            if ([b[@"Width"] intValue] < 100 || [b[@"Height"] intValue] < 100) continue;
+            printf("%s pid %d layer %d at %d,%d %dx%d \"%s\"; ", w[(id)kCGWindowIsOnscreen] ? "shown" : "hidden", [w[(id)kCGWindowOwnerPID] intValue],
+                [w[(id)kCGWindowLayer] intValue], [b[@"X"] intValue], [b[@"Y"] intValue], [b[@"Width"] intValue], [b[@"Height"] intValue], [w[(id)kCGWindowName] ?: @"" UTF8String]);
+        }
+        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+        printf("| front app %s %d | ", front.localizedName.UTF8String, front.processIdentifier);
+        AXUIElementRef app = AXUIElementCreateApplication(front.processIdentifier);
+        for (NSString *name in @[@"AXFocusedWindow", @"AXMainWindow"]) {
+            CFTypeRef w = NULL, title = NULL;
+            AXError e = AXUIElementCopyAttributeValue(app, (__bridge CFStringRef)name, &w);
+            if (!e && w) AXUIElementCopyAttributeValue(w, kAXTitleAttribute, &title);
+            printf("%s \"%s\" (%d) ", name.UTF8String, title ? [(__bridge NSString *)title UTF8String] : "none", e);
+        }
+        printf("\n");
     } else if ([what isEqual:@"key"]) {
         // MODS: 1 Command, 2 Shift, 4 Option, pressed and let go like the keys on a keyboard.
         // Arrows and Page keys carry the flags a keyboard gives them.
