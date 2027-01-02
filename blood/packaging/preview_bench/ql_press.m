@@ -1,0 +1,604 @@
+// ql_press: presses Space on the selected Finder file on a GitHub-hosted Mac,
+// records ScreenCaptureKit frames with hardware display timestamps, closes Quick Look
+// with Escape, and finds the first frame where the note's words appear via Vision OCR.
+// Refuses to run anywhere outside GitHub-hosted macOS runners.
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <Vision/Vision.h>
+#import <os/log.h>
+#include <mach/mach_time.h>
+#include <time.h>
+
+static double nowMs(void) {
+    return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6;
+}
+
+static mach_timebase_info_data_t timebaseInfo(void) {
+    static mach_timebase_info_data_t tb;
+    if (!tb.denom) mach_timebase_info(&tb);
+    return tb;
+}
+
+static BOOL isHostedGitHubMac(void) {
+    const char *gha = getenv("GITHUB_ACTIONS");
+    const char *env = getenv("RUNNER_ENVIRONMENT");
+    return gha && !strcmp(gha, "true") && env && !strcmp(env, "github-hosted");
+}
+
+@interface CapturedFrame : NSObject
+@property double stamp;      // Hardware display timestamp (CLOCK_UPTIME_RAW ms)
+@property double shown;      // Same as stamp (for prev-frame lower bound)
+@property double delivered;  // Callback arrival time (CLOCK_UPTIME_RAW ms)
+@property NSData *bytes;     // LZ4-compressed luma plane (shared pointer if identical)
+@end
+
+@implementation CapturedFrame
+@end
+
+enum { MaxWidth = 1440, MaxHeight = 960, MaxFrames = 1200, MaxBytes = 96 * 1024 * 1024 };
+
+@interface ScreenRecorder : NSObject <SCStreamOutput, SCStreamDelegate>
+@property NSMutableArray<CapturedFrame *> *frames;
+@property CapturedFrame *baseline;
+@property size_t width, height, stride, bytes;
+@property dispatch_semaphore_t readySem;
+@property (atomic) BOOL recording;
+@property (atomic) double pressTime;
+@property (atomic) NSString *failure;
+@end
+
+@implementation ScreenRecorder
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _frames = [NSMutableArray new];
+        _readySem = dispatch_semaphore_create(0);
+    }
+    return self;
+}
+
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
+    self.failure = [NSString stringWithFormat:@"stream stopped: %@", error.localizedDescription ?: @"unknown"];
+}
+
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
+    if (type != SCStreamOutputTypeScreen) return;
+    double delivered = nowMs();
+    @autoreleasepool {
+        if (self.failure || !CMSampleBufferIsValid(sample)) return;
+        NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+        NSNumber *status = info.firstObject[SCStreamFrameInfoStatus];
+        if (!status || (status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted)) return;
+        CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
+        if (!buffer) return;
+        if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
+            CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)) {
+            self.failure = @"unexpected pixel format";
+            return;
+        }
+
+        mach_timebase_info_data_t tb = timebaseInfo();
+        NSNumber *ticks = info.firstObject[SCStreamFrameInfoDisplayTime];
+        double stamp = delivered;
+        if (ticks && ticks.unsignedLongLongValue > 0) {
+            stamp = (double)ticks.unsignedLongLongValue * (double)tb.numer / (double)tb.denom / 1e6;
+        } else {
+            CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample);
+            if (CMTIME_IS_NUMERIC(pts)) stamp = CMTimeGetSeconds(pts) * 1000.0;
+        }
+        if (!isfinite(stamp) || stamp > delivered + 50.0) stamp = delivered;
+
+        size_t w = CVPixelBufferGetWidthOfPlane(buffer, 0);
+        size_t h = CVPixelBufferGetHeightOfPlane(buffer, 0);
+        size_t stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
+        if (!_width) { _width = w; _height = h; _stride = stride; }
+        if (!w || !h || w != _width || h != _height || stride != _stride) {
+            CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+            self.failure = @"unexpected frame size";
+            return;
+        }
+
+        NSData *gray = [NSData dataWithBytesNoCopy:CVPixelBufferGetBaseAddressOfPlane(buffer, 0)
+                                            length:stride * h
+                                      freeWhenDone:NO];
+        NSData *compressed = [gray compressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+        if (!compressed) {
+            self.failure = @"compression failed";
+            return;
+        }
+
+        CapturedFrame *frame = [CapturedFrame new];
+        frame.stamp = stamp;
+        frame.shown = stamp;
+        frame.delivered = delivered;
+        frame.bytes = compressed;
+
+        if (!self.recording) {
+            BOOL first = (_baseline == nil);
+            _baseline = frame;
+            if (first) dispatch_semaphore_signal(_readySem);
+            return;
+        }
+
+        // Ignore frames whose hardware display time predates the keypress.
+        if (stamp < self.pressTime) {
+            _baseline = frame;
+            return;
+        }
+
+        if (_frames.count >= MaxFrames) {
+            self.failure = @"frame count limit";
+            return;
+        }
+
+        CapturedFrame *prev = _frames.lastObject ?: _baseline;
+        if (prev && [compressed isEqualToData:prev.bytes]) {
+            frame.bytes = prev.bytes;
+            [_frames addObject:frame];
+        } else if (_bytes + compressed.length > MaxBytes) {
+            self.failure = @"frame memory limit";
+        } else {
+            _bytes += compressed.length;
+            [_frames addObject:frame];
+        }
+    }
+}
+
+- (CGImageRef)copyImageForFrame:(CapturedFrame *)frame {
+    @autoreleasepool {
+        NSData *gray = [frame.bytes decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
+        if (!gray || gray.length != _stride * _height) return NULL;
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)gray);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
+        CGImageRef img = CGImageCreate(_width, _height, 8, 8, _stride, space,
+                                       (CGBitmapInfo)kCGImageAlphaNone, provider, NULL, false,
+                                       kCGRenderingIntentDefault);
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+        return img;
+    }
+}
+
+- (BOOL)saveFrame:(CapturedFrame *)frame toPath:(NSString *)path {
+    CGImageRef img = [self copyImageForFrame:frame];
+    if (!img) return NO;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
+    CGImageRelease(img);
+    NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    return [png writeToFile:path atomically:YES];
+}
+
+@end
+
+static NSString *ocrText(CGImageRef img) {
+    VNRecognizeTextRequest *req = [VNRecognizeTextRequest new];
+    req.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    req.minimumTextHeight = 0.008;
+    req.recognitionLanguages = @[@"en-US"];
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:img options:@{}];
+    if (![handler performRequests:@[req] error:nil]) return nil;
+    NSMutableArray<NSString *> *lines = [NSMutableArray new];
+    for (VNRecognizedTextObservation *obs in req.results) {
+        VNRecognizedText *top = [obs topCandidates:1].firstObject;
+        if (top.string.length) [lines addObject:top.string];
+    }
+    return [lines componentsJoinedByString:@"\n"];
+}
+
+static BOOL textHasWords(NSString *text) {
+    if (!text.length) return NO;
+    BOOL h = [text rangeOfString:@"Harbor\\s+Beacon"
+                         options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+    BOOL b = [text rangeOfString:@"stone\\s+pier"
+                         options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+    return h && b;
+}
+
+static BOOL textHasTag(NSString *text, NSString *tag) {
+    if (!tag.length) return YES;
+    if (!text.length) return NO;
+    NSString *esc = [NSRegularExpression escapedPatternForString:tag];
+    // Allow OCR to introduce whitespace around hyphens.
+    esc = [esc stringByReplacingOccurrencesOfString:@"\\-" withString:@"\\s*-\\s*"];
+    return [text rangeOfString:esc options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+}
+
+static void postKey(CGKeyCode keyCode) {
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef down = CGEventCreateKeyboardEvent(src, keyCode, true);
+    CGEventRef up = CGEventCreateKeyboardEvent(src, keyCode, false);
+    CGEventPost(kCGHIDEventTap, down);
+    usleep(12000);
+    CGEventPost(kCGHIDEventTap, up);
+    CFRelease(down);
+    CFRelease(up);
+    if (src) CFRelease(src);
+}
+
+static NSMutableDictionary<NSNumber *, NSDictionary *> *onScreenLargeWindows(void) {
+    NSMutableDictionary<NSNumber *, NSDictionary *> *map = [NSMutableDictionary new];
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *w in list) {
+        CGRect r = CGRectZero;
+        CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r);
+        double alpha = [w[(id)kCGWindowAlpha] doubleValue];
+        if (alpha < 0.1 || r.size.width < 200 || r.size.height < 150) continue;
+        NSNumber *wid = w[(id)kCGWindowNumber];
+        if (wid) map[wid] = w;
+    }
+    return map;
+}
+
+static void emitJSON(NSDictionary *dict) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:NSJSONWritingSortedKeys error:nil];
+    fwrite(data.bytes, 1, data.length, stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+}
+
+static int runCheck(void) {
+    mach_timebase_info_data_t tb = timebaseInfo();
+    CGRect bounds = CGDisplayBounds(CGMainDisplayID());
+    [NSApplication sharedApplication];
+    NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
+    NSScreen *screen = NSScreen.screens.firstObject;
+    emitJSON(@{
+        @"screen_width_pt": @(bounds.size.width),
+        @"screen_height_pt": @(bounds.size.height),
+        @"scale": @(screen ? screen.backingScaleFactor : 1.0),
+        @"hz": @(screen ? (long)screen.maximumFramesPerSecond : 60),
+        @"mach_numer": @(tb.numer),
+        @"mach_denom": @(tb.denom),
+        @"capture_ok": @(CGPreflightScreenCaptureAccess()),
+        @"post_ok": @(CGPreflightPostEventAccess()),
+        @"uptime_ms": @(nowMs()),
+    });
+    return 0;
+}
+
+static int runUTType(const char *path) {
+    NSURL *url = [NSURL fileURLWithPath:@(path)];
+    UTType *type = nil;
+    NSError *err = nil;
+    [url getResourceValue:&type forKey:NSURLContentTypeKey error:&err];
+    emitJSON(@{
+        @"path": @(path),
+        @"uttype": type ? type.identifier : NSNull.null,
+        @"conforms_plain_text": @(type ? [type conformsToType:UTTypePlainText] : NO),
+        @"error": err ? err.localizedDescription : NSNull.null,
+    });
+    return type ? 0 : 1;
+}
+
+static int runPress(NSString *variant, int pressNum, NSString *requireTag,
+                    double captureMs, NSString *saveLastPath, NSString *saveFirstPath) {
+    mach_timebase_info_data_t tb = timebaseInfo();
+    NSMutableDictionary *out = [@{
+        @"variant": variant ?: @"unknown",
+        @"press": @(pressNum),
+        @"mach_numer": @(tb.numer),
+        @"mach_denom": @(tb.denom),
+        @"outcome": @"error",
+    } mutableCopy];
+
+    if (!CGPreflightScreenCaptureAccess()) {
+        out[@"why"] = @"capture unavailable";
+        emitJSON(out);
+        return 1;
+    }
+    if (!CGPreflightPostEventAccess()) {
+        out[@"why"] = @"post event unavailable";
+        emitJSON(out);
+        return 1;
+    }
+
+    dispatch_semaphore_t scSem = dispatch_semaphore_create(0);
+    __block SCDisplay *display = nil;
+    __block NSError *scErr = nil;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES
+                                               onScreenWindowsOnly:YES
+                                                 completionHandler:^(SCShareableContent *content, NSError *error) {
+        display = content.displays.firstObject;
+        scErr = error;
+        dispatch_semaphore_signal(scSem);
+    }];
+    if (dispatch_semaphore_wait(scSem, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC)) || !display) {
+        out[@"why"] = scErr ? scErr.localizedDescription : @"no display";
+        emitJSON(out);
+        return 1;
+    }
+
+    [NSApplication sharedApplication];
+    NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
+    NSScreen *screen = NSScreen.screens.firstObject;
+    double scale = screen ? screen.backingScaleFactor : 1.0;
+    double rawW = display.width * scale;
+    double rawH = display.height * scale;
+    double fit = MIN(1.0, MIN((double)MaxWidth / rawW, (double)MaxHeight / rawH));
+    size_t capW = (size_t)(2 * ceil(rawW * fit / 2.0));
+    size_t capH = (size_t)(2 * ceil(rawH * fit / 2.0));
+    if (capW > MaxWidth) capW = MaxWidth;
+    if (capH > MaxHeight) capH = MaxHeight;
+
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+    SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+    cfg.width = capW;
+    cfg.height = capH;
+    cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    cfg.minimumFrameInterval = kCMTimeZero;
+    cfg.showsCursor = NO;
+    cfg.queueDepth = 8;
+
+    ScreenRecorder *rec = [ScreenRecorder new];
+    dispatch_queue_t q = dispatch_queue_create("ql_press.capture", DISPATCH_QUEUE_SERIAL);
+    SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:cfg delegate:rec];
+    NSError *addErr = nil;
+    if (![stream addStreamOutput:rec type:SCStreamOutputTypeScreen sampleHandlerQueue:q error:&addErr]) {
+        out[@"why"] = addErr ? addErr.localizedDescription : @"addStreamOutput failed";
+        emitJSON(out);
+        return 1;
+    }
+
+    dispatch_semaphore_t startSem = dispatch_semaphore_create(0);
+    __block NSError *startErr = nil;
+    [stream startCaptureWithCompletionHandler:^(NSError *error) {
+        startErr = error;
+        dispatch_semaphore_signal(startSem);
+    }];
+    if (dispatch_semaphore_wait(startSem, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC)) || startErr) {
+        out[@"why"] = startErr ? startErr.localizedDescription : @"startCapture timeout";
+        emitJSON(out);
+        return 1;
+    }
+
+    if (dispatch_semaphore_wait(rec.readySem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) || !rec.baseline) {
+        out[@"why"] = rec.failure ?: @"no baseline frame";
+        [stream stopCaptureWithCompletionHandler:nil];
+        emitJSON(out);
+        return 1;
+    }
+
+    // Verify note words are NOT already visible before pressing Space.
+    CGImageRef baseImg = [rec copyImageForFrame:rec.baseline];
+    NSString *baseText = baseImg ? ocrText(baseImg) : nil;
+    if (baseImg) CGImageRelease(baseImg);
+    if (textHasWords(baseText)) {
+        out[@"outcome"] = @"already_visible";
+        out[@"why"] = @"note words visible before keypress";
+        if (saveLastPath.length) [rec saveFrame:rec.baseline toPath:saveLastPath];
+        postKey(53); // Escape to clear any stray panel
+        dispatch_semaphore_t stopSem = dispatch_semaphore_create(0);
+        [stream stopCaptureWithCompletionHandler:^(NSError *e) { dispatch_semaphore_signal(stopSem); }];
+        dispatch_semaphore_wait(stopSem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        emitJSON(out);
+        return 0;
+    }
+
+    NSDictionary<NSNumber *, NSDictionary *> *beforeWins = onScreenLargeWindows();
+    os_log_t benchLog = os_log_create("com.jonathanrreed.qlbench", "harness");
+
+    __block double t0 = 0;
+    dispatch_sync(q, ^{
+        [rec.frames removeAllObjects];
+        rec.bytes = 0;
+        t0 = nowMs();
+        rec.pressTime = t0;
+        rec.recording = YES;
+    });
+
+    out[@"t0_uptime_ms"] = @(t0);
+    os_log_with_type(benchLog, OS_LOG_TYPE_DEFAULT,
+                     "bench_press variant=%{public}s press=%{public}d t0_ms=%.3f",
+                     variant.UTF8String, pressNum, t0);
+
+    // Press Space (key code 49) to open Quick Look.
+    postKey(49);
+
+    NSNumber *panelWID = nil;
+    double panelMs = -1;
+    double endAt = t0 + captureMs;
+
+    while (nowMs() < endAt && !rec.failure) {
+        @autoreleasepool {
+            if (!panelWID) {
+                NSDictionary<NSNumber *, NSDictionary *> *cur = onScreenLargeWindows();
+                for (NSNumber *wid in cur) {
+                    if (beforeWins[wid]) continue;
+                    NSDictionary *w = cur[wid];
+                    NSString *owner = w[(id)kCGWindowOwnerName] ?: @"";
+                    if ([owner isEqualToString:@"Finder"] ||
+                        [owner containsString:@"QuickLook"] ||
+                        [owner containsString:@"Preview"]) {
+                        panelWID = wid;
+                        panelMs = nowMs() - t0;
+                        CGRect r = CGRectZero;
+                        CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r);
+                        out[@"panel_ms"] = @(panelMs);
+                        out[@"panel_wid"] = wid;
+                        out[@"panel_owner"] = owner;
+                        out[@"panel_bounds"] = @[@(r.origin.x), @(r.origin.y), @(r.size.width), @(r.size.height)];
+                        break;
+                    }
+                }
+            }
+            usleep(2000);
+        }
+    }
+
+    // Stop capture and drain queue before closing panel and running OCR.
+    dispatch_semaphore_t stopSem = dispatch_semaphore_create(0);
+    [stream stopCaptureWithCompletionHandler:^(NSError *e) { dispatch_semaphore_signal(stopSem); }];
+    dispatch_semaphore_wait(stopSem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    dispatch_sync(q, ^{ rec.recording = NO; });
+
+    // Close Quick Look with Escape (key code 53) and confirm the panel is gone.
+    postKey(53);
+    BOOL closed = NO;
+    double closeStart = nowMs();
+    BOOL retriedEscape = NO;
+    if (!panelWID) {
+        usleep(150000);
+        closed = YES;
+    } else {
+        while (nowMs() - closeStart < 2500.0) {
+            @autoreleasepool {
+                NSDictionary<NSNumber *, NSDictionary *> *cur = onScreenLargeWindows();
+                if (!cur[panelWID]) {
+                    usleep(100000);
+                    closed = YES;
+                    break;
+                }
+                if (!retriedEscape && nowMs() - closeStart > 600.0) {
+                    retriedEscape = YES;
+                    postKey(53);
+                }
+                usleep(30000);
+            }
+        }
+    }
+    out[@"panel_closed"] = @(closed);
+
+    if (rec.failure) {
+        out[@"why"] = rec.failure;
+        emitJSON(out);
+        return 0;
+    }
+
+    NSArray<CapturedFrame *> *frames = rec.frames;
+    out[@"frames_count"] = @(frames.count);
+    if (!frames.count) {
+        out[@"outcome"] = @"no_frames";
+        if (saveLastPath.length && rec.baseline) [rec saveFrame:rec.baseline toPath:saveLastPath];
+        emitJSON(out);
+        return 0;
+    }
+
+    // Count distinct frames and find first visual change relative to baseline.
+    NSUInteger distinct = 0;
+    NSData *prevBytes = rec.baseline ? rec.baseline.bytes : nil;
+    double firstChangeMs = -1;
+    for (CapturedFrame *f in frames) {
+        if (f.bytes != prevBytes) {
+            distinct++;
+            if (firstChangeMs < 0) firstChangeMs = f.stamp - t0;
+            prevBytes = f.bytes;
+        }
+    }
+    out[@"distinct_frames"] = @(distinct);
+    if (firstChangeMs >= 0) out[@"first_change_ms"] = @(firstChangeMs);
+
+    if (saveLastPath.length) {
+        [rec saveFrame:frames.lastObject toPath:saveLastPath];
+    }
+
+    // OCR the last frame first.
+    NSMutableDictionary<NSData *, NSNumber *> *cache = [NSMutableDictionary new];
+    BOOL (^frameHasWords)(NSUInteger, NSString **) = ^BOOL(NSUInteger idx, NSString **textOut) {
+        CapturedFrame *f = frames[idx];
+        if (!textOut && cache[f.bytes]) return cache[f.bytes].boolValue;
+        CGImageRef img = [rec copyImageForFrame:f];
+        if (!img) return NO;
+        NSString *txt = ocrText(img);
+        CGImageRelease(img);
+        if (textOut) *textOut = txt;
+        BOOL ok = textHasWords(txt);
+        cache[f.bytes] = @(ok);
+        return ok;
+    };
+
+    NSString *lastText = nil;
+    NSUInteger high = frames.count - 1;
+    BOOL foundLast = frameHasWords(high, &lastText);
+    out[@"last_ocr_snippet"] = lastText.length > 400 ? [lastText substringToIndex:400] : (lastText ?: @"");
+    if (!foundLast) {
+        out[@"outcome"] = @"no_word";
+        emitJSON(out);
+        return 0;
+    }
+
+    if (requireTag.length) {
+        out[@"tag_matched"] = @(textHasTag(lastText, requireTag));
+    }
+
+    // Binary search for the first frame containing the words.
+    NSUInteger low = 0;
+    while (low < high) {
+        NSUInteger mid = low + (high - low) / 2;
+        if (low && frames[mid].bytes == frames[low - 1].bytes) {
+            low = mid + 1;
+        } else if (frames[mid].bytes == frames[high].bytes) {
+            high = mid;
+        } else if (frameHasWords(mid, NULL)) {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+
+    // Check every earlier distinct frame in case of transient repaint/flash.
+    for (NSUInteger i = 0; i < low; i++) {
+        if (frameHasWords(i, NULL)) {
+            low = i;
+            break;
+        }
+    }
+
+    if (saveFirstPath.length) {
+        [rec saveFrame:frames[low] toPath:saveFirstPath];
+    }
+
+    double wordStamp = frames[low].stamp;
+    double prevStamp = low > 0 ? frames[low - 1].shown : t0;
+    if (prevStamp < t0) prevStamp = t0;
+
+    out[@"outcome"] = @"ok";
+    out[@"word_ms"] = @(wordStamp - t0);
+    out[@"prev_frame_ms"] = @(prevStamp - t0);
+    out[@"word_step_ms"] = @(wordStamp - prevStamp);
+    out[@"delivery_lag_ms"] = @(frames[low].delivered - wordStamp);
+    out[@"word_frame_index"] = @(low);
+    emitJSON(out);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (!isHostedGitHubMac()) {
+            fprintf(stderr, "ql_press refuses to run outside GitHub-hosted macOS runners.\n");
+            return 2;
+        }
+        if (argc >= 2 && !strcmp(argv[1], "--check")) {
+            return runCheck();
+        }
+        if (argc >= 3 && !strcmp(argv[1], "--uttype")) {
+            return runUTType(argv[2]);
+        }
+        if (argc >= 2 && !strcmp(argv[1], "--press")) {
+            NSString *variant = @"unknown";
+            int pressNum = 1;
+            NSString *requireTag = nil;
+            double captureMs = 2800.0;
+            NSString *saveLast = nil;
+            NSString *saveFirst = nil;
+            for (int i = 2; i < argc; i++) {
+                if (!strcmp(argv[i], "--variant") && i + 1 < argc) variant = @(argv[++i]);
+                else if (!strcmp(argv[i], "--press-num") && i + 1 < argc) pressNum = atoi(argv[++i]);
+                else if (!strcmp(argv[i], "--require-tag") && i + 1 < argc) requireTag = @(argv[++i]);
+                else if (!strcmp(argv[i], "--capture-ms") && i + 1 < argc) captureMs = atof(argv[++i]);
+                else if (!strcmp(argv[i], "--save-last") && i + 1 < argc) saveLast = @(argv[++i]);
+                else if (!strcmp(argv[i], "--save-first") && i + 1 < argc) saveFirst = @(argv[++i]);
+                else {
+                    fprintf(stderr, "Unknown arg: %s\n", argv[i]);
+                    return 2;
+                }
+            }
+            return runPress(variant, pressNum, requireTag, captureMs, saveLast, saveFirst);
+        }
+        fprintf(stderr, "Usage: ql_press --check | --uttype PATH | --press ...\n");
+        return 2;
+    }
+}
