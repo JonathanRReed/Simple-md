@@ -138,14 +138,15 @@ def edit_text(expected,busy=False):
 
 
 def mode(index,label,before=None):
-    # Pick the actual toolbar button. A compact window uses the same
-    # command's keyboard shortcut instead of the collapsed menu.
-    if width>=680:
+    # Pick the actual toolbar button. A narrow window, or one file whose name
+    # needs the room, folds the buttons into a menu: use the shortcut there.
+    shown=width>=680 and two_files
+    if shown:
         click(width-386+[25,100,200,282][index],16 if win else 48)
     else:
         key("ctrl","alt",str(index))
     def selected(frame):
-        if width<680:
+        if not shown:
             # No button shows the choice here. Wait for the page itself; a view that never comes still fails.
             return before is None or difference(before,frame)>2500
         y=(7 if win else 39)*scale
@@ -156,8 +157,9 @@ def mode(index,label,before=None):
 
 
 def exercise(path,second,config,log):
-    global stage,window,width,height
+    global stage,window,width,height,two_files
     stage="launch"
+    two_files=False
     window=wait(lambda: ui.find(proc.pid),15)
     ui.focus(window)
     wait(lambda: ui.active(window))
@@ -243,6 +245,7 @@ def exercise(path,second,config,log):
     stage="Island map after Open"
     wait(lambda: ui.active(window) and "island map" in ui.title(window).lower())
     picture("08-opened")
+    two_files=True
     click(54,16 if win else 48)
     wait(lambda: "night ferry" in ui.title(window).lower())
     tabs=picture("09-tabs")
@@ -291,8 +294,9 @@ def exercise(path,second,config,log):
     edit_text("unsaved"+note)
     edit_text("unsaved"+note,busy=True)
     stage="unsaved close"
-    tab_width=min(210,max(112,(width-(320 if width>=680 else 114)-32)//2))
-    click(tab_width-14,16 if win else 48)
+    # The files button takes 32 points left of the tabs, the new tab button 32 right of them.
+    tab_width=min(210,max(112,(width-(386 if width>=680 else 180)-64)//2))
+    click(32+tab_width-14,16 if win else 48)
     def refused():
         if ui.dialog(window) is not None:
             ui.key("Escape")
