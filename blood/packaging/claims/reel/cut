@@ -326,7 +326,7 @@ def cut_from_stills(out_dir: Path, takes: list[str]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Cut silent SimpleMD Blood demo reel clips and full reel.")
+    parser = argparse.ArgumentParser(description="Cut silent SimpleMD demo reel clips and full reel.")
     parser.add_argument("batch", nargs="?", help="Recorded batch directory (omit with --from-stills).")
     parser.add_argument("out", nargs="?", help="Output directory (default: BATCH/out or reel/test-cut).")
     parser.add_argument("--from-stills", action="store_true",

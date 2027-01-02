@@ -25,7 +25,7 @@ static void statusChoices(NSString *title, NSArray<NSString *> *names, NSInteger
 }
 
 static NSDictionary *aboutText(void) {
-    return @{NSAboutPanelOptionApplicationName:@"SimpleMD Blood",@"Copyright":@"Jonathan Ray Reed\nMIT License"};
+    return @{NSAboutPanelOptionApplicationName:@"SimpleMD",@"Copyright":@"Jonathan Ray Reed\nMIT License"};
 }
 
 static BOOL hideOnClick(BOOL document,BOOL visible,BOOL active) {
@@ -72,8 +72,8 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme,uint32_t login
         if (!privateFind && !statusItem) {
             statusItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
             NSStatusBarButton *button=statusItem.button;
-            button.image=[NSImage imageWithSystemSymbolName:@"doc.text" accessibilityDescription:@"SimpleMD Blood"];
-            button.toolTip=@"SimpleMD Blood";
+            button.image=[NSImage imageWithSystemSymbolName:@"doc.text" accessibilityDescription:@"SimpleMD"];
+            button.toolTip=@"SimpleMD";
             button.target=target;
             button.action=@selector(showStatus:);
             [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
@@ -94,7 +94,7 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme,uint32_t login
             NSMenuItem *start=appItem(statusMenu,title,311);
             start.state=login%8==2 ? NSControlStateValueOn : login%8==3 ? NSControlStateValueMixed : NSControlStateValueOff;
         }
-        appItem(statusMenu,@"Quit SimpleMD Blood",7);
+        appItem(statusMenu,@"Quit SimpleMD",7);
     }
 }
 

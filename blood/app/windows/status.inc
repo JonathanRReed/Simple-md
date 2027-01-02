@@ -3,7 +3,7 @@
 struct StatusAction { const wchar_t *label; int tag; };
 static const StatusAction status_actions[]={
     {L"Settings…",97},{L"New Window",2},{L"New File",3},{L"Open…",1},
-    {L"Editing Mode",8},{L"Appearance",0},{L"Quit SimpleMD Blood",7}
+    {L"Editing Mode",8},{L"Appearance",0},{L"Quit SimpleMD",7}
 };
 static constexpr UINT status_message=WM_APP+2;
 static bool status_enabled;

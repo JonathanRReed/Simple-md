@@ -20,7 +20,7 @@ args = ["./reader", "--window"] + (["--dark"] if mode == "dark" else [])
 with subprocess.Popen(args) as reader:
     try:
         wid = subprocess.check_output(["timeout", "10", "xdotool", "search", "--sync",
-                                       "--onlyvisible", "--name", "^SimpleMD Blood$"]).splitlines()[0]
+                                       "--onlyvisible", "--name", "^SimpleMD$"]).splitlines()[0]
         win = screen.create_resource_object("window", int(wid))
         subprocess.run(["xdotool", "windowfocus", "--sync", wid], check=True)
 

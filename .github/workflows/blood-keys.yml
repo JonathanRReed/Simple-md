@@ -38,20 +38,20 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/app"
-          if [ -f SimpleMD-Blood-macOS-arm64.zip ]; then
-            ditto -x -k SimpleMD-Blood-macOS-arm64.zip /Applications
+          if [ -f SimpleMD-macOS-arm64.zip ]; then
+            ditto -x -k SimpleMD-macOS-arm64.zip /Applications
           else
             mkdir "$RUNNER_TEMP/volume"
-            hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume" SimpleMD-Blood-macOS-arm64.dmg
-            ditto "$RUNNER_TEMP/volume/SimpleMD Blood.app" "/Applications/SimpleMD Blood.app"
+            hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume" SimpleMD-macOS-arm64.dmg
+            ditto "$RUNNER_TEMP/volume/SimpleMD.app" "/Applications/SimpleMD.app"
             hdiutil detach "$RUNNER_TEMP/volume"
           fi
           cd "$GITHUB_WORKSPACE/blood/packaging/claims"
           clang -fobjc-arc -framework Cocoa hand.m -o "$RUNNER_TEMP/hand"
-          HAND="$RUNNER_TEMP/hand" python3 -Bu keys.py "/Applications/SimpleMD Blood.app" "$RUNNER_TEMP/keys"
+          HAND="$RUNNER_TEMP/hand" python3 -Bu keys.py "/Applications/SimpleMD.app" "$RUNNER_TEMP/keys"
       - name: Press letters and cursor keys faster than the app looks
         if: always()
-        run: MAC_SLOT_HELD=1 python3 -B blood/app/proof/two_window_keys.py "/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"
+        run: MAC_SLOT_HELD=1 python3 -B blood/app/proof/two_window_keys.py "/Applications/SimpleMD.app/Contents/MacOS/simplemd-blood"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

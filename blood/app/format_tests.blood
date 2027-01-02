@@ -194,7 +194,7 @@ test "format.About is actionable and only AppKit gets responder commands" {
         for editable in [true,false] {
             let about=0u64
             for e in platform_menu(editable,os).entries {
-                if e.label=="About SimpleMD Blood" {
+                if e.label=="About SimpleMD" {
                     assert if os==1 { e.tag== -1 } else { e.tag>0 }
                     about+=1
                 }

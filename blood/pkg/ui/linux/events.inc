@@ -168,7 +168,7 @@ void sm_title(uint64_t host, const uint8_t *title, size_t n, const uint8_t *path
     Surface *s = surface(host);
     if (!s || !s->x.win)
         return;
-    g_autofree char *name = g_strdup_printf("%.*s · SimpleMD Blood", (int)n, title);
+    g_autofree char *name = g_strdup_printf("%.*s · SimpleMD", (int)n, title);
     gtk_window_set_title(GTK_WINDOW(s->x.win), name);
 }
 static int keycode(KeySym k) {
@@ -414,7 +414,7 @@ static void drop(GtkWidget *widget, GdkDragContext *ctx, int x, int y, GtkSelect
 static void create_window(Surface *s) {
     Native *x = &s->x;
     x->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(x->win), "SimpleMD Blood");
+    gtk_window_set_title(GTK_WINDOW(x->win), "SimpleMD");
     GtkWidget *overlay = gtk_overlay_new();
     gtk_container_add(GTK_CONTAINER(x->win), overlay);
     x->area = note_area_new(x->host);

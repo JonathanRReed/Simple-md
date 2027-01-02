@@ -55,6 +55,19 @@ static BOOL panelApproved, replacementConfirmed;
 static NSInteger popupTag;
 static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally]; [testFindBoard releaseGlobally]; } }
 static NSWindow *current(void) { return testBoard ? testWindow : NSApp.keyWindow; }
+// When a dialog or a window closes, AppKit leaves the keyboard with no window, and typing would go nowhere until a click.
+static void giveKeys(NSWindow *window, NSResponder *field) {
+    if (!window.visible) return;
+    [window makeKeyWindow];
+    if (window.firstResponder == window && field) [window makeFirstResponder:field];
+}
+static NSModalResponse keepKeys(NSModalResponse (^dialog)(void)) {
+    NSWindow *before = NSApp.keyWindow;
+    NSResponder *field = before.firstResponder;
+    NSModalResponse answer = dialog();
+    giveKeys(before,field);
+    return answer;
+}
 static NSMutableDictionary<NSNumber *, NSArray *> *watches;
 
 // Before the first attachment the main thread will drain both queues
@@ -335,6 +348,19 @@ void sm_attach(uint64_t host) {
             once = YES;
             [NSNotificationCenter.defaultCenter addObserver:target selector:@selector(visibility:)
                 name:NSWindowDidChangeOcclusionStateNotification object:nil];
+            [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification
+                object:nil queue:nil usingBlock:^(NSNotification *note) {
+                    NSWindow *left = note.object;
+                    dispatch_async(dispatch_get_main_queue(),^{
+                        // Spotlight and the like take the keyboard too, but then the window is still there.
+                        if (left.visible || !NSApp.active || NSApp.keyWindow || NSApp.modalWindow) return;
+                        for (NSWindow *window in NSApp.orderedWindows) {
+                            if (!window.visible || !host_of(window)) continue;
+                            giveKeys(window,nil);
+                            return;
+                        }
+                    });
+                }];
             installDropHandlers(v.class);
             NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
             [workspace addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
@@ -647,7 +673,11 @@ void sm_open_panel(void) {
         }
         NSOpenPanel *p = NSOpenPanel.openPanel;
         p.allowsMultipleSelection = YES;
+        NSWindow *before = NSApp.keyWindow;
+        NSResponder *field = before.firstResponder;
         [p beginWithCompletionHandler:^(NSModalResponse r) {
+            // The note stayed in reach meanwhile, so another window may have the keyboard by now.
+            if (!NSApp.keyWindow || NSApp.keyWindow == p) giveKeys(before,field);
             if (r == NSModalResponseOK) openSelection(p.URLs);
         }];
     }
@@ -1279,7 +1309,7 @@ static uint64_t savePanel(const uint8_t *root, size_t n, NSString *name, uint8_t
                 }
                 panel.allowedContentTypes = types;
             }
-            if ([panel runModal] == NSModalResponseOK) path = panel.URL.path;
+            if (keepKeys(^{ return [panel runModal]; }) == NSModalResponseOK) path = panel.URL.path;
         }
         NSData *data = [path dataUsingEncoding:NSUTF8StringEncoding];
         if (!data.length || data.length > cap) return 0;
@@ -1346,7 +1376,7 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
             }
             panel.allowedContentTypes=types;
             if (n) panel.directoryURL = [NSURL fileURLWithPath:base isDirectory:YES];
-            if ([panel runModal] != NSModalResponseOK) return 0;
+            if (keepKeys(^{ return [panel runModal]; }) != NSModalResponseOK) return 0;
             path = panel.URL.path;
         }
         if (!path || ![assetTypes() containsObject:path.pathExtension.lowercaseString]) return 0;

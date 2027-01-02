@@ -46,7 +46,7 @@ int main(int argc,const char **argv) {
         NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
         NSURL *app=[NSURL fileURLWithPath:args[1] isDirectory:YES];
         pid_t pid=args[2].intValue;
-        if(pid<=1 || ![app.lastPathComponent isEqual:@"SimpleMD Blood.app"]) return 1;
+        if(pid<=1 || ![app.lastPathComponent isEqual:@"SimpleMD.app"]) return 1;
         for(unsigned i=0;i<600 && !kill(pid,0);i++) usleep(100000);
         if(kill(pid,0)==0 || errno!=ESRCH) return 1;
         NSData *zip=[NSFileHandle.fileHandleWithStandardInput readDataOfLength:64*1024*1024+1];
@@ -87,7 +87,7 @@ int main(int argc,const char **argv) {
             if(result==Restored || result==OldStartFailed || result==RestoreFailed) {
                 [NSApplication sharedApplication];
                 NSAlert *alert=[NSAlert new];
-                alert.messageText=@"SimpleMD Blood could not finish the update.";
+                alert.messageText=@"SimpleMD could not finish the update.";
                 if(result==RestoreFailed) alert.informativeText=[NSString stringWithFormat:@"Your previous version is in %@.",work.path];
                 else if(result==OldStartFailed) alert.informativeText=@"Your previous version is back in place. Open it from Applications.";
                 else alert.informativeText=[NSString stringWithFormat:@"Version %@ is back in place. If it doesn’t open, start it from Applications.",from];

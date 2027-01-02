@@ -183,8 +183,8 @@ with tempfile.TemporaryDirectory() as tmp:
         ("/tmp/.mount_simplemd/simplemd-blood",)
         if sys.platform == "linux"
         else (
-            "/Volumes/SimpleMD/SimpleMD Blood.app/Contents/MacOS/simplemd-blood",
-            "/private/var/folders/xx/AppTranslocation/1234/d/SimpleMD Blood.app/Contents/MacOS/simplemd-blood",
+            "/Volumes/SimpleMD/SimpleMD.app/Contents/MacOS/simplemd-blood",
+            "/private/var/folders/xx/AppTranslocation/1234/d/SimpleMD.app/Contents/MacOS/simplemd-blood",
         )
     )
     want_msg = "unpack" if sys.platform == "linux" else "Applications"
@@ -197,7 +197,7 @@ with tempfile.TemporaryDirectory() as tmp:
     good_bin = (
         "/opt/simplemd-blood/bin/simplemd-blood"
         if sys.platform == "linux"
-        else "/Volumes/External/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"
+        else "/Volumes/External/Applications/SimpleMD.app/Contents/MacOS/simplemd-blood"
     )
     good_dest = root / "install-allowed"
     p139_ok = subprocess.run([exe, "--install-command", str(good_dest)],

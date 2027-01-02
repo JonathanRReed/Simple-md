@@ -45,7 +45,7 @@ fn Desk.login_change(mut d:Desk,wanted:bool) needs { Mac,ui.WindowHost } {
         d.office.login.requested=.Some(wanted)
         d.office.login.failed=false
         if d.office.login.approval && wanted {
-            d.background_notice("Approve SimpleMD Blood in System Settings under Login Items.")
+            d.background_notice("Approve SimpleMD in System Settings under Login Items.")
         } else if result>=8 || !d.office.login.available || d.office.login.registered!=wanted || d.office.login.approval {
             d.office.login.failed=true
             d.background_notice("Could not change Launch at Login.")

@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Record SimpleMD Blood demo reel takes with a real recorded pointer.
+"""Record SimpleMD demo reel takes with a real recorded pointer.
 
 Primary mode (all 8 takes):
   - Starts the signed launch binary directly, unchanged:
-    signed-3/SimpleMD Blood.app/Contents/MacOS/simplemd-blood
+    signed-3/SimpleMD.app/Contents/MacOS/simplemd-blood
     (asserts sha256 e34816e34d403ee7a41c74d6e0e01d3b964100dc9707516114fac15e2dc898c7).
   - No copy, no Info.plist edit, no codesign, no DMG mount, no lsregister, and never
     touches the installed app preferences.
-  - Stops before recording if any SimpleMD Blood instance is already running.
+  - Stops before recording if any SimpleMD instance is already running.
   - Records ONE window with `video/reel/window` (`showsCursor = YES`, single-window filter).
   - Drives real smooth pointer moves, clicks, and keystrokes through `video/reel/drive`
     (`CGEventPost(kCGSessionEventTap, ...)` using `kCGEventSourceStatePrivate`).
   - Before EVERY posted event, `drive` verifies:
       1. `kCGEventSourceStateHIDSystemState` confirms no person touched the Mac.
-      2. Target SimpleMD Blood PID is frontmost.
+      2. Target SimpleMD PID is frontmost.
       3. Pointer coordinate lies strictly inside a visible window owned by target PID.
   - Restores the pointer to its original position afterwards (normal exit, error, or signal).
   - Sets `PERSON=1`, `SIMPLEMD_BLOOD_HOME`, and `SIMPLEMD_BLOOD_EDIT_ONLY` on every take.
@@ -52,7 +52,7 @@ RECORD_DIR = VIDEO / "record"
 COMPARE_DIR = PROJECT / "compare-3"
 NOTES = REEL / "notes"
 STEPS_DIR = REEL / "steps"
-LAUNCH_EXE = PROJECT / "signed-3/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"
+LAUNCH_EXE = PROJECT / "signed-3/SimpleMD.app/Contents/MacOS/simplemd-blood"
 LAUNCH_SHA256 = "e34816e34d403ee7a41c74d6e0e01d3b964100dc9707516114fac15e2dc898c7"
 HEAVY = PROJECT / "heavy"
 WINDOW_BIN = REEL / "window"
@@ -120,7 +120,7 @@ def verify_launch_binary() -> str:
 
 
 def find_running_simplemd() -> list[str]:
-    """Return any running SimpleMD Blood process lines (never start while another copy runs)."""
+    """Return any running SimpleMD process lines (never start while another copy runs)."""
     out = sp.check_output(["ps", "-axo", "pid=,args="], text=True)
     hits: list[str] = []
     for line in out.splitlines():
@@ -137,7 +137,7 @@ def assert_no_running_app() -> None:
     hits = find_running_simplemd()
     if hits:
         raise RuntimeError(
-            "Another SimpleMD Blood process is already running; refusing to start take:\n  "
+            "Another SimpleMD process is already running; refusing to start take:\n  "
             + "\n  ".join(hits)
         )
 
@@ -766,7 +766,7 @@ def record_take(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Record SimpleMD Blood demo reel takes.")
+    parser = argparse.ArgumentParser(description="Record SimpleMD demo reel takes.")
     parser.add_argument("takes", nargs="*", help=f"Takes to record ({', '.join(TAKES_ORDER)})")
     parser.add_argument("--dry-run", "--check", dest="dry_run", action="store_true",
                         help="Verify setup without opening windows or posting events.")

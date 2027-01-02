@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${BLOOD_RUNNER:-} == github-hosted && ${RUNNER_OS:-} == macOS ]]
 cd build
-app="SimpleMD Blood.app"
+app="SimpleMD.app"
 binary="$app/Contents/MacOS/simplemd-blood"
 minimum=$(xcrun vtool -show-build "$binary" | awk '$1=="minos" {print $2}')
 declared=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
@@ -11,8 +11,8 @@ echo "Binary requires macOS $minimum and the bundle declares $declared."
 [[ -n "$minimum" && "$minimum" == "$declared" ]]
 tmp=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-zip=SimpleMD-Blood-macOS-arm64.zip
-dmg=SimpleMD-Blood-macOS-arm64.dmg
+zip=SimpleMD-macOS-arm64.zip
+dmg=SimpleMD-macOS-arm64.dmg
 if [[ -n ${BLOOD_SIGN_IDENTITY:-} ]]; then
     umask 077
     chain="$tmp/blood.keychain-db"
@@ -40,7 +40,7 @@ ditto -c -k --keepParent "$app" "$zip"
 mkdir "$tmp/image"
 ditto "$app" "$tmp/image/$app"
 ln -s /Applications "$tmp/image/Applications"
-hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD Blood" -fs HFS+ -format ULMO "$dmg"
+hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD" -fs HFS+ -format ULMO "$dmg"
 if [[ -n ${BLOOD_SIGN_IDENTITY:-} ]]; then
     codesign --timestamp --keychain "$chain" --sign "$BLOOD_SIGN_IDENTITY" "$dmg"
     notarize "$dmg" "$dmg"

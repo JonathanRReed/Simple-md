@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
              XDG_CACHE_HOME=tmp,GTK_PRINT_BACKENDS="file",LANG="C.UTF-8")
     p=subprocess.Popen([sys.argv[1],note],env=env,cwd=tmp)
     try:
-        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD Blood").splitlines()[0]
+        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD").splitlines()[0]
         call("xdotool","windowfocus",wid)
         time.sleep(.5)
         call("xdotool","key","ctrl+p")

@@ -45,7 +45,7 @@ static int choose(const wchar_t *url) {
 extern "C" void unavailable(const char *) {}
 static void notice(DWORD action,NOTIFYICONDATAW *icon) {
     if (action==NIM_MODIFY) {
-        assert(!wcscmp(icon->szInfoTitle,L"SimpleMD Blood") && !wcscmp(icon->szInfo,L"Hello"));
+        assert(!wcscmp(icon->szInfoTitle,L"SimpleMD") && !wcscmp(icon->szInfo,L"Hello"));
         ++notifications;
     }
 }

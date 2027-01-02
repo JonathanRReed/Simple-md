@@ -13,7 +13,7 @@ if sys.platform != "darwin" or any(os.getenv(k) != v for k, v in required.items(
 
 proof = Path(__file__).resolve().parent
 build = proof.parents[1]/"build"
-app = build/"SimpleMD Blood.app"
+app = build/"SimpleMD.app"
 exe = app/"Contents/MacOS/simplemd-blood"
 out = build/"window-results"
 out.mkdir(exist_ok=True)

@@ -3,7 +3,9 @@
 using Microsoft::WRL::ComPtr;
 
 static constexpr wchar_t app_id[]=L"com.jonathanrreed.simplemd-blood";
-static constexpr wchar_t app_name[]=L"SimpleMD Blood";
+static constexpr wchar_t app_name[]=L"SimpleMD";
+// SimpleMD 0.5 owns its plain name in the registry, so ours are kept under another one.
+static constexpr wchar_t app_key[]=L"SimpleMD Blood";
 static constexpr wchar_t run_key[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static bool user_desktop() {
     return !offscreen && !getenv("SIMPLEMD_BLOOD_HOME") && !getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
@@ -24,14 +26,14 @@ extern "C" u32 sm_login_item(u32 action) {
     auto command=L"\""+file+L"\" --new-window";
     if (file.empty() || command.size()>=260) return 0;
     bool ok=true;
-    if (action==2) ok=set_user(run_key,app_name,command);
+    if (action==2) ok=set_user(run_key,app_key,command);
     if (action==1) {
-        auto error=RegDeleteKeyValueW(HKEY_CURRENT_USER,run_key,app_name);
+        auto error=RegDeleteKeyValueW(HKEY_CURRENT_USER,run_key,app_key);
         ok=error==ERROR_SUCCESS || error==ERROR_FILE_NOT_FOUND;
     }
     wchar_t value[260];
     DWORD size=sizeof value;
-    auto err=RegGetValueW(HKEY_CURRENT_USER,run_key,app_name,RRF_RT_REG_SZ,nullptr,value,&size);
+    auto err=RegGetValueW(HKEY_CURRENT_USER,run_key,app_key,RRF_RT_REG_SZ,nullptr,value,&size);
     if (err!=ERROR_SUCCESS && err!=ERROR_FILE_NOT_FOUND && err!=ERROR_PATH_NOT_FOUND) return action?8:0;
     return (ok?0:8) | (err==ERROR_SUCCESS && command==value?2:1);
 }
@@ -42,7 +44,7 @@ static bool register_types(const wstring &file) {
         !set_user(types+id+L"\\shell\\open\\command",nullptr,L"\""+file+L"\" --new-window -- \"%1\"") ||
         !set_user(caps,L"ApplicationName",app_name) ||
         !set_user(caps,L"ApplicationDescription",L"Read Markdown and MDX files") ||
-        !set_user(L"Software\\RegisteredApplications",app_name,caps)) return false;
+        !set_user(L"Software\\RegisteredApplications",app_key,caps)) return false;
     for (auto suffix:{L".md",L".markdown",L".mdown",L".mkd",L".mdx"})
         if (!set_user(caps+L"\\FileAssociations",suffix,id) ||
             !set_user(types+suffix+L"\\OpenWithProgids",id,L"")) return false;
@@ -72,8 +74,8 @@ extern "C" void sm_association(u32 change,u64 ticket) {
 extern "C" void sm_about(const u8 *version, size_t n) {
     if (offscreen) return;
     auto owner = surface(active);
-    auto text = L"SimpleMD Blood " + wide(version, n) + L"\n\nJonathan Ray Reed\nMIT License";
-    MessageBoxW(owner ? owner->hwnd : nullptr, text.c_str(), L"About SimpleMD Blood", MB_OK);
+    auto text = L"SimpleMD " + wide(version, n) + L"\n\nJonathan Ray Reed\nMIT License";
+    MessageBoxW(owner ? owner->hwnd : nullptr, text.c_str(), L"About SimpleMD", MB_OK);
 }
 static INT_PTR CALLBACK licenses_proc(HWND dialog, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {

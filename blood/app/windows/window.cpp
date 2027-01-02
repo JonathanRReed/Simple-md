@@ -405,7 +405,7 @@ void sm_place(u64 host, const float *p, size_t n) {
 void sm_title(u64 host, const u8 *title, size_t n, const u8 *, size_t) {
     auto s = surface(host);
     if (s && s->hwnd)
-        SetWindowTextW(s->hwnd, (wide(title, n) + L" | SimpleMD Blood").c_str());
+        SetWindowTextW(s->hwnd, (wide(title, n) + L" | SimpleMD").c_str());
 }
 
 void sm_attach(u64 host) {}

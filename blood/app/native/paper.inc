@@ -339,7 +339,7 @@ uint32_t sm_print(const uint8_t *data, size_t n) {
             scalingMode:kPDFPrintPageScaleDownToFit autoRotate:YES];
         if (!job) return 3;
         if (outputNow()>=printDeadline) return 2;
-        return [job runOperation];
+        return keepKeys(^{ return (NSModalResponse)[job runOperation]; });
     }
 }
 

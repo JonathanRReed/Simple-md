@@ -11,7 +11,7 @@ int main() {
     assert(shortcut_only(20,17,'=') && shortcut_only(108,17,'1'));
     assert(!shortcut_only(309,17,'n') && !shortcut_only(312,16,0));
     assert(desktop_key('{',3)=='[' && desktop_key('}',3)==']' && desktop_key('|',3)=='\\');
-    assert(menu_title(L"SimpleMD Blood")==wstring(L"SimpleMD"));
+    assert(menu_title(L"SimpleMD")==wstring(L"SimpleMD"));
     assert(menu_title(L"Open Recent")==wstring(L"Recent"));
     assert(menu_label({70,'g',8,L"Go to Line…",true,false})==L"Go to Line…\tCtrl+G");
     assert(menu_label({15,'g',1,L"Find Next",true,false})==L"Find Next\tF3");

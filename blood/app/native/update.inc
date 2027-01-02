@@ -29,7 +29,7 @@ static void confirmReaderStart(NSBundle *app) {
 static bool sm_release(void) {
     NSBundle *app=NSBundle.mainBundle;
     NSString *path=app.bundlePath;
-    BOOL signedRelease=[path.lastPathComponent isEqual:@"SimpleMD Blood.app"] && !blockedInstallPath(path) &&
+    BOOL signedRelease=[path.lastPathComponent isEqual:@"SimpleMD.app"] && !blockedInstallPath(path) &&
         [NSFileManager.defaultManager isWritableFileAtPath:path.stringByDeletingLastPathComponent] &&
         bloodSigned(app.bundleURL);
     if(signedRelease) dispatch_async(dispatch_get_main_queue(),^{ confirmReaderStart(app); });
@@ -42,11 +42,11 @@ void sm_update_label(const uint8_t *p,size_t n) {
 uint32_t sm_update_prompt(void) {
     if(sm_update_status()!=SM_READY) return 0;
     NSAlert *alert=[NSAlert new];
-    alert.messageText=[NSString stringWithFormat:@"SimpleMD Blood %s is ready to install.",sm_package.version];
+    alert.messageText=[NSString stringWithFormat:@"SimpleMD %s is ready to install.",sm_package.version];
     alert.informativeText=@"If you choose Later, the update will install when you quit.";
     [alert addButtonWithTitle:@"Later"].keyEquivalent=@"\r";
     [alert addButtonWithTitle:@"Restart Now"];
-    return [alert runModal]==NSAlertSecondButtonReturn;
+    return keepKeys(^{ return [alert runModal]; })==NSAlertSecondButtonReturn;
 }
 uint32_t sm_update_install(uint32_t restart) {
     if(sm_update_status()!=SM_READY || !sm_package_matches(&sm_package)) return 0;

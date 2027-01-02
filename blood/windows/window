@@ -81,7 +81,7 @@ for z in [2] if system_scale else [1, 2]:
                 "--onlyvisible",
                 "--sync",
                 "--name",
-                "SimpleMD Blood",
+                "SimpleMD",
             ).splitlines()[0]
             run("xdotool", "windowfocus", "--sync", wid)
             time.sleep(1)

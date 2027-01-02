@@ -49,7 +49,7 @@ int main(void) {
     sm_change_recents(3,NULL,0);
     assert(g_bookmark_file_load_from_file(list,file,NULL) && g_bookmark_file_get_size(list)==1);
     assert(g_bookmark_file_has_application(list,"file:///tmp/Four.md","Other",NULL));
-    assert(!g_bookmark_file_has_application(list,"file:///tmp/Four.md",APP_NAME,NULL));
+    assert(!g_bookmark_file_has_application(list,"file:///tmp/Four.md",APP_KEY,NULL));
     g_setenv("SIMPLEMD_BLOOD_HOME",dir,TRUE);
     sm_service_notice((const uint8_t *)"Hello",5);
     assert(notices==1 && !sm_login_item(2));

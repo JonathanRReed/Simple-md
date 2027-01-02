@@ -4,6 +4,6 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 tmp=$(mktemp -d "$RUNNER_TEMP/image.XXXXXXXX")
 mkdir "$tmp/image"
-ditto "$1" "$tmp/image/SimpleMD Blood.app"
+ditto "$1" "$tmp/image/SimpleMD.app"
 ln -s /Applications "$tmp/image/Applications"
-hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD Blood" -fs HFS+ -format ULMO "$2"
+hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD" -fs HFS+ -format ULMO "$2"

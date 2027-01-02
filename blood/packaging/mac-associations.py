@@ -12,7 +12,7 @@ import traceback
 from neighbor import (REGISTER, cleanup_stack, launch_flags, launch_original, mac_fixture,
                       mac_runner_only, new_id, old_id, output, suffixes)
 
-ARCHIVE = Path("build/SimpleMD-Blood-macOS-arm64.zip").resolve()
+ARCHIVE = Path("build/SimpleMD-macOS-arm64.zip").resolve()
 APPS = Path.home()/"Applications"
 TYPES = {suffix[1:] for suffix in suffixes}
 
@@ -55,7 +55,7 @@ def trial(probe,rank,first,launched):
     with cleanup_stack() as clean:
         root = Path(clean.enter_context(tempfile.TemporaryDirectory())).resolve()
         install = Path(clean.enter_context(tempfile.TemporaryDirectory(dir=APPS,prefix="Handler trial ")))
-        old,app = install/"SimpleMD.app",install/"SimpleMD Blood.app"
+        old,app = install/"SimpleMD 0.5.app",install/"SimpleMD.app"
         (root/"profile").mkdir()
         env={"SIMPLEMD_BLOOD_HOME":str(root/"profile"),"SIMPLEMD_BLOOD_EDIT_ONLY":str(root)}
         (root/"steps").write_text("say\nmenu 7\nquit?\n")

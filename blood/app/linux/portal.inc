@@ -6,6 +6,7 @@ typedef struct {
     uint64_t host, xid;
     GMainLoop *loop;
     const char *request;
+    int64_t asked;
     gboolean answered;
 } Chooser;
 static void response(GDBusConnection *bus, const char *sender, const char *path, const char *interface,
@@ -15,7 +16,8 @@ static void response(GDBusConnection *bus, const char *sender, const char *path,
     guint code;
     GVariant *result;
     g_variant_get(params, "(u@a{sv})", &code, &result);
-    c->answered = code == 1;
+    // Escape and the close button give 2. So does a portal without a working chooser, but at once.
+    c->answered = code == 1 || (code == 2 && g_get_monotonic_time() - c->asked > G_USEC_PER_SEC / 2);
     if (!code) {
         g_auto(GStrv) uris = NULL;
         if (g_variant_lookup(result, "uris", "^as", &uris)) {
@@ -50,6 +52,7 @@ static gpointer choose(gpointer data) {
         // Subscribe first. A portal may answer before OpenFile returns.
         guint subscription = g_dbus_connection_signal_subscribe(bus, PORTAL, REQUEST, "Response", NULL, NULL,
                                                                 G_DBUS_SIGNAL_FLAGS_NONE, response, c, NULL);
+        c->asked = g_get_monotonic_time();
         g_autoptr(GVariant) reply =
             g_dbus_connection_call_sync(bus, PORTAL, OBJECT, "org.freedesktop.portal.FileChooser", "OpenFile",
                                         g_variant_new("(ssa{sv})", parent, "Open", &options), G_VARIANT_TYPE("(o)"),

@@ -556,7 +556,7 @@ extern "C" u32 sm_confirm_replace(const u8 *path, size_t n, u64 bytes) {
     wstring msg = L"Replace \"" + name + L"\"?\n\nThe file now contains " + std::to_wstring(bytes) +
                   L" bytes. This will replace its contents.";
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
-    return MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDOK;
+    return MessageBoxW(owner, msg.c_str(), L"SimpleMD", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDOK;
 }
 
 extern "C" u64 sm_save_panel(const u8 *root, size_t n, const u8 *name, size_t m, u8 *out, size_t cap) {
@@ -579,7 +579,7 @@ extern "C" u64 sm_save_panel(const u8 *root, size_t n, const u8 *name, size_t m,
     if (chosen.empty() || chosen.size() > cap) {
         if (chosen.empty())
             MessageBoxW(picker.hwndOwner, L"Choose a file on a local drive. Network shares are not supported.",
-                        L"SimpleMD Blood", MB_OK);
+                        L"SimpleMD", MB_OK);
         return 0;
     }
     memcpy(out, chosen.data(), chosen.size());
@@ -597,7 +597,7 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 kind) {
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
     if (kind == 1) {
         wstring msg = L"Revert \u201C" + name + L"\u201D to the version on disk?";
-        return MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK ? 2 : 0;
+        return MessageBoxW(owner, msg.c_str(), L"SimpleMD", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK ? 2 : 0;
     }
     wstring heading = L"Save changes to \u201C" + name + L"\u201D?";
     if (kind) heading = L"Save \u201C" + name + (kind == 2 ? L"\u201D before moving?" : L"\u201D before sharing?");
@@ -616,7 +616,7 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 kind) {
             cfg.hwndParent = owner;
             cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
             cfg.dwCommonButtons = TDCBF_CANCEL_BUTTON;
-            cfg.pszWindowTitle = L"SimpleMD Blood";
+            cfg.pszWindowTitle = L"SimpleMD";
             cfg.pszMainIcon = TD_WARNING_ICON;
             cfg.pszMainInstruction = heading.c_str();
             cfg.pszContent = detail.c_str();
@@ -629,7 +629,7 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 kind) {
         }
     }
     wstring msg = heading + (kind ? L"" : L"\n\n") + detail;
-    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", (kind ? MB_OKCANCEL : MB_YESNOCANCEL) | MB_ICONWARNING);
+    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD", (kind ? MB_OKCANCEL : MB_YESNOCANCEL) | MB_ICONWARNING);
     return res == IDOK || res == IDYES ? 1 : res == IDNO ? 2 : 0;
 }
 
@@ -641,18 +641,18 @@ extern "C" u32 sm_save_problem(const u8 *path, size_t n, const u8 *reason, size_
     wstring msg = (kind == 2 ? L"Close \"" + name + L"\"?" : L"Could not save \"" + name + L"\".") + L"\n\n" + wide(reason, m);
     if (!p.empty()) msg += L"\n" + p;
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
-    if (kind == 2) return MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_OKCANCEL | MB_ICONWARNING) == IDOK;
+    if (kind == 2) return MessageBoxW(owner, msg.c_str(), L"SimpleMD", MB_OKCANCEL | MB_ICONWARNING) == IDOK;
     if (kind == 1) {
         msg += L"\n\nYes: Recreate File\nNo: Save As... or Discard Changes\nCancel: Cancel";
-        int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
+        int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD", MB_YESNOCANCEL | MB_ICONWARNING);
         if (res == IDYES) return 1;
         if (res != IDNO) return 0;
         wstring next = L"Save \"" + name + L"\" to a new file, or discard your unsaved changes?\n\n"
                        L"Yes: Save As...\nNo: Discard Changes\nCancel: Cancel";
-        int res2 = MessageBoxW(owner, next.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
+        int res2 = MessageBoxW(owner, next.c_str(), L"SimpleMD", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
         return res2 == IDYES ? 2 : res2 == IDNO ? 3 : 0;
     }
     msg += L"\n\nYes: Retry\nNo: Save As...\nCancel: Cancel";
-    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
+    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD", MB_YESNOCANCEL | MB_ICONWARNING);
     return res == IDYES ? 1 : res == IDNO ? 2 : 0;
 }

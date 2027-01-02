@@ -4,7 +4,7 @@ from pathlib import Path
 import plistlib
 
 assert os.getenv("MAC_SLOT_HELD")
-contents=Path("build/SimpleMD Blood.app/Contents")
+contents=Path("build/SimpleMD.app/Contents")
 info=plistlib.loads((contents/"Info.plist").read_bytes())
 assert info["CFBundleIdentifier"]=="com.jonathanrreed.simplemd-blood"
 assert (contents/"Resources"/info["CFBundleIconFile"]).read_bytes()==Path("../resources/icon0.icns").read_bytes()

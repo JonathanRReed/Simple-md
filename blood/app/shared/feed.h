@@ -11,7 +11,7 @@ enum { SM_IDLE, SM_CHECKING, SM_DOWNLOADING, SM_CURRENT, SM_READY, SM_AVAILABLE,
        SM_OFFLINE, SM_INVALID, SM_OLDER, SM_TIMEOUT, SM_REDIRECT, SM_BAD_PACKAGE, SM_ERROR };
 enum { SM_MAC, SM_WIN, SM_LINUX };
 static const char *const sm_platform[]={"macos-arm64","windows-x64","linux-x86_64"};
-static const char *const sm_update_asset[]={"SimpleMD-Blood-macOS-arm64.zip","SimpleMD-Blood-Windows-x64-Setup.exe","SimpleMD-Blood-Linux-x64.deb"};
+static const char *const sm_update_asset[]={"SimpleMD-macOS-arm64.zip","SimpleMD-Windows-x64-Setup.exe","SimpleMD-Linux-x64.deb"};
 
 typedef struct {
     char version[32], url[1024];

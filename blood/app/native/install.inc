@@ -4,7 +4,7 @@ static void installCommandDialog(void) {
     uint32_t status=linkCommand(NULL,0,&dest,&line);
     NSAlert *alert=[NSAlert new];
     alert.messageText=status ? @"Couldn't install simplemd-blood" : @"Installed simplemd-blood";
-    if (status==2) alert.informativeText=@"Move SimpleMD Blood to Applications and try again.";
+    if (status==2) alert.informativeText=@"Move SimpleMD to Applications and try again.";
     else if (status==3) alert.informativeText=@"A different file already uses that name.";
     else if (status) alert.informativeText=@"Check that you can write to the command folder.";
     else alert.informativeText=line ? [NSString stringWithFormat:@"%@\n\n%@",dest,line] : dest;

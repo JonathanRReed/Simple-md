@@ -187,8 +187,9 @@ def mac_neighbor(root,note):
     rank=launched_rank or "Default"
     with cleanup_stack() as cleanup:
         install=Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=apps,prefix="Install ")))
-        old=install/"SimpleMD.app"
-        app=install/"SimpleMD Blood.app"
+        # Somebody who keeps both has renamed the older one.
+        old=install/"SimpleMD 0.5.app"
+        app=install/"SimpleMD.app"
         binary,command,info=mac_fixture(old,rank)
         print("Mac baseline",old,output("file","-b",binary),"rank="+rank,flush=True)
         (root/"bin").mkdir()

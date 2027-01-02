@@ -24,9 +24,9 @@ NOTES.mkdir(exist_ok=True)
 SETTINGS = HOME/".config/simplemd-blood"
 NAME = "SimpleMD Blood.exe" if win else "simplemd-blood"
 results, count, case_name = [], 0, ""
-SUMS = {"SimpleMD-Blood-macOS-arm64.dmg": "7dfc593ae74218ccd06fc7d98f16b8c894b69f1f6223af848e14e829722540da",
-        "SimpleMD-Blood-Windows-x64-Setup.exe": "afb9d2cd8bad4208ebfd922febe37148d2daaf4808d957a6cd2e5805c33af21e",
-        "SimpleMD-Blood-Linux-x64.deb": "3ce31f2f678597ca6ffc9bdc26accaa09825364f45a2b85ce6392ce27b52ee49"}
+SUMS = {"SimpleMD-macOS-arm64.dmg": "7dfc593ae74218ccd06fc7d98f16b8c894b69f1f6223af848e14e829722540da",
+        "SimpleMD-Windows-x64-Setup.exe": "afb9d2cd8bad4208ebfd922febe37148d2daaf4808d957a6cd2e5805c33af21e",
+        "SimpleMD-Linux-x64.deb": "3ce31f2f678597ca6ffc9bdc26accaa09825364f45a2b85ce6392ce27b52ee49"}
 
 
 def note(what, ok=None, **more):
@@ -100,7 +100,7 @@ def start(path=None):
     args = [str(path)] if path else []
     if mac:
         # The first time a Mac asks about an app from the internet, and open waits for the answer.
-        opening = sp.Popen(["open", "-a", "/Applications/SimpleMD Blood.app", *args])
+        opening = sp.Popen(["open", "-a", "/Applications/SimpleMD.app", *args])
         for _ in range(20):
             time.sleep(1)
             if opening.poll() is not None:
@@ -131,7 +131,7 @@ def to_end():
 def front():
     """Back to our window, as a click on its icon in the Dock does it. Edge's welcome page covers it on a new Windows."""
     if mac and alive():
-        run("open", "-a", "/Applications/SimpleMD Blood.app")
+        run("open", "-a", "/Applications/SimpleMD.app")
         time.sleep(1)
     elif win:
         import win32gui
@@ -144,7 +144,7 @@ def front():
                 win32gui.PostMessage(w, 16, 0, 0)
         time.sleep(1)
         for w, kind, title in found:
-            if title.endswith("| SimpleMD Blood") and win32gui.IsWindowVisible(w):
+            if title.endswith("| SimpleMD") and win32gui.IsWindowVisible(w):
                 left, top, right, _ = win32gui.GetWindowRect(w)
                 click((left+right)/2, top+12)
                 break
@@ -291,13 +291,13 @@ def install():
         place = Path(os.environ["RUNNER_TEMP"])/"blood-volume"
         place.mkdir()
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", place, package)
-        note("the image holds the app and a way to Applications", (place/"SimpleMD Blood.app").exists() and (place/"Applications").exists())
-        run("ditto", place/"SimpleMD Blood.app", "/Applications/SimpleMD Blood.app")
+        note("the image holds the app and a way to Applications", (place/"SimpleMD.app").exists() and (place/"Applications").exists())
+        run("ditto", place/"SimpleMD.app", "/Applications/SimpleMD.app")
         run("hdiutil", "detach", place)
-        run("xattr", "-r", "-w", "com.apple.quarantine", mark, "/Applications/SimpleMD Blood.app")
-        said = run("spctl", "-a", "-vv", "-t", "exec", "/Applications/SimpleMD Blood.app", check=False)
+        run("xattr", "-r", "-w", "com.apple.quarantine", mark, "/Applications/SimpleMD.app")
+        said = run("spctl", "-a", "-vv", "-t", "exec", "/Applications/SimpleMD.app", check=False)
         note("Apple has checked the app", "accepted" in said and "Notarized" in said, said=said)
-        size = sum(f.stat().st_size for f in Path("/Applications/SimpleMD Blood.app").rglob("*") if f.is_file() and not f.is_symlink())
+        size = sum(f.stat().st_size for f in Path("/Applications/SimpleMD.app").rglob("*") if f.is_file() and not f.is_symlink())
         note("installed size is 5.8 MB", size == 5812306, bytes=size)
     elif win:
         Path(str(package)+":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
@@ -326,7 +326,7 @@ def install():
             run(package, "/S", limit=120)
         place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
         note("installs for this account", (place/"SimpleMD Blood.exe").exists())
-        note("is in the Start menu", (Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD Blood.lnk").exists())
+        note("is in the Start menu", (Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD 0.6.lnk").exists())
         kill()
         fresh = run("powershell", "-NoProfile", "-Command",
                     "$env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User'); simplemd-blood --version")
@@ -522,7 +522,7 @@ def export():
 
 def paper():
     """Every piece of a page on paper, looked at as a picture."""
-    exe = "/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" if mac else "/usr/bin/simplemd-blood" if linux else \
+    exe = "/Applications/SimpleMD.app/Contents/MacOS/simplemd-blood" if mac else "/usr/bin/simplemd-blood" if linux else \
         str(Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood/SimpleMD Blood.exe")
     done = sp.run([sys.executable, "-B", str(Path(__file__).resolve().parents[2]/"app/proof/paper_picture.py"), exe, str(OUT/"paper")],
                   capture_output=True, text=True, encoding="utf-8", timeout=120)
@@ -825,7 +825,7 @@ def beside():
         quit_old()
         leave()
     if mac:
-        said = run("/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood", "--install-command")
+        said = run("/Applications/SimpleMD.app/Contents/MacOS/simplemd-blood", "--install-command")
         found = re.findall(r"(/\S*simplemd-blood)", said)
         note("the Terminal command gets installed", bool(found) and Path(found[0]).exists(), said=said)
         before["command"] = found[0] if found else ""
@@ -834,7 +834,7 @@ def beside():
 def remove():
     kept = fingerprint(NOTES)
     if mac:
-        shutil.rmtree("/Applications/SimpleMD Blood.app")
+        shutil.rmtree("/Applications/SimpleMD.app")
         note("only its link is left to remove", not before.get("command") or Path(before["command"]).is_symlink())
     elif win:
         place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
@@ -936,7 +936,7 @@ def dialogs():
     attempt("Export as PDF, OK", palette("Export as PDF"), lambda: (enter(), time.sleep(3), win and front()))
     attempt("Print, Escape", lambda: keys("cmd", "p"), lambda: (time.sleep(2), escape()))
     attempt("Find, closed with Escape after a search", lambda: (keys("cmd", "f"), time.sleep(.5), write("Line 4")), escape)
-    attempt("Settings, closed", lambda: keys("cmd", "," if not linux else "comma"), lambda: keys("cmd", "w") if mac else escape())
+    attempt("Settings, closed", lambda: keys("cmd", "," if mac else "comma"), lambda: keys("cmd", "w") if mac else escape())
 
     def conflict():
         write("mine")
@@ -964,7 +964,7 @@ def dialogs():
 
     def back():
         if mac:
-            run("open", "-a", "/Applications/SimpleMD Blood.app")
+            run("open", "-a", "/Applications/SimpleMD.app")
         elif win:
             keys("alt", "Tab")
         else:

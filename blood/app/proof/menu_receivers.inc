@@ -69,7 +69,7 @@
 - (void)performZoom:(id)sender { [self record:_cmd]; }
 - (void)arrangeInFront:(id)sender { [self record:_cmd]; }
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)info {
-    assert([info[NSAboutPanelOptionApplicationName] isEqual:@"SimpleMD Blood"]);
+    assert([info[NSAboutPanelOptionApplicationName] isEqual:@"SimpleMD"]);
     [self record:_cmd];
 }
 - (void)activateFileViewerSelectingURLs:(NSArray *)urls { self.selection=urls; }

@@ -43,13 +43,17 @@ class Chooser(dbus.service.Object):
         self.calls += 1
         path = base + "/request/sample/test" + str(self.calls)
         self.request = Request(bus, path)
-        if self.calls < 3:
+        if self.calls == 2:
+            GLib.timeout_add(600, self.respond)
+        elif self.calls < 4:
             GLib.idle_add(self.respond)
         return path
 
     def respond(self):
         if self.calls == 1:
             self.request.Response(1, {})
+        elif self.calls == 2:
+            self.request.Response(2, {})  # Escape
         else:
             self.request.Response(0, {"uris": dbus.Array([target.as_uri()], signature="s")})
         return False
@@ -57,6 +61,10 @@ class Chooser(dbus.service.Object):
 
 def call(*cmd):
     return subprocess.check_output(cmd, timeout=5)
+
+
+def choosers():
+    return subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Open$"], capture_output=True).stdout
 
 
 def pump():
@@ -78,14 +86,16 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     proc = subprocess.Popen([sys.argv[1], first], env=env)
     try:
-        wid = call("xdotool", "search", "--sync", "--onlyvisible", "--name", "SimpleMD Blood").splitlines()[0]
+        wid = call("xdotool", "search", "--sync", "--onlyvisible", "--name", "SimpleMD").splitlines()[0]
         call("xdotool", "windowfocus", wid)
         time.sleep(0.4)
-        for i, expected in enumerate([b"Pier", b"Crossing"], 1):
+        for i, expected in enumerate([b"Pier", b"Pier", b"Crossing"], 1):
             call("xdotool", "key", "ctrl+o")
             pump()
+            pump()
             assert service.calls == i and expected in call("xdotool", "getwindowname", wid)
-        print("Mock chooser cancel and open passed")
+            assert not choosers()
+        print("Mock chooser cancel, Escape and open passed")
         call("xdotool","mousemove","--window",wid,"280","280","click","3")
         time.sleep(.25)
         call("xdotool","mousemove","--window",wid,"300","350","click","1")
@@ -102,22 +112,22 @@ with tempfile.TemporaryDirectory() as tmp:
         # A delayed portal failure belongs to the window that asked, even
         # when a new window has already taken its place.
         original = wid
-        windows = ["xdotool", "search", "--onlyvisible", "--pid", str(proc.pid), "--all", "--name", "SimpleMD Blood"]
+        windows = ["xdotool", "search", "--onlyvisible", "--pid", str(proc.pid), "--all", "--name", "SimpleMD"]
         subprocess.run([sys.argv[1], "--new-window"], env=env, check=True, timeout=6)
         pump()
         wid, = set(call(*windows).splitlines()) - {original}
         call("xdotool", "windowfocus", wid, "key", "ctrl+o")
         pump()
-        assert service.calls == 3
+        assert service.calls == 4
         call("xdotool", "key", "ctrl+w")
         pump()
         assert call(*windows).splitlines() == [original]
         subprocess.run([sys.argv[1], "--new-window"], env=env, check=True, timeout=6)
         pump()
         assert len(call(*windows).splitlines()) == 2
-        service.request.Response(2, {})
+        service.request.Response(3, {})
         pump()
-        assert subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Open$"], capture_output=True).returncode == 1
+        assert not choosers()
     finally:
         proc.terminate()
         proc.wait(4)

@@ -19,7 +19,7 @@ if mode == "quit-trial" {
     guard env["GITHUB_ACTIONS"] == "true", env["BLOOD_RUNNER"] == "github-hosted",
           env["GITHUB_JOB"] == "macos-install", env["RUNNER_OS"] == "macOS",
           new.path.hasPrefix(NSHomeDirectory() + "/Applications/Handler trial "),
-          new.lastPathComponent == "SimpleMD Blood.app" else { exit(2) }
+          new.lastPathComponent == "SimpleMD.app" else { exit(2) }
     let deadline = Date(timeIntervalSinceNow: 10)
     while Date() < deadline {
         let matches = NSRunningApplication.runningApplications(withBundleIdentifier: "com.jonathanrreed.simplemd-blood")

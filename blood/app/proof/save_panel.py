@@ -16,6 +16,7 @@ HOST = r'''
 static NSString *panelPath;
 static BOOL panelApproved, replacementConfirmed;
 static BOOL testBoard;
+static NSModalResponse keepKeys(NSModalResponse (^dialog)(void)) { return dialog(); }
 static NSString *text_of(const uint8_t *p, size_t n) { return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding]; }
 @interface ProbePanel : NSObject
 @property NSURL *directoryURL;

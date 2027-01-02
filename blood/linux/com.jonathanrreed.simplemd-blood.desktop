@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=SimpleMD Blood
+Name=SimpleMD
 Exec=simplemd-blood --new-window -- %F
 Icon=simplemd-blood
 Terminal=false

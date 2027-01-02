@@ -14,7 +14,7 @@ test "diagram.outlines preserve names and descriptions" {
     assert(example("treeView-beta\nsrc/\n  a:::tag").line==3)
     assert(example("ishikawa\nIssue\n  Cause\n    Detail\n      More").line==5)
     assert(example("info\nrun").line==2)
-    drawn_words("info","SimpleMD Blood")
+    drawn_words("info","SimpleMD")
 }
 
 test "diagram.workflow words and refusals" {

@@ -132,7 +132,7 @@ static uint32_t linkCommand(const uint8_t *raw,size_t n,NSString *__strong *dest
             if (errno!=EEXIST) return 1;
             NSString *old=[NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:dest error:nil];
             if (![old isEqual:binary]) {
-                if (![old hasSuffix:@"/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"]) return 3;
+                if (![old hasSuffix:@"/SimpleMD.app/Contents/MacOS/simplemd-blood"]) return 3;
                 NSString *temp=[dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
                 if (symlink(binary.fileSystemRepresentation,temp.fileSystemRepresentation)) return 1;
                 if (![[NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:dest error:nil] isEqual:old] ||

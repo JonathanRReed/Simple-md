@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds "blood/build/SimpleMD Blood.app", signed ad hoc and not installed: ./build-app
+# Builds "blood/build/SimpleMD.app", signed ad hoc and not installed: ./build-app
 # --unsigned adds both Finder extensions and signs nothing, for proof/preview only.
 # macOS registers a preview as soon as its app is opened, next to the one of
 # the installed SimpleMD. So the app people open does not contain it yet.
@@ -7,7 +7,7 @@ set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
 small="$root/cache/alone/$(printf %s "$here" | shasum | cut -c1-12)"
-app="$here/../build/SimpleMD Blood.app"
+app="$here/../build/SimpleMD.app"
 rm -f "$small/simplemd-blood"
 light=light
 [ -n "$MAC_SLOT_HELD" ] && light=
@@ -27,7 +27,7 @@ if [ "$1" = --unsigned ] || [ "$1" = --check-extensions ]; then
         [ "$GITHUB_ACTIONS" = true ] && [ "$RUNNER_OS" = macOS ] || exit 1
         check=$(mktemp -d "$RUNNER_TEMP/preview.XXXXXXXX")
         trap 'rm -rf "$check"' EXIT
-        app="$check/SimpleMD Blood.app"
+        app="$check/SimpleMD.app"
         ditto "$host" "$app"
     fi
     src="$here/native/preview"
@@ -56,5 +56,6 @@ if grep -q '^#define SM_UPDATE_ROOT ' "$here/shared/update_config.h"; then
     xcrun clang -O2 -fobjc-arc -mmacosx-version-min=15.0 -framework AppKit -framework Security \
         "$here/native/Apply.m" -o "$app/Contents/MacOS/Apply"
 fi
+[ "$("$app/Contents/MacOS/simplemd-blood" --version)" = "simplemd-blood $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" ]
 python3 "$here/../packaging/sign-mac.py" "$app"
 du -sh "$app"

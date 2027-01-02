@@ -16,7 +16,7 @@ void sm_update_label(const uint8_t *text,size_t len) {
 uint32_t sm_update_prompt(void) {
     if(sm_update_status()!=SM_AVAILABLE) return 0;
     GtkWidget *alert=gtk_message_dialog_new(NULL,GTK_DIALOG_MODAL,GTK_MESSAGE_INFO,GTK_BUTTONS_NONE,
-        "SimpleMD Blood %s is available.",sm_package.version);
+        "SimpleMD %s is available.",sm_package.version);
     gtk_dialog_add_buttons(GTK_DIALOG(alert),"Later",GTK_RESPONSE_CANCEL,"View Package",GTK_RESPONSE_OK,NULL);
     gtk_dialog_set_default_response(GTK_DIALOG(alert),GTK_RESPONSE_CANCEL);
     int choice=gtk_dialog_run(GTK_DIALOG(alert));

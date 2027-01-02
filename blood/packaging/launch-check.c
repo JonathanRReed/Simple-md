@@ -27,7 +27,7 @@ int wmain(void) {
     wchar_t shortcut[MAX_PATH],directory[MAX_PATH],target[MAX_PATH],path[1024],version[64];
     assert(SUCCEEDED(SHGetFolderPathW(NULL,CSIDL_PROGRAMS,NULL,0,shortcut)));
     assert(SUCCEEDED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,0,directory)));
-    wcscat(shortcut,L"\\SimpleMD Blood.lnk");
+    wcscat(shortcut,L"\\SimpleMD 0.6.lnk");
     wcscat(directory,L"\\Programs\\SimpleMD Blood");
     assert(SUCCEEDED(CoInitialize(NULL)));
     IShellLinkW *link;

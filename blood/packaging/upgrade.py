@@ -8,7 +8,7 @@ import tempfile
 import time
 
 fixtures = Path("build/upgrade-check").resolve()
-setup_name = "SimpleMD-Blood-Windows-x64-Setup.exe"
+setup_name = "SimpleMD-Windows-x64-Setup.exe"
 native = sys.platform=="win32"
 
 
@@ -63,7 +63,7 @@ def exercise():
     if native:
         assert os.environ["GITHUB_ACTIONS"]=="true" and os.environ["RUNNER_OS"]=="Windows"
         folder = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
-        shortcut = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD Blood.lnk"
+        shortcut = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD 0.6.lnk"
     else:
         assert os.environ["WINEPREFIX"] and os.environ["DISPLAY"]
         sp.run(["wineboot","-i"],check=True)
@@ -71,7 +71,7 @@ def exercise():
             path=sp.check_output(["wine","cmd","/c",f"echo %{key}%"],text=True).strip()
             return Path(sp.check_output(["winepath","-u",path],text=True).strip())
         folder = resolve("LOCALAPPDATA")/"Programs/SimpleMD Blood"
-        shortcut = resolve("APPDATA")/"Microsoft/Windows/Start Menu/Programs/SimpleMD Blood.lnk"
+        shortcut = resolve("APPDATA")/"Microsoft/Windows/Start Menu/Programs/SimpleMD 0.6.lnk"
     assert not folder.exists() and not shortcut.exists()
     def run(exe,stop="",code=0):
         argv = ([] if native else ["wine"])+[fixtures/exe]

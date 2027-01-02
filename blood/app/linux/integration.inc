@@ -1,6 +1,7 @@
 // Desktop services run only for a normal launch. The drive has its own in-memory services.
 #define DESKTOP_ID "com.jonathanrreed.simplemd-blood.desktop"
-#define APP_NAME "SimpleMD Blood"
+#define APP_NAME "SimpleMD"
+#define APP_KEY "SimpleMD Blood"  // in the shared recent list, where the plain name may be another app's
 static gboolean user_desktop(void) {
     return !offscreen && !getenv("SIMPLEMD_BLOOD_HOME") && !getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
 }
@@ -146,13 +147,13 @@ void sm_change_recents(uint32_t action,const uint8_t *raw,size_t n) {
         g_autofree char *cmd=desktop_command("-- %f");
         if (!cmd) return;
         g_bookmark_file_set_mime_type(book,uri,"text/markdown");
-        g_bookmark_file_add_application(book,uri,APP_NAME,cmd);
+        g_bookmark_file_add_application(book,uri,APP_KEY,cmd);
     } else {
         g_auto(GStrv) list=g_bookmark_file_get_uris(book,NULL);
         gboolean changed=FALSE;
         for (int i=0;list[i];i++) {
             if (action!=3 && strcmp(uri,list[i])) continue;
-            if (!g_bookmark_file_remove_application(book,list[i],APP_NAME,NULL)) continue;
+            if (!g_bookmark_file_remove_application(book,list[i],APP_KEY,NULL)) continue;
             changed=TRUE;
             g_auto(GStrv) apps=g_bookmark_file_get_applications(book,list[i],NULL,NULL);
             if (!apps || !apps[0]) g_bookmark_file_remove_item(book,list[i],NULL);
