@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Cut individual 1920x1080 silent reply clips and the silent combined demo reel.
+
+No synthetic pointer is drawn: the real macOS cursor is captured directly inside
+each take's single-window recording (`video/reel/window` with `showsCursor = YES`).
+
+- Individual clips (`clip-a.mp4` .. `clip-h.mp4`): 1920x1080, 60 fps, H.264 yuv420p, NO audio.
+- Combined reel (`reel.mp4`): 1920x1080, 60 fps, SILENT by default (-an).
+
+Usage:
+  reel/cut BATCH_DIR [OUT_DIR]       Cut recorded takes from a `reel/record` batch.
+  reel/cut --from-stills [OUT_DIR]   Smoke-test cut on headless stills in `video/reel/stills/`.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import subprocess as sp
+import sys
+import tempfile
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+REEL = Path(__file__).resolve().parent
+STILLS = REEL / "stills"
+FONT_FILE = Path("/System/Library/Fonts/SFNS.ttf")
+OUT_W, OUT_H = 1920, 1080
+FPS = 60
+
+sys.path[:0] = [str(REEL)]
+from steps_gen import TAKE_META, TAKES_ORDER  # noqa: E402
+
+
+def load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for p in (
+        FONT_FILE,
+        Path("/System/Library/Fonts/SFNS.ttf"),
+        Path("/System/Library/Fonts/Helvetica.ttc"),
+    ):
+        if p.exists():
+            try:
+                return ImageFont.truetype(str(p), size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
+def draw_caption_overlay(caption: str) -> Image.Image:
+    im = Image.new("RGBA", (OUT_W, OUT_H), (0, 0, 0, 0))
+    if not caption:
+        return im
+    draw = ImageDraw.Draw(im)
+    font = load_font(34)
+    bbox = draw.textbbox((0, 0), caption, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    x = (OUT_W - tw) // 2
+    y = OUT_H - 64 - th // 2
+    draw.text((x, y), caption, font=font, fill=(242, 240, 235, 255))
+    return im
+
+
+def compose_still_frame(
+    win_img: Image.Image,
+    *,
+    caption: str = "",
+    side_img: Image.Image | None = None,
+) -> Image.Image:
+    """Compose a 1920x1080 still preview frame (no synthetic pointer drawn)."""
+    canvas = Image.new("RGBA", (OUT_W, OUT_H), (20, 21, 23, 255))
+    top_margin, bottom_reserve = 34, 104
+    avail_h = OUT_H - top_margin - bottom_reserve
+    avail_w = OUT_W - 88
+
+    if side_img is None:
+        scale = min(avail_w / win_img.width, avail_h / win_img.height)
+        nw, nh = int(round(win_img.width * scale)), int(round(win_img.height * scale))
+        resized = win_img.convert("RGBA").resize((nw, nh), Image.Resampling.LANCZOS)
+        ox = (OUT_W - nw) // 2
+        oy = top_margin + (avail_h - nh) // 2
+        shadow = Image.new("RGBA", (nw + 32, nh + 32), (0, 0, 0, 0))
+        ImageDraw.Draw(shadow).rounded_rectangle([16, 16, nw + 16, nh + 16], radius=14, fill=(0, 0, 0, 125))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(radius=12))
+        canvas.alpha_composite(shadow, (ox - 16, oy - 8))
+        mask = Image.new("L", (nw, nh), 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, nw - 1, nh - 1], radius=12, fill=255)
+        canvas.paste(resized, (ox, oy), mask)
+    else:
+        gap = 36
+        h_target = avail_h
+        w1 = int(round(win_img.width * (h_target / win_img.height)))
+        w2 = int(round(side_img.width * (h_target / side_img.height)))
+        if w1 + gap + w2 > avail_w:
+            shrink = (avail_w - gap) / (w1 + w2)
+            w1, w2 = int(round(w1 * shrink)), int(round(w2 * shrink))
+            h_target = int(round(h_target * shrink))
+        im1 = win_img.convert("RGBA").resize((w1, h_target), Image.Resampling.LANCZOS)
+        im2 = side_img.convert("RGBA").resize((w2, h_target), Image.Resampling.LANCZOS)
+        x1 = (OUT_W - (w1 + gap + w2)) // 2
+        x2 = x1 + w1 + gap
+        oy = top_margin + (avail_h - h_target) // 2
+        for im_box, bx in ((im1, x1), (im2, x2)):
+            bw, bh = im_box.size
+            sh = Image.new("RGBA", (bw + 28, bh + 28), (0, 0, 0, 0))
+            ImageDraw.Draw(sh).rounded_rectangle([14, 14, bw + 14, bh + 14], radius=12, fill=(0, 0, 0, 120))
+            sh = sh.filter(ImageFilter.GaussianBlur(radius=10))
+            canvas.alpha_composite(sh, (bx - 14, oy - 6))
+            mask = Image.new("L", (bw, bh), 0)
+            ImageDraw.Draw(mask).rounded_rectangle([0, 0, bw - 1, bh - 1], radius=10, fill=255)
+            canvas.paste(im_box, (bx, oy), mask)
+
+    if caption:
+        canvas.alpha_composite(draw_caption_overlay(caption))
+    return canvas.convert("RGB")
+
+
+def first_display_ns(take_dir: Path) -> int | None:
+    csv_path = take_dir / "frames.csv"
+    if not csv_path.is_file():
+        return None
+    with csv_path.open() as f:
+        row = next(csv.DictReader(f), None)
+        return int(row["display_ns"]) if row else None
+
+
+def cut_recorded_take(take_dir: Path, out_mp4: Path, tmp: Path, *, no_captions: bool = False) -> float:
+    """Cut one recorded take into a silent 1920x1080 60fps MP4."""
+    events = json.loads((take_dir / "events.json").read_text(encoding="utf-8"))
+    take = events["take"]
+    meta = TAKE_META[take]
+    caption = "" if no_captions else (meta["caption_agent"] if events.get("agent_mode") else meta["caption_fallback"])
+    cap_png = tmp / f"cap-{take}.png"
+    draw_caption_overlay(caption).save(cap_png)
+
+    top_margin, bottom_reserve = 34, 104
+    avail_h = OUT_H - top_margin - bottom_reserve
+    avail_w = OUT_W - 88
+
+    if take == "f":
+        m1 = take_dir / "part1/window.mov"
+        m2 = take_dir / "part2/window.mov"
+        wmeta = json.loads((take_dir / "part1/window.json").read_text(encoding="utf-8"))
+        scale = min(avail_w / wmeta["width"], avail_h / wmeta["height"])
+        nw = int(round(wmeta["width"] * scale / 2)) * 2
+        nh = int(round(wmeta["height"] * scale / 2)) * 2
+        ox = (OUT_W - nw) // 2
+        oy = top_margin + (avail_h - nh) // 2
+        fc = (
+            f"color=c=#141517:s={OUT_W}x{OUT_H}:r={FPS}:d=0.7[gap];"
+            f"[0:v]fps={FPS},scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[v1];"
+            f"[1:v]fps={FPS},scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[v2];"
+            f"[v1][gap][v2]concat=n=3:v=1:a=0[cat];"
+            f"[cat][2:v]overlay=0:0:format=auto,format=yuv420p[out]"
+        )
+        sp.run(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-i", str(m1), "-i", str(m2), "-i", str(cap_png),
+                "-filter_complex", fc, "-map", "[out]",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                "-movflags", "+faststart", "-an", str(out_mp4),
+            ],
+            check=True,
+        )
+    else:
+        mov = take_dir / "window.mov"
+        wmeta = json.loads((take_dir / "window.json").read_text(encoding="utf-8"))
+        scale = min(avail_w / wmeta["width"], avail_h / wmeta["height"])
+        nw = int(round(wmeta["width"] * scale / 2)) * 2
+        nh = int(round(wmeta["height"] * scale / 2)) * 2
+        ox = (OUT_W - nw) // 2
+        oy = top_margin + (avail_h - nh) // 2
+
+        pdf_page = take_dir / "exported-page1.png"
+        if take == "h" and pdf_page.is_file():
+            # Privacy cut: if NSSavePanel was opened, trim out [dialog_open, dialog_done] so
+            # nothing of the user's Finder sidebar or folders can ever appear in the clip.
+            t0 = first_display_ns(take_dir)
+            d_open = events.get("export_dialog_open_ns")
+            d_done = events.get("export_dialog_done_ns")
+            with Image.open(pdf_page) as pim:
+                pw, ph = pim.size
+            gap = 36
+            h_t = avail_h
+            w1 = int(round(wmeta["width"] * (h_t / wmeta["height"])))
+            w2 = int(round(pw * (h_t / ph)))
+            if w1 + gap + w2 > avail_w:
+                sh = (avail_w - gap) / (w1 + w2)
+                w1, w2, h_t = int(round(w1 * sh)), int(round(w2 * sh)), int(round(h_t * sh))
+            w1, w2, h_t = (w1 // 2) * 2, (w2 // 2) * 2, (h_t // 2) * 2
+            x1 = (OUT_W - (w1 + gap + w2)) // 2
+            x2 = x1 + w1 + gap
+            oy2 = top_margin + (avail_h - h_t) // 2
+
+            if t0 and d_open and d_done and d_done > d_open > t0:
+                cut_a = max(0.2, (d_open - t0) / 1e9 - 0.15)
+                cut_b = max(cut_a + 0.1, (d_done - t0) / 1e9 + 0.15)
+                fc = (
+                    f"[0:v]fps={FPS},split=2[s1][s2];"
+                    f"[s1]trim=0:{cut_a:.3f},setpts=PTS-STARTPTS,"
+                    f"scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[pre];"
+                    f"[s2]trim=start={cut_b:.3f},setpts=PTS-STARTPTS,"
+                    f"scale={w1}:{h_t}:flags=lanczos,pad={OUT_W}:{OUT_H}:{x1}:{oy2}:color=#141517[postbase];"
+                    f"[1:v]scale={w2}:{h_t}:flags=lanczos[pdf];"
+                    f"[postbase][pdf]overlay={x2}:{oy2}[post];"
+                    f"[pre][post]concat=n=2:v=1:a=0[cat];"
+                    f"[cat][2:v]overlay=0:0:format=auto,format=yuv420p[out]"
+                )
+            else:
+                fc = (
+                    f"[0:v]fps={FPS},scale={w1}:{h_t}:flags=lanczos,pad={OUT_W}:{OUT_H}:{x1}:{oy2}:color=#141517[base];"
+                    f"[1:v]scale={w2}:{h_t}:flags=lanczos[pdf];"
+                    f"[base][pdf]overlay={x2}:{oy2}:enable='gte(t,3.0)'[both];"
+                    f"[both][2:v]overlay=0:0:format=auto,format=yuv420p[out]"
+                )
+            sp.run(
+                [
+                    "ffmpeg", "-v", "error", "-y",
+                    "-i", str(mov), "-i", str(pdf_page), "-i", str(cap_png),
+                    "-filter_complex", fc, "-map", "[out]",
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                    "-movflags", "+faststart", "-an", str(out_mp4),
+                ],
+                check=True,
+            )
+        else:
+            fc = (
+                f"[0:v]fps={FPS},scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[base];"
+                f"[base][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
+            )
+            sp.run(
+                [
+                    "ffmpeg", "-v", "error", "-y",
+                    "-i", str(mov), "-i", str(cap_png),
+                    "-filter_complex", fc, "-map", "[out]",
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                    "-movflags", "+faststart", "-an", str(out_mp4),
+                ],
+                check=True,
+            )
+
+    return float(
+        sp.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out_mp4)],
+            text=True,
+        ).strip()
+    )
+
+
+def build_reel(clips: list[Path], out_reel: Path, tmp: Path) -> float:
+    """Concatenate clips into a silent 1920x1080 60fps reel."""
+    concat_list = tmp / "concat.txt"
+    concat_list.write_text("".join(f"file '{c.resolve()}'\n" for c in clips), encoding="utf-8")
+    sp.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "concat", "-safe", "0", "-i", str(concat_list),
+            "-c", "copy", "-an", "-movflags", "+faststart", str(out_reel),
+        ],
+        check=True,
+    )
+    return float(
+        sp.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out_reel)],
+            text=True,
+        ).strip()
+    )
+
+
+def cut_from_stills(out_dir: Path, takes: list[str]) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clips: list[Path] = []
+    with tempfile.TemporaryDirectory(dir=out_dir) as td:
+        tmp = Path(td)
+        for take in takes:
+            meta = TAKE_META[take]
+            slug = meta["slug"]
+            still = STILLS / f"{take}-{slug}.png"
+            if not still.is_file():
+                raise RuntimeError(f"Missing still: {still}")
+            caption = meta["caption_fallback"]
+            side = Image.open(STILLS / "h-dark-pdf-page1.png") if take == "h" and (STILLS / "h-dark-pdf-page1.png").is_file() else None
+            with Image.open(still) as win_im:
+                frame = compose_still_frame(win_im, caption=caption, side_img=side)
+            if side is not None:
+                side.close()
+            frame_png = tmp / f"still-{take}.png"
+            frame.save(frame_png)
+            dur = meta["target_sec"]
+            clip_mp4 = out_dir / f"clip-{take}-{slug}.mp4"
+            sp.run(
+                [
+                    "ffmpeg", "-v", "error", "-y",
+                    "-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.2f}",
+                    "-i", str(frame_png),
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an",
+                    str(clip_mp4),
+                ],
+                check=True,
+            )
+            clips.append(clip_mp4)
+            print(f"  cut {clip_mp4.name} ({dur:.1f}s, silent, 1920x1080)", flush=True)
+        if len(clips) > 1:
+            reel_mp4 = out_dir / "reel.mp4"
+            total = build_reel(clips, reel_mp4, tmp)
+            print(f"  cut {reel_mp4.name} ({total:.1f}s, silent, 1920x1080)", flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Cut silent SimpleMD Blood demo reel clips and full reel.")
+    parser.add_argument("batch", nargs="?", help="Recorded batch directory (omit with --from-stills).")
+    parser.add_argument("out", nargs="?", help="Output directory (default: BATCH/out or reel/test-cut).")
+    parser.add_argument("--from-stills", action="store_true",
+                        help="Build test clips and silent reel from headless stills in video/reel/stills/.")
+    parser.add_argument("--takes", nargs="*", default=None, help="Subset of takes (e.g. a d e h).")
+    parser.add_argument("--no-captions", action="store_true", help="Omit bottom captions (rehearsal mode).")
+    args = parser.parse_args()
+
+    takes = args.takes or list(TAKES_ORDER)
+    if args.from_stills:
+        out_dir = Path(args.batch) if args.batch else REEL / "test-cut"
+        cut_from_stills(out_dir, takes)
+        return 0
+
+    if not args.batch:
+        parser.error("Provide a recorded BATCH directory, or pass --from-stills.")
+    batch = Path(args.batch).resolve()
+    out_dir = Path(args.out).resolve() if args.out else batch / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clips: list[Path] = []
+    with tempfile.TemporaryDirectory(dir=out_dir) as td:
+        tmp = Path(td)
+        for take in takes:
+            slug = TAKE_META[take]["slug"]
+            tdir = batch / f"take-{take}-{slug}"
+            if not tdir.is_dir():
+                continue
+            clip_mp4 = out_dir / f"clip-{take}-{slug}.mp4"
+            dur = cut_recorded_take(tdir, clip_mp4, tmp, no_captions=args.no_captions)
+            clips.append(clip_mp4)
+            print(f"  cut {clip_mp4.name} ({dur:.1f}s, silent, 1920x1080)", flush=True)
+        if clips:
+            reel_mp4 = out_dir / "reel.mp4"
+            total = build_reel(clips, reel_mp4, tmp)
+            print(f"  cut {reel_mp4.name} ({total:.1f}s, silent, 1920x1080)", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

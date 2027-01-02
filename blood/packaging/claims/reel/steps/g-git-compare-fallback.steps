@@ -1,0 +1,12 @@
+stay 1000
+say-status
+menu 317
+stay 1000
+say-status
+to 289 243.5
+stay 250
+say-status
+click 1
+stay 2200
+removal-state true true false
+say-status

@@ -1,0 +1,785 @@
+#!/usr/bin/env python3
+"""Record SimpleMD Blood demo reel takes with a real recorded pointer.
+
+Primary mode (all 8 takes):
+  - Starts the signed launch binary directly, unchanged:
+    signed-3/SimpleMD Blood.app/Contents/MacOS/simplemd-blood
+    (asserts sha256 e34816e34d403ee7a41c74d6e0e01d3b964100dc9707516114fac15e2dc898c7).
+  - No copy, no Info.plist edit, no codesign, no DMG mount, no lsregister, and never
+    touches the installed app preferences.
+  - Stops before recording if any SimpleMD Blood instance is already running.
+  - Records ONE window with `video/reel/window` (`showsCursor = YES`, single-window filter).
+  - Drives real smooth pointer moves, clicks, and keystrokes through `video/reel/drive`
+    (`CGEventPost(kCGSessionEventTap, ...)` using `kCGEventSourceStatePrivate`).
+  - Before EVERY posted event, `drive` verifies:
+      1. `kCGEventSourceStateHIDSystemState` confirms no person touched the Mac.
+      2. Target SimpleMD Blood PID is frontmost.
+      3. Pointer coordinate lies strictly inside a visible window owned by target PID.
+  - Restores the pointer to its original position afterwards (normal exit, error, or signal).
+  - Sets `PERSON=1`, `SIMPLEMD_BLOOD_HOME`, and `SIMPLEMD_BLOOD_EDIT_ONLY` on every take.
+  - Runs through `heavy` + `idle-person` + `compare-3/lib.py` quiet watcher.
+
+Fallback mode (`--fallback-drive`):
+  - Supported ONLY for takes `c` and `g` using `steps/{c,g}-*-fallback.steps` (`--window-drive`).
+
+Usage:
+  reel/record --dry-run [a b ...]         Verify setup without opening windows or posting events.
+  reel/record --check-pointer             2-second live probe: checks if session-tap move leaves HID clock untouched.
+  reel/record [a b ...]                   Record all takes (or named takes).
+  reel/record --agent [--agent-cmd CMD] a Run real coding agent for take a.
+  reel/record --fallback-drive c g        Use written `--window-drive` fallback for c or g.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+import select
+import shutil
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REEL = Path(__file__).resolve().parent
+VIDEO = REEL.parent
+PROJECT = VIDEO.parent
+RECORD_DIR = VIDEO / "record"
+COMPARE_DIR = PROJECT / "compare-3"
+NOTES = REEL / "notes"
+STEPS_DIR = REEL / "steps"
+LAUNCH_EXE = PROJECT / "signed-3/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"
+LAUNCH_SHA256 = "e34816e34d403ee7a41c74d6e0e01d3b964100dc9707516114fac15e2dc898c7"
+HEAVY = PROJECT / "heavy"
+WINDOW_BIN = REEL / "window"
+DRIVE_BIN = REEL / "drive"
+IDLE_BIN = RECORD_DIR / "idle-person"
+QUIET_BIN = COMPARE_DIR / "quiet"
+
+sys.path[:0] = [str(REEL), str(RECORD_DIR), str(COMPARE_DIR)]
+from steps_gen import (  # noqa: E402
+    FLAG_CMD,
+    FLAG_CTRL,
+    FLAG_OPT,
+    FLAG_SHIFT,
+    KEY_1,
+    KEY_2,
+    KEY_DELETE,
+    KEY_DOWN,
+    KEY_ESCAPE,
+    KEY_G,
+    KEY_P,
+    KEY_RETURN,
+    KEY_RIGHT,
+    KEY_TAB,
+    TAKE_META,
+    TAKES_ORDER,
+    TITLE,
+    build_window_drive_fallback,
+    load_coords,
+)
+
+
+class _MachBase(ctypes.Structure):
+    _fields_ = [("n", ctypes.c_uint32), ("d", ctypes.c_uint32)]
+
+
+_libc = ctypes.CDLL(None)
+_libc.mach_absolute_time.restype = ctypes.c_uint64
+_mach_base = _MachBase()
+_libc.mach_timebase_info(ctypes.byref(_mach_base))
+
+
+def clock_ns() -> int:
+    return _libc.mach_absolute_time() * _mach_base.n // _mach_base.d
+
+
+def is_github_hosted() -> bool:
+    return (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    )
+
+
+def verify_launch_binary() -> str:
+    if not LAUNCH_EXE.is_file():
+        raise RuntimeError(f"Missing signed launch binary: {LAUNCH_EXE}")
+    digest = hashlib.sha256(LAUNCH_EXE.read_bytes()).hexdigest()
+    expected = (
+        os.environ.get("REEL_LAUNCH_SHA256")
+        if is_github_hosted() and os.environ.get("REEL_LAUNCH_SHA256")
+        else LAUNCH_SHA256
+    )
+    if digest != expected:
+        raise RuntimeError(f"Launch binary sha256 mismatch: got {digest}, expected {expected}")
+    return digest
+
+
+def find_running_simplemd() -> list[str]:
+    """Return any running SimpleMD Blood process lines (never start while another copy runs)."""
+    out = sp.check_output(["ps", "-axo", "pid=,args="], text=True)
+    hits: list[str] = []
+    for line in out.splitlines():
+        low = line.lower()
+        if "simplemd blood.app" in low or "simplemd-blood" in low:
+            # Ignore our own Python script paths
+            if "video/reel/" in low:
+                continue
+            hits.append(line.strip())
+    return hits
+
+
+def assert_no_running_app() -> None:
+    hits = find_running_simplemd()
+    if hits:
+        raise RuntimeError(
+            "Another SimpleMD Blood process is already running; refusing to start take:\n  "
+            + "\n  ".join(hits)
+        )
+
+
+def dry_run_check(targets: list[str], args: argparse.Namespace) -> int:
+    issues: list[str] = []
+    for label, path in [
+        ("reel window recorder (showsCursor=YES)", WINDOW_BIN),
+        ("session-tap input driver", DRIVE_BIN),
+        ("idle-person guard", IDLE_BIN),
+        ("quiet checker", QUIET_BIN),
+        ("heavy queue", HEAVY),
+        ("signed launch binary", LAUNCH_EXE),
+        ("5 MB agent log", NOTES / "AGENT-LOG-5mb.md"),
+        ("git demo AGENTS.md", NOTES / "git-demo/AGENTS.md"),
+        ("release picture AGENTS.md", NOTES / "pictures/AGENTS.md"),
+        ("release picture ARCHITECTURE.md", NOTES / "pictures/ARCHITECTURE.md"),
+        ("c fallback steps", STEPS_DIR / "c-five-mb-jump-fallback.steps"),
+        ("g fallback steps", STEPS_DIR / "g-git-compare-fallback.steps"),
+    ]:
+        if not path.exists():
+            issues.append(f"Missing {label}: {path}")
+    sha = ""
+    try:
+        sha = verify_launch_binary()
+    except RuntimeError as exc:
+        issues.append(str(exc))
+    running = find_running_simplemd()
+    for tool in ("ffmpeg", "ffprobe", "pdftoppm"):
+        if not shutil.which(tool):
+            issues.append(f"Missing CLI tool: {tool}")
+    if args.fallback_drive:
+        bad = [t for t in targets if t not in ("c", "g")]
+        if bad:
+            issues.append(f"--fallback-drive is only allowed for c and g, not {', '.join(bad)}")
+
+    wflags = ""
+    if WINDOW_BIN.is_file():
+        r = sp.run([str(WINDOW_BIN), "--check"], capture_output=True, text=True)
+        wflags = r.stdout.strip()
+        if "record=1" not in wflags or "cursor=1" not in wflags:
+            issues.append(f"Window recorder check failed ({wflags})")
+    dflags = ""
+    if DRIVE_BIN.is_file():
+        r = sp.run([str(DRIVE_BIN), "--check"], capture_output=True, text=True)
+        dflags = r.stdout.strip()
+        if "post=1" not in dflags:
+            issues.append(f"Session-tap PostEvent permission missing ({dflags})")
+
+    total_limit = sum(TAKE_META[t]["limit_sec"] for t in targets)
+    est_busy = sum(int(TAKE_META[t]["target_sec"] * 2.4) for t in targets) + 15
+    take_list = ", ".join(f"{t}:{TAKE_META[t]['slug']}" for t in targets)
+    print("Reel dry-run check (opens NO windows, starts NO app, posts NO events)")
+    print(f"  Window check:   {wflags or 'unavailable'}")
+    print(f"  Driver check:   {dflags or 'unavailable'}")
+    print(f"  Launch binary:  {LAUNCH_EXE} (sha256 {sha[:12]}...)")
+    print(f"  Running copies: {len(running)}" + (f" ({running[0]})" if running else ""))
+    print(f"  Takes ({len(targets)}):      {take_list}")
+    print(f"  Drive mode:     {'--window-drive fallback (c/g)' if args.fallback_drive else 'normal launch + real session-tap CGEvent'}")
+    print(f"  Estimated busy: ~{est_busy // 60}m {est_busy % 60:02d}s (hard cap {total_limit}s; ceiling 900s)")
+    if issues:
+        for msg in issues:
+            print(f"  ISSUE: {msg}", file=sys.stderr)
+        return 1
+    print("Ready. No window started.")
+    return 0
+
+
+def expect_line(proc: sp.Popen, label: str, timeout: float = 15.0) -> None:
+    if not select.select([proc.stdout], [], [], timeout)[0]:
+        raise RuntimeError(f"Timed out waiting for {label}")
+    got = proc.stdout.readline().strip()
+    if got != label:
+        raise RuntimeError(f"Expected {label}, got {got!r}")
+
+
+def write_profile(home: Path, meta: dict, origin: tuple[int, int] = (80, 80)) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    cfg = (
+        f"appearance = {meta['theme']}\n"
+        f"autosave = {'true' if meta['autosave'] else 'false'}\n"
+        f"mode = {meta['mode']}\n"
+        f"spellcheck = false\n"
+        f"reading-font-size = {meta['read_size']}\n"
+        f"writing-font-size = {meta['write_size']}\n"
+        f"writing-line-height = 1.45\n"
+        f"code-font-size = {meta['code_size']}\n"
+    )
+    (home / "config").write_text(cfg, encoding="utf-8")
+    w, h = meta["window"]
+    (home / "state").write_text(f"window = {origin[0]} {origin[1]} {w} {h}\n", encoding="utf-8")
+
+
+def clean_env(home: Path, docs: Path) -> dict:
+    for d in ("xdg", "tmp"):
+        (home / d).mkdir(parents=True, exist_ok=True)
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("ELECTRON", "SMD_", "SIMPLEMD_"))
+    }
+    env.update(
+        PERSON="1",
+        XDG_CONFIG_HOME=str(home / "xdg"),
+        TMPDIR=str(home / "tmp") + "/",
+        SIMPLEMD_BLOOD_HOME=str(home),
+        SIMPLEMD_BLOOD_EDIT_ONLY=str(docs),
+    )
+    return env
+
+
+class SessionDriver:
+    """Wrapper around `video/reel/drive PID` sending verified session-tap commands."""
+
+    def __init__(self, pid: int) -> None:
+        self.p = sp.Popen(
+            [str(DRIVE_BIN), str(pid)],
+            stdin=sp.PIPE,
+            stdout=sp.PIPE,
+            stderr=sp.PIPE,
+            text=True,
+        )
+
+    def send(self, line: str) -> None:
+        if self.p.poll() is not None:
+            raise RuntimeError(f"drive exited early ({self.p.returncode}): {self.p.stderr.read()}")
+        assert self.p.stdin is not None
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+
+    def sync(self, timeout: float = 25.0) -> None:
+        self.send("ping")
+        expect_line(self.p, "OK", timeout=timeout)
+
+    def glide(self, x: float, y: float, ms: int = 520, arc: float = -18.0) -> None:
+        self.send(f"glide {x:.1f} {y:.1f} {ms} {arc:.1f}")
+
+    def click(self, x: float, y: float) -> None:
+        self.send(f"click {x:.1f} {y:.1f}")
+
+    def key(self, code: int, flags: int = 0) -> None:
+        self.send(f"key {code} {flags}")
+
+    def type_text(self, text: str, delay_ms: int = 48) -> None:
+        for line in text.split("\n"):
+            if line:
+                self.send(f"type {delay_ms} {line}")
+            if "\n" in text:
+                # Handled by caller when multiline
+                pass
+
+    def type_lines(self, lines: list[str], delay_ms: int = 44, between_ms: int = 80) -> None:
+        for idx, line in enumerate(lines):
+            if line:
+                self.send(f"type {delay_ms} {line}")
+            if idx + 1 < len(lines):
+                self.key(KEY_RETURN)
+                self.wait(between_ms)
+
+    def wait(self, ms: int) -> None:
+        self.send(f"wait {ms}")
+
+    def close(self) -> str:
+        err = ""
+        if self.p.poll() is None:
+            try:
+                assert self.p.stdin is not None
+                self.p.stdin.close()
+                self.p.wait(timeout=5)
+            except Exception:
+                self.p.terminate()
+                self.p.wait(timeout=3)
+        if self.p.stderr is not None:
+            try:
+                err = self.p.stderr.read()
+            except Exception:
+                pass
+        return err
+
+
+def open_palette_command(drv: SessionDriver, query: str) -> None:
+    """Open Command Palette (Cmd+Shift+P), type command name, press Return."""
+    drv.key(KEY_P, FLAG_CMD | FLAG_SHIFT)
+    drv.wait(320)
+    drv.send(f"type 28 {query}")
+    drv.wait(280)
+    drv.key(KEY_RETURN)
+    drv.wait(260)
+
+
+def record_normal_window(
+    cmd: list[str],
+    env: dict,
+    out_dir: Path,
+    *,
+    limit_sec: int,
+    drive_fn: callable,
+) -> dict:
+    """Record one normal-launch window with `video/reel/window` (`showsCursor=YES`) + `drive`."""
+    import lib  # compare-3/lib.py
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    movie = sp.Popen(
+        [str(WINDOW_BIN), "--arm"],
+        cwd=out_dir,
+        env=dict(os.environ),
+        stdin=sp.PIPE,
+        stdout=sp.PIPE,
+        text=True,
+    )
+    run = None
+    drv = None
+    try:
+        expect_line(movie, "ARMED")
+        launch_ns = clock_ns()
+        run = lib.Run(cmd, env, lambda _: False, limit=limit_sec)
+        print(run.p.pid, file=movie.stdin, flush=True)
+        expect_line(movie, "FIRST")
+        drv = SessionDriver(run.p.pid)
+        extra = drive_fn(run, drv)
+        drv.sync()
+        if movie.poll() is None:
+            print("STOP", file=movie.stdin, flush=True)
+            if movie.wait(timeout=20) != 0:
+                raise RuntimeError("Window recorder did not finish cleanly")
+        info = {"launch_ns": launch_ns}
+        if extra:
+            info.update(extra)
+        return info
+    finally:
+        if drv is not None:
+            drv_err = drv.close()
+            if drv_err:
+                (out_dir / "drive.log").write_text(drv_err, encoding="utf-8")
+                print(f"  [drive stderr] {drv_err.strip()}", file=sys.stderr, flush=True)
+        if movie.poll() is None:
+            movie.terminate()
+            movie.wait(timeout=5)
+        if run is not None:
+            run.close()
+            if run.lines:
+                (out_dir / "app.log").write_text(
+                    "".join(f"{t:6.3f} {s}\n" for t, s in run.lines), encoding="utf-8"
+                )
+
+
+def record_fallback_window_drive(
+    take: str,
+    exe: str,
+    note: Path,
+    env: dict,
+    out_dir: Path,
+    limit_sec: int,
+) -> dict:
+    """Fallback `--window-drive` recording ONLY for takes c and g."""
+    import lib
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    steps_file = out_dir / "fallback.steps"
+    steps_file.write_text("\n".join(build_window_drive_fallback(take)) + "\n", encoding="utf-8")
+    movie = sp.Popen(
+        [str(WINDOW_BIN), "--arm"],
+        cwd=out_dir,
+        env=dict(os.environ),
+        stdin=sp.PIPE,
+        stdout=sp.PIPE,
+        text=True,
+    )
+    run = None
+    try:
+        expect_line(movie, "ARMED")
+        launch_ns = clock_ns()
+        run = lib.Run([exe, "--window-drive", str(steps_file), str(note)], env, lambda _: False, limit=limit_sec)
+        print(run.p.pid, file=movie.stdin, flush=True)
+        expect_line(movie, "FIRST")
+        want_marks = 3 if take == "c" else 4
+        end = time.time() + limit_sec - 5
+        while time.time() < end:
+            if run.input:
+                raise SystemExit(3)
+            if run.p.poll() is not None or movie.poll() is not None:
+                raise RuntimeError("App or recorder stopped early")
+            marks = [s for _, s in list(run.lines) if s.startswith("status [")]
+            if len(marks) >= want_marks:
+                break
+            time.sleep(0.02)
+        print("STOP", file=movie.stdin, flush=True)
+        movie.wait(timeout=20)
+        return {"launch_ns": launch_ns, "mode": "window-drive-fallback"}
+    finally:
+        if movie.poll() is None:
+            movie.terminate()
+            movie.wait(timeout=5)
+        if run is not None:
+            run.close()
+
+
+def record_take(
+    take: str,
+    batch: Path,
+    tmp_root: Path,
+    exe: str,
+    args: argparse.Namespace,
+) -> None:
+    meta = TAKE_META[take]
+    slug = meta["slug"]
+    assert_no_running_app()
+    folder = batch / f"take-{take}-{slug}"
+    folder.mkdir(parents=True, exist_ok=True)
+    coords = load_coords()
+    print(f"[record] take {take} ({slug}) ...", flush=True)
+
+    with tempfile.TemporaryDirectory(dir=tmp_root) as td:
+        t = Path(td)
+        home = t / "profile"
+        docs = t / "docs"
+        docs.mkdir()
+        write_profile(home, meta)
+        env = clean_env(home, docs)
+
+        if take == "g":
+            repo = t / "git-demo"
+            sp.run([sys.executable, str(NOTES / "make-git-repo.py"), str(repo)], check=True, stdout=sp.DEVNULL)
+            note = repo / "AGENTS.md"
+            env["SIMPLEMD_BLOOD_EDIT_ONLY"] = str(repo)
+        elif take == "c":
+            note = docs / "AGENT-LOG-5mb.md"
+            shutil.copyfile(NOTES / "AGENT-LOG-5mb.md", note)
+        else:
+            note = docs / meta["note"]
+            shutil.copyfile(NOTES / meta["note"], note)
+
+        events: dict = {
+            "take": take,
+            "slug": slug,
+            "note": note.name,
+            "window": list(meta["window"]),
+            "shows_cursor": True,
+            "driver": "window-drive-fallback" if args.fallback_drive else "session-tap-cgevent",
+            "agent_mode": False,
+            "caption": meta["caption_fallback"],
+        }
+
+        if args.fallback_drive and take in ("c", "g"):
+            info = record_fallback_window_drive(take, exe, note, env, folder, meta["limit_sec"])
+            events.update(info)
+            (folder / "events.json").write_text(json.dumps(events, indent=2) + "\n", encoding="utf-8")
+            return
+
+        if take == "f":
+            # Part 1: type mid-sentence, wait for non-empty .drafts/draft-*.smd, SIGKILL
+            def drive_f1(run, drv: SessionDriver):
+                drv.wait(800)
+                drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
+                drv.wait(350)
+                drv.key(KEY_DOWN, FLAG_CMD)  # Bottom of PLAN.md
+                drv.wait(200)
+                drv.send("type 52 Drain active jobs before restarting the work")
+                drv.sync()
+                end = time.time() + 4.0
+                while time.time() < end:
+                    drafts = list((docs / ".drafts").glob("draft-*.smd"))
+                    if drafts and drafts[0].stat().st_size > 0:
+                        break
+                    time.sleep(0.02)
+                time.sleep(0.25)
+                os.killpg(run.p.pid, signal.SIGKILL)
+                run.p.wait(timeout=5)
+                return {"killed_ns": clock_ns()}
+
+            info1 = record_normal_window(
+                [exe, str(note)], env, folder / "part1", limit_sec=meta["limit_sec"], drive_fn=drive_f1
+            )
+            time.sleep(0.4)
+
+            def drive_f2(run, drv: SessionDriver):
+                drv.wait(2600)
+                return {}
+
+            info2 = record_normal_window(
+                [exe], env, folder / "part2", limit_sec=meta["limit_sec"], drive_fn=drive_f2
+            )
+            events.update(part1=info1, part2=info2)
+        else:
+            def drive_main(run, drv: SessionDriver):
+                if take == "a":
+                    dx, dy = coords["a"]["dot_headless"]
+                    rx, ry = coords["a"]["restore_headless"]
+                    drv.wait(1100)
+                    drv.sync()
+                    after_text = (NOTES / "AGENTS-after.md").read_text(encoding="utf-8")
+                    staged = docs / ".incoming"
+                    staged.write_text(after_text, encoding="utf-8")
+                    staged.replace(note)
+                    changed_ns = clock_ns()
+                    drv.wait(1700)
+                    drv.glide(dx, dy + TITLE, ms=650, arc=-24.0)
+                    drv.wait(180)
+                    drv.click(dx, dy + TITLE)
+                    drv.wait(1400)
+                    drv.glide(rx, ry + TITLE, ms=420, arc=12.0)
+                    drv.wait(180)
+                    drv.click(rx, ry + TITLE)
+                    drv.wait(1800)
+                    return {"file_changed_ns": changed_ns}
+
+                if take == "b":
+                    drv.wait(700)
+                    drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
+                    drv.wait(450)
+                    # Click line "Run npm test and require 90% coverage before tagging." -> edit 90% to 95%
+                    drv.glide(350.0, 260.0 + TITLE, ms=420, arc=-14.0)
+                    drv.click(350.0, 260.0 + TITLE)
+                    drv.wait(150)
+                    # Use Go to Line (Ctrl+G) to jump straight to line 8 (`Run \`npm test\`...`)
+                    drv.key(KEY_G, FLAG_CTRL)
+                    drv.wait(300)
+                    drv.send("type 35 8")
+                    drv.key(KEY_RETURN)
+                    drv.wait(250)
+                    # Select & replace line 8 cleanly
+                    drv.key(KEY_RIGHT, FLAG_CMD | FLAG_SHIFT)
+                    drv.key(KEY_DELETE)
+                    drv.send("type 36 Run `npm test` and require 95% coverage before tagging.")
+                    drv.sync()
+                    disk_text = (NOTES / "SKILL-disk.md").read_text(encoding="utf-8")
+                    staged = docs / ".incoming"
+                    staged.write_text(disk_text, encoding="utf-8")
+                    staged.replace(note)
+                    changed_ns = clock_ns()
+                    drv.wait(1100)
+                    # Open the REAL Compare Versions modal sheet!
+                    open_palette_command(drv, "Compare Versions")
+                    sheet_open_ns = clock_ns()
+                    drv.wait(2400)
+                    # Click "Save My Version" button (rightmost primary button on SmSheet)
+                    w, h = meta["window"]
+                    drv.glide(w - 110.0, h - 74.0, ms=520, arc=14.0)
+                    drv.wait(180)
+                    drv.click(w - 110.0, h - 74.0)
+                    drv.wait(1300)
+                    return {"file_changed_ns": changed_ns, "compare_sheet_ns": sheet_open_ns}
+
+                if take == "c":
+                    mid_line = coords["c"]["middle_line"]
+                    drv.wait(1100)
+                    drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
+                    drv.wait(450)
+                    drv.key(KEY_G, FLAG_CTRL)  # Go to Line
+                    drv.wait(320)
+                    drv.send(f"type 35 {mid_line}")
+                    drv.wait(220)
+                    drv.key(KEY_RETURN)
+                    drv.wait(700)
+                    drv.key(KEY_RIGHT, FLAG_CMD)
+                    drv.wait(200)
+                    drv.send("type 52  Backoff check passed.")
+                    drv.wait(1400)
+                    return {}
+
+                if take == "d":
+                    drv.wait(700)
+                    drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
+                    drv.wait(350)
+                    drv.key(KEY_DOWN, FLAG_CMD)  # Bottom of retries.mdx
+                    drv.key(KEY_RETURN)
+                    drv.type_lines(
+                        [
+                            "| Command | Purpose |",
+                            "| :--- | :--- |",
+                            "| `npm test` | Run unit suite |",
+                            "| `npm run build` | Compile CLI |",
+                            "",
+                            r"$$t_n = t_0 \cdot 2^{n-1}$$",
+                            "",
+                            "```ts",
+                            "export function retryMs(n: number): number {",
+                            "  return 200 * 2 ** (n - 1);",
+                            "}",
+                            "```",
+                            "",
+                        ],
+                        delay_ms=34,
+                        between_ms=70,
+                    )
+                    drv.wait(1300)
+                    return {}
+
+                if take == "e":
+                    drv.wait(700)
+                    drv.key(KEY_2, FLAG_CMD | FLAG_OPT)  # Side by Side
+                    drv.wait(450)
+                    drv.key(KEY_DOWN, FLAG_CMD)
+                    drv.key(KEY_RETURN)
+                    drv.type_lines(
+                        [
+                            "```mermaid",
+                            "flowchart LR",
+                            "  Commit --> Tests",
+                            "  Tests --> Build",
+                            "  Build --> Ship",
+                            "```",
+                        ],
+                        delay_ms=42,
+                        between_ms=320,
+                    )
+                    drv.wait(1500)
+                    return {}
+
+                if take == "g":
+                    dx, dy = coords["g"]["dot_headless"]
+                    drv.wait(1000)
+                    open_palette_command(drv, "Compare with Last Commit")
+                    drv.wait(1000)
+                    drv.glide(dx, dy + TITLE, ms=580, arc=-20.0)
+                    drv.wait(180)
+                    drv.click(dx, dy + TITLE)
+                    drv.wait(2100)
+                    return {}
+
+                if take == "h":
+                    pdf_dir = folder / "pdf-out"
+                    pdf_dir.mkdir(exist_ok=True)
+                    drv.wait(1200)
+                    open_palette_command(drv, "Dark")
+                    dark_ns = clock_ns()
+                    drv.wait(1500)
+                    # Open REAL Export as PDF dialog, navigate via Cmd+Shift+G straight into temp folder!
+                    # Record open/close timestamps so `cut` slices cleanly around any Finder sidebar.
+                    dialog_open_ns = clock_ns()
+                    open_palette_command(drv, "Export as PDF")
+                    drv.wait(700)
+                    drv.key(KEY_G, FLAG_CMD | FLAG_SHIFT)  # Go to Folder inside NSSavePanel
+                    drv.wait(350)
+                    drv.send(f"type 18 {pdf_dir}")
+                    drv.wait(250)
+                    drv.key(KEY_RETURN)
+                    drv.wait(350)
+                    drv.key(KEY_RETURN)  # Confirm Save into pdf_dir/RUNBOOK.pdf
+                    drv.wait(1400)
+                    dialog_done_ns = clock_ns()
+                    drv.wait(2800)
+                    return {
+                        "dark_ns": dark_ns,
+                        "export_dialog_open_ns": dialog_open_ns,
+                        "export_dialog_done_ns": dialog_done_ns,
+                        "pdf_dir": str(pdf_dir),
+                    }
+                return {}
+
+            info = record_normal_window(
+                [exe, str(note)], env, folder, limit_sec=meta["limit_sec"], drive_fn=drive_main
+            )
+            events.update(info)
+            if take == "h":
+                pdfs = list((folder / "pdf-out").glob("*.pdf"))
+                if pdfs:
+                    sp.run(
+                        ["pdftoppm", "-png", "-r", "180", "-f", "1", "-l", "1", str(pdfs[0]), str(folder / "pdf-page")],
+                        check=True,
+                    )
+                    pages = sorted(folder.glob("pdf-page-*.png"))
+                    if pages:
+                        pages[0].rename(folder / "exported-page1.png")
+
+        (folder / "events.json").write_text(json.dumps(events, indent=2) + "\n", encoding="utf-8")
+        print(f"  saved {folder.name}", flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Record SimpleMD Blood demo reel takes.")
+    parser.add_argument("takes", nargs="*", help=f"Takes to record ({', '.join(TAKES_ORDER)})")
+    parser.add_argument("--dry-run", "--check", dest="dry_run", action="store_true",
+                        help="Verify setup without opening windows or posting events.")
+    parser.add_argument("--check-pointer", action="store_true",
+                        help="2-second live probe: check whether session-tap mouse move leaves HID idle untouched.")
+    parser.add_argument("--agent", action="store_true", help="Use live coding agent for take a (else fallback).")
+    parser.add_argument("--agent-cmd", default="", help="Optional coding agent CLI command for --agent mode.")
+    parser.add_argument("--fallback-drive", action="store_true",
+                        help="Use written --window-drive fallback (allowed ONLY for takes c and g).")
+    parser.add_argument("--out", default="", help="Optional batch output directory inside video/reel/runs/.")
+    args = parser.parse_args()
+
+    if args.check_pointer:
+        os.environ["PERSON"] = "1"
+        if not os.environ.get("MAC_SLOT_HELD"):
+            os.execv(
+                str(HEAVY),
+                [str(HEAVY), "20", str(IDLE_BIN), sys.executable, "-B", str(Path(__file__).resolve()), "--check-pointer"],
+            )
+        return sp.run([str(DRIVE_BIN), "--probe-pointer"]).returncode
+
+    targets = args.takes or list(TAKES_ORDER)
+    bad = [t for t in targets if t not in TAKE_META]
+    if bad:
+        parser.error(f"Unknown take(s): {', '.join(bad)}. Valid: {', '.join(TAKES_ORDER)}")
+
+    if args.dry_run:
+        return dry_run_check(targets, args)
+
+    if args.fallback_drive and any(t not in ("c", "g") for t in targets):
+        parser.error("--fallback-drive is only supported for takes c and g.")
+
+    # Always set PERSON=1 so compare-3/quiet reads kCGEventSourceStateHIDSystemState.
+    os.environ["PERSON"] = "1"
+    if not os.environ.get("MAC_SLOT_HELD"):
+        os.execv(
+            str(HEAVY),
+            [str(HEAVY), "900", str(IDLE_BIN), sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:]],
+        )
+
+    import lib
+
+    if not lib.quiet():
+        print("STOP: Mac is not quiet.", file=sys.stderr)
+        return 3
+
+    sha = verify_launch_binary()
+    assert_no_running_app()
+    exe = str(LAUNCH_EXE)
+
+    runs_dir = REEL / "runs"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    batch = Path(args.out) if args.out else runs_dir / time.strftime("reel-%Y%m%d-%H%M%S")
+    batch.mkdir(parents=True, exist_ok=True)
+    print(f"Batch directory: {batch}", flush=True)
+    (batch / "app.txt").write_text(f"{exe}\n{sha}\n", encoding="utf-8")
+
+    failed = 0
+    with tempfile.TemporaryDirectory(dir=REEL) as tmp_str:
+        tmp = Path(tmp_str)
+        for t in targets:
+            try:
+                record_take(t, batch, tmp, exe, args)
+            except SystemExit:
+                raise
+            except Exception as exc:
+                print(f"FAILED take {t}: {exc}", file=sys.stderr, flush=True)
+                failed += 1
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    raise SystemExit(main())

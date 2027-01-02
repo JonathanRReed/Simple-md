@@ -1,0 +1,9 @@
+#!/bin/sh
+# Rehearsal stand-in for the local job queue on a GitHub-hosted Mac.
+[ "${GITHUB_ACTIONS:-}" = "true" ] && [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] || {
+    echo "rehearsal heavy stand-in is only for GitHub-hosted runners" >&2
+    exit 1
+}
+shift
+export MAC_SLOT_HELD=ci
+exec "$@"
