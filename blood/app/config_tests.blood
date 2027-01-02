@@ -112,6 +112,8 @@ test "profile defaults and explicit editor, paper and palette choices round trip
         let c=parse_config("theme-light=$name-light\ntheme-dark=$name-dark")
         assert c.problems==0 && c.prefs.family(false)==index && c.prefs.family(true)==index
     }
+    assert parse_config("mode=live").prefs.mode==0 && parse_config("mode=write").prefs.mode==0
+    assert parse_config("mode=split").prefs.mode==1 && parse_config("mode=source").prefs.mode==2
     for (bad,why) in [("broken","key = value"),("vim=maybe","true or false"),("reading-font-size=999","10 and 40"),("mode=read","live, split or source")] {
         let c=parse_config("# Note\n$bad\ninvalid")
         assert c.problems==2 && c.first.starts_with("Line 2:") && c.first.contains(why)

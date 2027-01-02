@@ -338,10 +338,10 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(INFO, "Document Info", "I", CMD | SHIFT)
     book.item(PALETTE, "Command Palette…", "P", CMD | SHIFT)
     if editable {
-        book.item(EDIT, "Read or Edit", "e", CMD)
+        book.item(EDIT, "Read or Write", "e", CMD)
         book.item(READ_MODE, "Read", "0", CMD | ALT)
-        book.item(LIVE, "Live Preview", "1", CMD | ALT)
-        book.item(SIDE, "Side by Side", "2", CMD | ALT)
+        book.item(LIVE, "Write", "1", CMD | ALT)
+        book.item(SIDE, "Split", "2", CMD | ALT)
         book.item(SOURCE, "Source", "3", CMD | ALT)
         book.item(VIEW_SOURCE, "View Source", "", 0)
         book.item(LINE_NUMBERS, "Source Line Numbers", "", 0)

@@ -24,7 +24,7 @@ static void add(uint32_t kind,int32_t tag,uint64_t host,NSString *text) {
 
 static NSMenuItem *find_item(NSMenu *menu,int32_t tag) {
     (void)menu;
-    NSDictionary *names=@{@187:@"Read",@59:@"Live Preview",@84:@"Side by Side",@51:@"Source",
+    NSDictionary *names=@{@187:@"Read",@59:@"Write",@84:@"Split",@51:@"Source",
         @46:@"Export as PDF…",@47:@"Export as HTML…",@8:@"Decrease Reading Size",@9:@"Increase Reading Size",@48:@"GitHub Style",@97:@"Settings…",
         @194:@"Show Tab Sidebar",@92:@"Left and Right Panes",@193:@"Top and Bottom Panes"};
     if (!names[@(tag)]) return nil;
@@ -168,27 +168,62 @@ int main(int argc,const char *argv[]) {
         choose(bar.gear,92);
         choose(bar.gear,193);
 
-        // Tabs have a separate row. Long names truncate before the controls.
-        [bar showName:@"The height of the tide at the north pier after the storm.md"];
-        for (int mode=0;mode<4;mode++) {
-            bar.modes.selectedSegment=mode;
-            for (NSNumber *w in @[@680,@740,@860,@1440]) {
-                [parent setFrameSize:NSMakeSize(w.doubleValue,48)];
-                [bar place:w.doubleValue];
-                assert(!bar.modes.hidden && bar.compact.hidden);
-                assert([bar.modes widthForSegment:mode]>60);
-                assert(NSMidX(bar.filename.frame)==w.doubleValue/2);
-                assert(NSMaxX(bar.filename.frame)+12<=NSMinX(bar.frame));
-                assert(NSMaxX(bar.folder.frame)<NSMinX(bar.filename.frame));
-                assert(NSWidth(bar.filename.frame)>100);
+        // All widths, every view active once, with short and long filenames.
+        // At >= 700 all four words show; at 550..699 only the active word shows; below 550 one menu.
+        // Title centers in the window when it fits whole, else centers between sidebar and view controls.
+        NSArray<NSNumber *> *widths=@[@420,@549,@550,@680,@700,@740,@800,@860,@1084,@1440];
+        NSArray<NSString *> *titles=@[@"a.md",@"AGENTS.md",@"The height of the tide at the north pier after the storm.md"];
+        for (NSString *name in titles) {
+            [bar showName:name];
+            CGFloat titleW=ceil([name sizeWithAttributes:@{NSFontAttributeName:bar.filename.font}].width)+4;
+            for (int mode=0;mode<4;mode++) {
+                bar.modes.selectedSegment=mode;
+                for (NSNumber *w in widths) {
+                    CGFloat width=w.doubleValue;
+                    [parent setFrameSize:NSMakeSize(width,48)];
+                    [bar place:width];
+                    BOOL compact=width<550;
+                    BOOL allNames=width>=700;
+                    assert(bar.compact.hidden==!compact && bar.modes.hidden==compact);
+                    assert(!bar.filename.hidden && !bar.gear.hidden && !bar.folder.hidden);
+                    NSRect active=compact ? bar.compact.frame : bar.modes.frame;
+                    assert(!NSIntersectsRect(active,bar.gear.frame));
+                    assert(NSMaxX(bar.gear.frame)==NSWidth(bar.bounds));
+                    assert(NSMaxX(bar.frame)==width-12 && NSHeight(bar.frame)==28);
+                    if (!compact) {
+                        CGFloat total=0;
+                        for (int i=0;i<4;i++) {
+                            CGFloat sw=[bar.modes widthForSegment:i];
+                            if (allNames || i==mode) {
+                                assert(sw>=32+bar->widths[i] && sw>60);
+                            } else {
+                                assert(sw==32);
+                            }
+                            total+=sw;
+                        }
+                        assert(NSWidth(bar.modes.frame)==total);
+                    }
+                    CGFloat leftBound=NSMaxX(bar.folder.frame)+24;
+                    CGFloat rightBound=NSMinX(bar.frame)-24;
+                    assert(NSMinX(bar.filename.frame)>=leftBound);
+                    assert(NSMaxX(bar.filename.frame)<=rightBound);
+                    assert(NSWidth(bar.filename.frame)>100);
+                    CGFloat centeredHalf=MIN(width/2-leftBound,rightBound-width/2);
+                    if (centeredHalf>50 && titleW<=2*centeredHalf) {
+                        assert(fabs(NSMidX(bar.filename.frame)-width/2)<=0.5);
+                    } else {
+                        assert(fabs(NSMidX(bar.filename.frame)-(leftBound+rightBound)/2)<=0.5);
+                    }
+                }
             }
         }
-        for (NSNumber *n in @[@420,@514,@550,@740,@860,@1440,@740]) {
+        [bar showName:@"The height of the tide at the north pier after the storm.md"];
+        for (NSNumber *n in @[@420,@514,@550,@700,@740,@860,@1440,@740]) {
             CGFloat width=n.doubleValue;
             [parent setFrameSize:NSMakeSize(width,34)];
             [bar place:width];
             CGFloat strip=NSMinX(bar.frame)-90-8;
-            assert(strip>=(width>=740 ? 360 : 194));
+            assert(strip>=(width>=700 ? width-460 : 194));
             assert(!NSIntersectsRect(bar.compact.frame,bar.gear.frame));
             assert(bar.compact.imagePosition==NSImageOnly && bar.compact.hidden==(width>=550));
             choose(bar.gear,194);

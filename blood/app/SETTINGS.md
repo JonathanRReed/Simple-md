@@ -46,7 +46,7 @@ On a Mac, choose "Set Default for Markdown and MDX" on the welcome screen or in 
 
 Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 characters. GitHub keeps its fixed typography. Switching back restores the saved choices. The command palette offers Charter and System plus widths of 48, 58 and 100 characters. The Text section in Settings has separate writing and code controls. Settings lists installed text families and keeps a quoted name if the family is missing. Quote other names in the config, for example `writing-font-family = "New York"`. Unknown unquoted names produce a warning.
 
-Live Preview uses the writing settings. Source and Side by Side use the code family at 85 percent of the writing size and the writing line height.
+Write uses the writing settings. Source and Split use the code family at 85 percent of the writing size and the writing line height.
 
 Command+N and Command+T each create a new tab. Use New Window in File or the Dock for a separate window. In a split, click a filename to focus that side. Drag a saved tab into the pinned group to pin it, or back into the other tabs to unpin it.
 
@@ -54,7 +54,7 @@ Press F6 in a long note to focus the heading markers. Up and Down move between h
 
 Control+F6 focuses the tab bar. Use Left, Right, Home or End to move and Return or Space to activate a tab. Escape cancels. Command+Shift+F6 switches back to the last active tab in the window.
 
-Live Preview is the default editor. The mode preference applies when editing begins. Autosave starts on. Turning it off stops new idle saves. It leaves the recovery journal running. Explicit saves and writes already underway can still finish. Closing a changed file asks whether to save, discard or cancel. A conflict or write failure keeps the file open.
+Write is the default editor (`mode = live` or `write`). The mode preference applies when editing begins. Autosave starts on. Turning it off stops new idle saves. It leaves the recovery journal running. Explicit saves and writes already underway can still finish. Closing a changed file asks whether to save, discard or cancel. A conflict or write failure keeps the file open.
 
 Command+Shift+I toggles Document Info. Select text or move the pointer to the lower right to see the counts. Command+Option+= and Command+Option+- change the reading size.
 

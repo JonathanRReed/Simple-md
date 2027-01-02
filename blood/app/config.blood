@@ -219,7 +219,7 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             p.divider=(std.num.clamp(divider,20.0,80.0)+0.5).to_u32()
         }
         "image-folder" => p.assets=asset_folder(value) ?? { return "Choose a relative image folder." }
-        "mode" => p.mode = choice(v,MODES) ?? { return "Expected live, split or source." }
+        "mode" => p.mode = if v == "write" { 0 } else { choice(v,MODES) ?? { return "Expected live, split or source." } }
         "paper-size" => p.paper = choice(v,PAPER_SIZES) ?? { return "Expected auto, a4 or letter." }
         "reading-style" => {
             if v != "github" && v != "editorial" { return "Expected editorial or github." }

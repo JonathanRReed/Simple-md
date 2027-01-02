@@ -16,7 +16,7 @@ static NSWindow *current(void) { return nil; }
 static uint64_t host_of(NSWindow *w) { assert(!w); return 1; }
 static NSMenuItem *find_item(NSMenu *m, int tag) {
     (void)m;
-    NSDictionary *names = @{@187:@"Read",@59:@"Live Preview",@84:@"Side by Side",@51:@"Source",
+    NSDictionary *names = @{@187:@"Read",@59:@"Write",@84:@"Split",@51:@"Source",
         @8:@"Decrease Reading Size",@9:@"Increase Reading Size",@48:@"GitHub Style",@97:@"Settings…",
         @194:@"Show Tab Sidebar",@92:@"Left and Right Panes",@193:@"Top and Bottom Panes"};
     if (!names[@(tag)]) return nil;
