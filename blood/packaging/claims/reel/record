@@ -309,7 +309,14 @@ class SessionDriver:
                 self.p.wait(timeout=5)
             except Exception:
                 self.p.terminate()
-                self.p.wait(timeout=3)
+                try:
+                    self.p.wait(timeout=3)
+                except Exception:
+                    self.p.kill()
+                    try:
+                        self.p.wait(timeout=2)
+                    except Exception:
+                        pass
         if self.p.stderr is not None:
             try:
                 err = self.p.stderr.read()
@@ -361,27 +368,42 @@ def record_normal_window(
         drv.sync()
         if movie.poll() is None:
             print("STOP", file=movie.stdin, flush=True)
-            if movie.wait(timeout=20) != 0:
-                raise RuntimeError("Window recorder did not finish cleanly")
+            rc = movie.wait(timeout=20)
+        else:
+            rc = movie.returncode
+        if rc != 0:
+            raise RuntimeError(f"Window recorder did not finish cleanly (exit {rc})")
         info = {"launch_ns": launch_ns}
         if extra:
             info.update(extra)
         return info
     finally:
         if drv is not None:
-            drv_err = drv.close()
-            if drv_err:
-                (out_dir / "drive.log").write_text(drv_err, encoding="utf-8")
-                print(f"  [drive stderr] {drv_err.strip()}", file=sys.stderr, flush=True)
+            try:
+                drv_err = drv.close()
+                if drv_err:
+                    (out_dir / "drive.log").write_text(drv_err, encoding="utf-8")
+                    print(f"  [drive stderr] {drv_err.strip()}", file=sys.stderr, flush=True)
+            except Exception as exc:
+                print(f"  [drive close error] {exc}", file=sys.stderr, flush=True)
         if movie.poll() is None:
-            movie.terminate()
-            movie.wait(timeout=5)
+            try:
+                movie.terminate()
+                movie.wait(timeout=3)
+            except Exception:
+                movie.kill()
+                try:
+                    movie.wait(timeout=3)
+                except Exception:
+                    pass
         if run is not None:
-            run.close()
-            if run.lines:
-                (out_dir / "app.log").write_text(
-                    "".join(f"{t:6.3f} {s}\n" for t, s in run.lines), encoding="utf-8"
-                )
+            try:
+                run.close()
+            finally:
+                if run.lines:
+                    (out_dir / "app.log").write_text(
+                        "".join(f"{t:6.3f} {s}\n" for t, s in run.lines), encoding="utf-8"
+                    )
 
 
 def record_fallback_window_drive(
@@ -429,8 +451,15 @@ def record_fallback_window_drive(
         return {"launch_ns": launch_ns, "mode": "window-drive-fallback"}
     finally:
         if movie.poll() is None:
-            movie.terminate()
-            movie.wait(timeout=5)
+            try:
+                movie.terminate()
+                movie.wait(timeout=3)
+            except Exception:
+                movie.kill()
+                try:
+                    movie.wait(timeout=3)
+                except Exception:
+                    pass
         if run is not None:
             run.close()
 

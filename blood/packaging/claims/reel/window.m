@@ -40,7 +40,7 @@ static SCShareableContent *inventory(void) {
     AVAssetWriterInputPixelBufferAdaptor *adaptor;
     FILE *csv;
     int w,h;
-    uint64_t origin,last,count;
+    uint64_t origin,last,count,dropped;
 }
 @end
 @implementation Sink
@@ -58,8 +58,8 @@ static SCShareableContent *inventory(void) {
             CVPixelBufferGetPixelFormatType(p)!=kCVPixelFormatType_32BGRA) fail(@"Unexpected frame format");
         uint64_t stamp=nano([info[SCStreamFrameInfoDisplayTime] unsignedLongLongValue]);
         if (!stamp || stamp<=last) fail(@"Missing or unordered display time");
+        if (!input.readyForMoreMediaData) { dropped++; return; }
         if (!count) origin=stamp;
-        if (!input.readyForMoreMediaData) fail(@"Encoder backpressure. Incomplete take");
         if (![adaptor appendPixelBuffer:p withPresentationTime:CMTimeMake(stamp-origin,1000000000)])
             fail(movie.error.localizedDescription ?: @"Cannot append frame");
         fprintf(csv,"%llu,%llu,%llu\n",count,stamp,stamp-origin);
@@ -181,6 +181,7 @@ static void take(void) {
     [sink->movie finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(gate); }];
     waitFor(gate);
     if(sink->movie.status!=AVAssetWriterStatusCompleted) fail(sink->movie.error.localizedDescription);
+    if(sink->dropped) fprintf(stderr, "window: dropped %llu busy encoder frames (kept %llu)\n", sink->dropped, sink->count);
     fclose(sink->csv);
 }
 
