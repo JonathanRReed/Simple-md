@@ -64,7 +64,7 @@ jobs:
             -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreVideo \
             -framework CoreGraphics -framework AppKit -framework Foundation
           xcrun clang -O2 -fobjc-arc -Wall -Wno-deprecated-declarations "$SRC/drive.m" -o "$WORK/video/reel/drive" \
-            -framework CoreGraphics -framework AppKit -framework Foundation
+            -framework ApplicationServices -framework CoreGraphics -framework AppKit -framework Foundation
           xcrun clang -O2 -fobjc-arc -Wno-deprecated-declarations "$SRC/idle-person.m" -o "$WORK/video/record/idle-person" \
             -framework Cocoa -framework IOKit
           xcrun clang -O2 -fobjc-arc -Wno-deprecated-declarations "$SRC/quiet.m" -o "$WORK/compare-3/quiet" \
@@ -112,7 +112,7 @@ jobs:
             [ -d "$d" ] || continue
             name=$(basename "$d")
             mkdir -p "$OUT/logs/$name"
-            for f in events.json window.json frames.csv app.log drive.log exported-page1.png; do
+            for f in events.json window.json frames.csv app.log drive.log exported-page1.png part2-screen.png; do
               [ -f "$d/$f" ] && cp "$d/$f" "$OUT/logs/$name/"
             done
             for sub in part1 part2; do
