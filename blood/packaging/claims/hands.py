@@ -25,7 +25,7 @@ if win:
     from PIL import ImageGrab
 
     def keys(*names):
-        ui.key(*["ctrl" if n == "cmd" else n for n in names])
+        ui.key(*[dict(cmd="ctrl", PageDown="next").get(n, n) for n in names])
 
     def write(text):
         for char in text:
@@ -50,7 +50,7 @@ if win:
 elif mac:
     from PIL import Image
     HAND = os.environ["HAND"]
-    CODES = dict(Return=36, Escape=53, Tab=48, Home=115, End=119, Down=125, Up=126, Left=123, Right=124, Delete=51)
+    CODES = dict(Return=36, Escape=53, Tab=48, Home=115, End=119, Down=125, Up=126, Left=123, Right=124, Delete=51, PageDown=121)
 
     def script(text):
         return run("osascript", "-e", 'tell application "System Events" to '+text, limit=20)
@@ -87,7 +87,7 @@ else:
     from PIL import Image
 
     def keys(*names):
-        known = dict(cmd="ctrl", Return="Return", Delete="BackSpace", comma="comma")
+        known = dict(cmd="ctrl", Return="Return", Delete="BackSpace", PageDown="Next", comma="comma")
         run("xdotool", "key", "--delay", 45, "+".join(known.get(n, n) for n in names))
 
     def write(text):

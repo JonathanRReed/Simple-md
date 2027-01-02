@@ -25,8 +25,8 @@ SETTINGS = HOME/".config/simplemd-blood"
 NAME = "SimpleMD Blood.exe" if win else "simplemd-blood"
 results, count, case_name = [], 0, ""
 SUMS = {"SimpleMD-Blood-macOS-arm64.dmg": "aacdcad938bdbea443efe0a02808b822c37542fbd86c9696a20fde4dc0f9a11b",
-        "SimpleMD-Blood-Windows-x64-Setup.exe": "a6d2d774c186acba978f976af948443be3ea14397f9abe7d6d2421dc18e78341",
-        "SimpleMD-Blood-Linux-x64.deb": "c15eddf869608ddf665f95c8a4539c7379103bd6b31f28fe2db2ecfef3a6404b"}
+        "SimpleMD-Blood-Windows-x64-Setup.exe": "afb9d2cd8bad4208ebfd922febe37148d2daaf4808d957a6cd2e5805c33af21e",
+        "SimpleMD-Blood-Linux-x64.deb": "3ce31f2f678597ca6ffc9bdc26accaa09825364f45a2b85ce6392ce27b52ee49"}
 
 
 def note(what, ok=None, **more):
@@ -66,6 +66,8 @@ def see(text, limit=12):
 def press(text, last=True):
     """Clicks the words on the screen, the way a person finds a button."""
     boxes = [b for b in read(screen()) if squeeze(text) in squeeze(b[0])]
+    # A button's own word before a sentence that happens to contain it.
+    boxes = [b for b in boxes if squeeze(b[0]) == squeeze(text)] or boxes
     if not boxes:
         return False
     found, left, top, right, bottom = boxes[-1 if last else 0]
@@ -79,7 +81,8 @@ def press(text, last=True):
 
 def alive():
     if win:
-        return NAME.lower() in run("tasklist", "/FI", f"IMAGENAME eq {NAME}", check=False).lower()
+        running = run("tasklist", "/FO", "CSV", check=False).lower()
+        return any(f'"{name}"' in running for name in (NAME.lower(), "simplemd-blood.exe"))
     return bool(run("pgrep", "-x", "simplemd-blood", check=False))
 
 
@@ -274,7 +277,7 @@ def install():
             look("more-info")
             press("Run anyway")
         elif "security warning" in warned.lower() or "verif" in warned.lower():
-            press("Run", last=False) if not press("Run ") else None
+            press("Run")
         time.sleep(4)
         look("setup-after-the-warning")
         for i in range(8):
@@ -348,8 +351,10 @@ def first():
         note(f"the page shows {part}", squeeze(part) in text)
     image = screen()
     click(image.width*.75, image.height*.6)
-    keys("cmd", "Down") if mac else keys("ctrl", "End")
-    time.sleep(1.2)
+    for _ in range(4):
+        keys("PageDown")
+        time.sleep(.5)
+    time.sleep(1)
     bottom = squeeze(words(look("read-bottom")))
     note("the diagram and the tasks are on the page", all(w in bottom for w in ("pier", "cove", "lighthouse", "packlunch")))
     note("the diagram isn't shown as its source", "flowchartlr" not in bottom)
@@ -443,6 +448,9 @@ def export():
         command(name)
         time.sleep(1.5)
         look(f"{kind}-dialog")
+        if win:
+            # The Windows dialog suggests no name.
+            write("Tour export")
         keys("Return")
         time.sleep(4)
         look(f"{kind}-after")
