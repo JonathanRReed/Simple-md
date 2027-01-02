@@ -115,7 +115,7 @@ test = test.replace("        puts(", """
         assert(!loaded.fontError);
         puts(""")
 # Many config issues must scroll inside the initial window, even when
-# the measured document and notice together need more than 720 points.
+# the measured document and notice together would exceed the screen.
 test = test.replace("        puts(", """
         preferences=nil;
         NSString *lines=[@"Line 1: Unknown setting.\\n" stringByPaddingToLength:550
@@ -125,7 +125,8 @@ test = test.replace("        puts(", """
         NSRect initial=preferences.window.frame;
         fprintf(stderr,"Long notice frame %s, notice %s\\n",NSStringFromRect(initial).UTF8String,
             NSStringFromRect(preferences.notice.frame).UTF8String);
-        assert(NSWidth(initial)==540 && NSHeight(initial)==MIN(720,NSHeight(NSScreen.mainScreen.visibleFrame)));
+        assert(NSWidth(initial)==540);
+        assertFitted(preferences);
         puts(""")
 assert "desktop.opened.path" in test and "[second loadFonts]" in test and "[loaded loadFonts]" in test
 source = test.replace('#include "../native/settings.inc"', receiver+target)

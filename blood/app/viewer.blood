@@ -93,7 +93,7 @@ fn Picker.picture(mut g: Picker, mut s: Stage, mut photos: Photos, t: page.Theme
         for i in 0u64..3 {
             let area = copy_area(all.w,all.h,i)
             let label = if i==0 { "Copy SVG" } else if i==1 { "Copy Picture" } else { "Copy Source" }
-            let _ = s.say(label,area.x+6.0,area.y+23.0,13.0,500,page.solid(t.link,255),area,true)
+            let _ = s.say(label,area.x+6.0,area.y+23.0,13.0,500,page.solid(t.accent,255),area,true)
         }
     }
     if size.w <= 0.0 || size.h <= 0.0 { return }

@@ -43,10 +43,20 @@ static BOOL nearbyRoot(NSString *real, NSString *home) { (void)real; (void)home;
 
 #include "../native/settings.inc"
 
+static void assertFitted(SmPreferences *p) {
+    NSView *body=p.window.contentView;
+    NSScrollView *scroll=body.subviews.firstObject;
+    CGFloat chrome=NSHeight(p.window.frame)-NSHeight(body.bounds);
+    CGFloat warning=p.notice.hidden ? 0 : ceil(NSHeight(p.notice.frame))+16;
+    CGFloat h=ceil(scroll.documentView.fittingSize.height+warning+chrome);
+    assert(NSHeight(p.window.frame)==MIN(h,NSHeight(NSScreen.mainScreen.visibleFrame)));
+}
+
 static void sendKey(SmSections *sections, unsigned short code) {
     NSEvent *ev = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
         windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:code];
     [sections keyDown:ev];
+    assertFitted(preferences);
 }
 
 int main(void) {
@@ -86,9 +96,9 @@ int main(void) {
         assert(preferences.window != docWindow);
         assert([preferences.window.title isEqual:@"Settings"]);
         NSWindow *firstWindow = preferences.window;
-        assert(NSEqualSizes(firstWindow.minSize, NSMakeSize(440,480)));
+        assert(NSEqualSizes(firstWindow.minSize, NSMakeSize(440,152)));
         assert(NSWidth(firstWindow.frame)==540);
-        assert(NSHeight(firstWindow.frame)==MIN(720,NSHeight(NSScreen.mainScreen.visibleFrame)));
+        assertFitted(preferences);
 
         // CFG-138: Reuse one Settings window; disable minimize, maximize, full screen.
         assert((firstWindow.styleMask & NSWindowStyleMaskMiniaturizable) == 0);
@@ -264,7 +274,7 @@ int main(void) {
         sm_service_notice((const uint8_t *)regErr, strlen(regErr));
         assert(!preferences.notice.hidden && [preferences.notice.stringValue isEqual:@"macOS declined .md."]);
         sm_default_button(1); // Refreshed to Default
-        assert(!defaultButton.enabled && [defaultButton.title isEqual:@"Default app for Markdown"]);
+        assert(!defaultButton.enabled && defaultButton.hidden);
         assert(!preferences.fontsDone); // All of the above completed while fonts were still pending!
 
         // CFG-131: Locale sorting, exclusions, 16 MiB cutoff, and 15s timeout notice while retaining system choices.

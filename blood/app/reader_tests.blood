@@ -126,3 +126,38 @@ test "tab visits each visible deletion once even across line wraps" {
         assert !p.focus_removal(true) && p.removal_focus.is_none() && p.removal_popup.is_none()
     }
 }
+
+test "a long title folds the modes before it loses the middle of its name" {
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let p=new_pane(1,ui.Window.headless(.Light),860.0,620.0,page.Theme.make(false,1.0))
+        p.single=true
+        p.path="/notes/Post.md"
+        assert !p.compact_modes()
+        p.path="/notes/Tuesday departures and connections for the north crossing schedule.md"
+        assert p.compact_modes()
+        p.w=420.0
+        let ink=page.solid(p.theme.ink,255)
+        let title=p.stage.fitted(name_of(p.path),156.0,CAPTION,400,ink)
+        assert title.contains("…") && title.ends_with(".md")
+        assert p.stage.measure_hint(title,ink)<=156.0
+        p.w=1800.0
+        assert !p.compact_modes()
+        p.stage.tidy()
+        p.stage.tidy()
+    }
+}
+
+test "scroll fade asks for no timer at rest and just one deadline with reduced motion" {
+    for motion in [false,true] {
+        let scroll=Scroll {}
+        let wait=std.u64.MAX
+        assert scroll.update(0.0,100,motion,mut wait)==0 && wait==std.u64.MAX
+        assert scroll.update(20.0,120,motion,mut wait)==255
+        assert wait==if motion { 840 } else { 1000 }
+        wait=std.u64.MAX
+        assert scroll.update(20.0,1120,motion,mut wait)==0
+        assert scroll.until==0 && wait==std.u64.MAX
+    }
+}

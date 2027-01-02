@@ -107,7 +107,7 @@ pub fn new_desk(settings: Settings, headless: bool) -> Desk needs { Mac } {
 fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper, Mac } {
     let p = d.office.settings.prefs.display_fonts()
     p.reading(page.Theme.styled(d.office.dark,d.office.settings.zoom,page.Appearance {
-        family: if Mac.increase_contrast()!=0 { 3 } else { p.family(d.office.dark) }, github: p.github, reading_size: p.reading_size }))
+        system_accent:Mac.accent(),family: if Mac.increase_contrast()!=0 { 3 } else { p.family(d.office.dark) }, github: p.github, reading_size: p.reading_size }))
 }
 
 /// Opens a window, beside the tabs of another one if `beside` isn't 0. It gives its number.
@@ -1273,7 +1273,20 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 p.tell("Link check timed out.")
             }
         }
-        if p.scroll_until!=0 && now>=p.scroll_until { p.scroll_until=0; p.dirty=true }
+        if p.selected && p.ready {
+            let time=p.motion.now
+            let motion=p.motion.enabled
+            if p.scroll.until!=0 {
+                let at=p.scroll.at
+                let alpha=p.scroll.update(at,time,motion,mut wait)
+                if alpha!=p.page.show_scroll { p.page.show_scroll=alpha; p.dirty=true }
+            }
+            if p.split.scroll.until!=0 && !p.split.right.is_empty() {
+                let at=p.split.scroll.at
+                let alpha=p.split.scroll.update(at,time,motion,mut wait)
+                if alpha!=p.split.right[0].show_scroll { p.split.right[0].show_scroll=alpha; p.dirty=true }
+            }
+        }
         if p.info_until!=0 {
             let left = p.info_until.saturating_sub(now)
             if left==0 { p.info=false; p.info_until=0; p.info_opacity=255; p.dirty=true }
@@ -1389,25 +1402,25 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         if !loading && visible && !d.office.headless && (returning || p.dirty || p.needs_fit || edits!=p.toolbar_edits) {
             p.toolbar_edits=edits
             let mode=if p.source_view.is_some() { 3u32 } else if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
-            Mac.toolbar(p.host,mode,if edits { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }))
+            let compact=p.compact_modes()
+            Mac.toolbar(p.host,mode,if edits { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }) | (if compact { 8u32 } else { 0 }) | (p.theme.accent<<8))
         }
         // An empty page took the place of one that was drawn before the window showed.
         if fresh && visible && !p.ready && p.checking && p.words.0 == "" { d.office.unshown[turn].2 = false }
         if !loading && visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)
             if p.ready && (p.editor.client==0 || p.editor.live || p.editor.split) {
-                if p.page.chosen() is .Some(_) {
-                    p.page.theme.select=page.mix(Mac.accent(),p.theme.back,12)
+                let time=p.motion.now
+                let motion=p.motion.enabled
+                let offset=p.page.offset()
+                p.page.show_scroll=p.scroll.update(offset,time,motion,mut wait)
+                if !p.split.right.is_empty() {
+                    let other=p.split.right[0].offset()
+                    p.split.right[0].show_scroll=p.split.scroll.update(other,time,motion,mut wait)
                 }
-                let offset = p.page.offset()
-                if offset!=p.scroll_at {
-                    p.scroll_until = now+650_000_000
-                    p.scroll_at = offset
-                }
-                p.page.show_scroll = p.scroll_until>now || (!d.office.headless && Mac.always_scroll()!=0)
             }
             if p.editor.client!=0 && (p.editor.last.head!=p.editor.last.anchor || !p.editor.others.is_empty()) {
-                p.editor.selection_ink=page.mix(Mac.accent(),p.theme.back,12)
+                p.editor.selection_ink=p.theme.select
             }
             let moving = p.pulls()
             let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }
@@ -1439,7 +1452,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             wait = std.num.min(wait, rem / 1_000_000 + 1)
         }
         let check = if p.checking || p.part { 0u64 } else { p.check_at }
-        for t in [check, if p.selected { p.count_due } else { 0 }, if p.selected { p.note.due } else { 0 }, p.scroll_until, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
+        for t in [check, if p.selected { p.count_due } else { 0 }, if p.selected { p.note.due } else { 0 }, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
     std.num.min(wait, d.show_drawn())
 }

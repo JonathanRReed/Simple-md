@@ -465,7 +465,7 @@ priv fn dress_row(mut out: Laid, r: Row, s: Style, t: Theme) needs { Shaper } {
                 let thick = std.num.max(s.size * if bits & DELETED != 0 { 0.055 } else { 0.06 }, 1.0)
                 out.marks.push(area_mark(plain_mark(a, r.base - s.size * 0.27, b - a, thick, ink), r.area))
             }
-            if (look.link > 0 && bits & SUP == 0 || bits & UNDER != 0) && !only_box(out.shown, from, end) { underline(mut out, r, from, end, a, b, s, ink) }
+            if (look.link > 0 && bits & SUP == 0 || bits & UNDER != 0) && !only_box(out.shown, from, end) { underline(mut out, r, from, end, a, b, s, if look.link>0 { solid(t.underline_ink(),OPAQUE) } else { ink }) }
         }
     }
     if !out.shown.inline_deleted.is_empty() {

@@ -30,7 +30,6 @@ pub struct Pane {
     dropped_images: Vec<str> = []
     web: WebNote = WebNote {}
     reader_focus: bool = false
-    reader_accent: u32 = 0
     spell_menu: Option<SpellingMenu> = .None
     launch_line: u64 = 0
     stdin_name: str = ""
@@ -92,8 +91,8 @@ pub struct Pane {
     now: u64 = 0
     single: bool = true
     start_row: u64 = std.u64.MAX
-    scroll_at: f64 = 0.0
-    scroll_until: u64 = 0
+    scroll:Scroll=Scroll {}
+
     info_until: u64 = 0
     info_opacity: u32 = 255
     info: bool = false
@@ -256,6 +255,16 @@ fn Pane.status_bar(p: Pane) -> bool {
     !quiet || (p.editor.vim.enabled && p.editor.client!=0)
 }
 
+// Reserve equal room on both sides of the filename. The expanded mode
+// control, Aa, gear and their margins take 368 points on the right.
+fn Pane.compact_modes(mut p:Pane) -> bool needs { page.Shaper } {
+    if p.w<=679.0 { return true }
+    if !p.single || p.path=="" { return false }
+    let name=name_of(p.path)
+    let sides=if std.os.target_os()==1u8 { 736.0f32 } else { 788.0f32 }
+    p.stage.measure_hint(name,page.solid(p.theme.ink,255))>p.w-sides
+}
+
 /// Draws the window. The page was settled before. `flags` are those of `present_frame`.
 pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.WindowHost, page.Shaper } {
     let all = box(0.0, 0.0, p.w, p.h)
@@ -305,11 +314,11 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
             p.stage.opacity=255
             if p.preview_image is .Some((i,path)) && i<p.stage.seen.shots.len() && p.stage.seen.shots[i].path==path {
                 let r=p.stage.seen.shots[i].at
-                let ring=plain(box(r.x-3.0,r.y-3.0,r.w+6.0,r.h+6.0),all,0,page.solid(p.theme.link,255),8.0)
+                let ring=plain(box(r.x-3.0,r.y-3.0,r.w+6.0,r.h+6.0),all,0,page.solid(p.theme.accent,255),8.0)
                 ring.line=2.0
                 p.stage.quad(ring,true)
             }
-            p.stage.quad(plain(box(split,down,if p.divider_focus { 2.0 } else { 1.0/p.scale },p.room()),all,page.solid(if p.divider_focus { p.theme.link } else { p.theme.rule },255),0,0.0),true)
+            p.stage.quad(plain(box(split,down,if p.divider_focus || p.editor.resizing { 2.0 } else { 1.0/p.scale },p.room()),all,page.solid(if p.divider_focus || p.editor.resizing { p.theme.accent } else { p.theme.rule },255),0,0.0),true)
         }
     } else if p.ready {
         p.page.paint(mut p.stage.seen)
@@ -317,12 +326,12 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
         p.stage.page(mut p.photos, p.scale, down)
         p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
         p.stage.opacity=p.motion.split.opacity
-        for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down+p.second_y(),p.second_x(),all,p.split.focused || p.split.adjust,p.stacked()) }
+        for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down+p.second_y(),p.second_x(),all,p.split.focused || p.split.adjust || p.split.dragging,p.stacked()) }
         p.stage.opacity=255
         if p.reader_focus && !p.find.open && !p.outline.focus && p.picker.kind==0 && !p.split.focused {
             let high=p.theme.family==3
             let rect=box(p.left(),down,p.column(),p.room())
-            let ring=plain(rect,all,0,page.solid(if high { p.reader_accent } else { p.theme.link },if high { 255 } else { 140 }),0.0)
+            let ring=plain(rect,all,0,page.solid(p.theme.accent,if high { 255 } else { 140 }),0.0)
             ring.line=if high { 2.0 } else { 1.0 }
             p.stage.quad(ring,true)
         }
@@ -331,24 +340,20 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
     if p.top > 0.0 {
         let strip = box(0.0,0.0,p.w,if p.find.open { down } else { p.top })
         p.stage.quad(plain(strip,strip,page.solid(frame_color(p.theme),255),0,0.0),true)
-        let right:f32=if !p.ready { 84.0 } else if p.w<=514.0 { 196.0 } else if p.w<=679.0 { 242.0 } else { 426.0 }
-        if p.folder_button { right+=30.0 }
-        if p.single && p.path != "" && p.w>right+144.0 {
-            let title = p.stage.fitted(name_of(p.path),p.w-right-96.0,CAPTION,400,ink)
-            let width = p.stage.measure_hint(title,ink)
-            let x = std.num.max(84.0,std.f32.floor((p.w-right+84.0-width)*0.5))
-            let _ = p.stage.say(title,x,std.f32.floor(p.top*0.5)+4.0,CAPTION,400,ink,box(x,0.0,p.w-x-right,p.top),true)
+        if p.single && p.path!="" {
+            let inset=if p.w<550.0 { 132.0f32 } else if p.compact_modes() { 200.0f32 } else { 368.0f32 }
+            let room=std.num.max(1.0,p.w-inset*2.0)
+            let title=p.stage.fitted(name_of(p.path),room,CAPTION,400,ink)
+            let x=std.f32.floor((p.w-p.stage.measure_hint(title,ink))*0.5)
+            let _=p.stage.say(title,x,std.f32.floor(p.top*0.5)+4.0,CAPTION,400,ink,box(inset,0.0,room,p.top),true)
         }
     }
     if !p.split.right.is_empty() && p.editor.client==0 {
         p.reader_titles()
     }
     if p.ready && p.editor.client==0 && p.source_view.is_none() {
-        p.draw_rail(all)
         p.draw_path(all)
-        if reading_bar(p.page.offset(),p.page.most(),p.left(),down,p.page.width) is .Some(bar) {
-            p.stage.quad(plain(bar,all,page.solid(p.theme.link,255),0,0.0),true)
-        }
+        p.draw_rail(all)
     }
     if p.ready && (p.picker.kind==0 || p.picker.docked) && !p.find.open && (p.editor.client==0 || p.editor.live || p.editor.split) {
         for right in [false,true] {
@@ -356,7 +361,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
             if title=="" { continue }
             let edge=if right || p.split.right.is_empty() || p.stacked() { p.w } else { p.second_x() }
             let y=down+if right { p.second_y() } else { 0.0 }
-            let link=page.solid(p.theme.link,255)
+            let link=page.solid(p.theme.accent,255)
             let wide=p.stage.measure(title,13.0,500,link)+24.0
             let r=box(edge-16.0-wide,y+8.0,wide,28.0)
             p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),7.0),true)
@@ -384,7 +389,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
             if hit.y+hit.h>down && hit.y<down+p.room() {
                 p.buttons.push(Press { at:hit, act:.OpenRemoval { index:vr.index } })
                 if p.removal_focus==.Some(vr.index) && p.editor.client==0 && !p.find.open && p.picker.kind==0 {
-                    let ring=plain(box(p.left()+hit.x,hit.y,hit.w,hit.h),all,0,page.solid(p.theme.link,255),3.0)
+                    let ring=plain(box(p.left()+hit.x,hit.y,hit.w,hit.h),all,0,page.solid(p.theme.accent,255),3.0)
                     ring.line=2.0
                     p.stage.quad(ring,true)
                 }
@@ -419,7 +424,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
         else if p.editor.live { destination(p.page.room.folder,p.editor.preview.destination) } else { "" }
     let end = p.draw_chip(chip,muted,all)
     if chip == WORDS_TAKEN && p.editor.words_taken {
-        let link = page.solid(p.theme.link,255)
+        let link = page.solid(p.theme.accent,255)
         let r = box(end.0+8.0,end.1,p.stage.measure("Undo",12.0,500,link)+18.0,24.0)
         p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),6.0),true)
         let _ = p.stage.say("Undo",r.x+9.0,r.y+16.0,12.0,500,link,r,true)
@@ -437,7 +442,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
     }
     if p.ready && p.editor.client == 0 && (p.locked || p.following || p.paused_tail || p.page.changed is .Some(_)) {
         if chip == "" && p.editor.status == "" {
-            let link = page.solid(p.theme.link,255)
+            let link = page.solid(p.theme.accent,255)
             let bg = page.solid(p.theme.code_back,255)
             let edge = page.solid(p.theme.rule,255)
             let py = p.h - 32.0
@@ -487,7 +492,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
     if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.focused_id()) }
     else if p.motion.exit is .Some(previous) { previous.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.id) }
     if p.picker.kind==TAB_LIST && p.picker.focus && p.picker.edge_focus {
-        p.stage.quad(plain(box(p.left()-2.0,p.top,2.0,p.h-p.top),all,page.solid(p.theme.link,255),0,0.0),true)
+        p.stage.quad(plain(box(p.left()-2.0,p.top,2.0,p.h-p.top),all,page.solid(p.theme.accent,255),0,0.0),true)
     } else if p.picker.kind==TAB_LIST && p.picker.focus && !p.picker.rows.is_empty() && p.motion.tab.ready {
         let r=p.picker.frame(p.w,p.h,p.top)
         let row=box(r.x+INSET,p.motion.tab.current,r.w-2.0*INSET,ROW)
@@ -499,7 +504,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
     p.stage.opacity=255
     let drag=p.picker.tab_drag
     if p.picker.kind==TAB_LIST && drag.target!=0 && drag.target!=drag.source {
-        p.stage.quad(plain(box(8.0,drag.edge-1.0,p.left()-16.0,2.0),all,page.solid(p.theme.link,255),0,1.0),true)
+        p.stage.quad(plain(box(8.0,drag.edge-1.0,p.left()-16.0,2.0),all,page.solid(p.theme.accent,255),0,1.0),true)
     }
     p.panel_motion()
     let shown = p.stage.show(p.host, flags) != 0
@@ -520,7 +525,7 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
     let y = p.top + 6.0
     let w = p.w - 272.0
     let field = box(PANEL, y, w, 28.0)
-    p.stage.quad(plain(field, all, page.solid(p.theme.back,255), page.solid(if p.find.problem!="" { p.theme.keyword } else if p.find.focus { p.theme.link } else { p.theme.muted }, 255), CORNER), true)
+    p.stage.quad(plain(field, all, page.solid(p.theme.back,255), page.solid(if p.find.problem!="" { p.theme.keyword } else if p.find.focus { p.theme.accent } else { p.theme.muted }, 255), CORNER), true)
     let query = p.find.query.clone()
     let inner = box(24.0, y, w - 16.0, 28.0)
     let n = if query == "" {
@@ -528,10 +533,10 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
         0.0
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
     if p.find.focus && !p.find.field.selection.is_empty() {
-        p.stage.quad(plain(box(26.0,y+6.0,n,16.0),inner,page.solid(p.theme.link,60),0,0.0),true)
+        p.stage.quad(plain(box(26.0,y+6.0,n,16.0),inner,page.solid(p.theme.accent,60),0,0.0),true)
     } else if p.find.focus {
         let cx = if query == "" { 26.0 } else { 26.0 + std.num.min(n + 1.0, w - 22.0) }
-        p.stage.quad(plain(box(cx, y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true)
+        p.stage.quad(plain(box(cx, y + 6.0, 1.5, 16.0), all, page.solid(p.theme.accent, 255), 0, 0.0), true)
     }
     if p.split.focused { p.swap_reader() }
     let pending=p.find.pattern && !p.find.search.done && p.find.pattern_work.show_pending(ui.WindowHost.now_ns())
@@ -547,7 +552,7 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
         let disabled=empty && (act is .Previous || act is .Next)
         let hot=!disabled && p.over==BUTTON_OVER+p.buttons.len()
         p.stage.row_state(p.theme,at,all,on,false,hot,hot && p.find.held_x==x)
-        let tint=if on { page.solid(p.theme.link,255) } else if disabled { page.solid(p.theme.muted,if p.theme.family==3 { 190 } else { 120 }) } else { muted }
+        let tint=if on { page.solid(p.theme.accent,255) } else if disabled { page.solid(p.theme.muted,if p.theme.family==3 { 190 } else { 120 }) } else { muted }
         if act is .Pattern {
             let pw = p.stage.measure(symbol,13.5,600,tint)
             let _=p.stage.say(symbol,x+std.f32.round((24.0-pw)*0.5),y+19.0,13.5,600,tint,all,true)
@@ -617,7 +622,7 @@ priv fn Pane.draw_chip(mut p:Pane,chip:str,muted:u32,all:page.Rect) -> (f32,f32)
 /// The buttons are in window coordinates, because a window can show two pages with their own changes.
 fn draw_offscreen_pills(mut stage: Stage, pg: page.Page, theme: page.Theme, area: page.Rect, right: bool, all: page.Rect, mut buttons: Vec<Press>) needs { page.Shaper } {
     let (above, below) = pg.offscreen_changes()
-    let link = page.solid(theme.link, 255)
+    let link = page.solid(theme.accent, 255)
     for up in [true, false] {
         let count = if up { above } else { below }
         if count == 0 { continue }
@@ -652,7 +657,7 @@ struct RemovalBody {
 fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, can_restore: bool, anchor: page.Rect, col_left: f32, col_w: f32, top_y: f32, win_h: f32, mouse: (f32, f32), pane_left: f32, all: page.Rect, mut buttons: Vec<Press>, mut removed: RemovalBody) -> page.Rect needs { page.Shaper } {
     let ink = page.solid(theme.ink, 255)
     let muted = page.solid(theme.muted, 255)
-    let link = page.solid(theme.link, 255)
+    let link = page.solid(theme.accent, 255)
     let body=rem.text.clone()
     let restore_w = if can_restore { stage.measure("Restore", 12.5, 500, link) + 12.0 } else { 0.0 }
     let copy_w = stage.measure("Copy", 12.5, 500, muted) + 12.0
@@ -709,7 +714,7 @@ fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, ca
         let rr = box(ax, btn_y, restore_w, btn_h)
         let local_rr = box(rr.x - pane_left, rr.y, rr.w, rr.h)
         if local_rr.holds(mouse.0, mouse.1) {
-            stage.quad(plain(rr, panel, page.solid(theme.link, 24), 0, 4.0), true)
+            stage.quad(plain(rr, panel, page.solid(theme.accent, 24), 0, 4.0), true)
         }
         let _ = stage.say("Restore", rr.x + 6.0, base_y, 12.5, 500, link, rr, true)
         buttons.push(Press { at: local_rr, act: .RestoreRemoval })

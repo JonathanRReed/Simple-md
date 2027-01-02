@@ -195,23 +195,23 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                 }
                 if m.to<=r.from || m.from>=r.to { continue }
                 let x=std.num.max(left+2.0,left+r.x+p.editor.source.horizontal-10.0)
-                p.stage.quad(plain(box(x,y,3.0,pitch),clip,page.solid(p.theme.link,255),0,1.5),false)
+                p.stage.quad(plain(box(x,y,3.0,pitch),clip,page.solid(p.theme.added_ink(),255),0,1.5),false)
                 if r.id!=0 && page.has_word_mark_overlap(p.page.word_marks,m.from,m.to) {
                     let spans:Vec<f32>=[]
                     page.Shaper.spans(r.id,r.line,(std.num.max(m.from,r.from)-r.origin).to_u32(),
                         (std.num.min(m.to,r.to)-r.origin).to_u32(),mut spans)
                     for k in 0..spans.len()/2 {
                         let u=spans[2*k]
-                        p.stage.quad(plain(box(left+r.x+u,base+3.0,spans[2*k+1]-u,1.5),clip,page.solid(p.theme.link,210),0,0.75),true)
+                        p.stage.quad(plain(box(left+r.x+u,base+3.0,spans[2*k+1]-u,1.5),clip,page.solid(p.theme.added_ink(),210),0,0.75),true)
                     }
                 } else {
                     let right=left+std.num.max(r.caret(r.from),r.caret(r.to))
-                    p.stage.quad(plain(box(x+8.0,y,std.num.max(3.0,right-x-6.0),pitch),clip,page.solid(p.theme.select,255),0,2.0),false)
+                    p.stage.quad(plain(box(x+8.0,y,std.num.max(3.0,right-x-6.0),pitch),clip,page.solid(p.theme.added_fill(),255),0,2.0),false)
                 }
             }
         }
         if r.line == 0 && p.editor.source.folded(r.number) {
-            p.stage.symbol("chevron.right",left+3.0,y+6.0,11.0,page.solid(p.theme.link,255),clip,5,false)
+            p.stage.symbol("chevron.right",left+3.0,y+6.0,11.0,page.solid(p.theme.accent,255),clip,5,false)
         }
         if p.editor.source.numbers && r.line == 0 {
             let _ = p.stage.say("${r.number + 1}", left+p.editor.source.gutter, base, p.theme.source_size()*0.9, 400, page.solid(p.theme.muted, 255), clip, false)
@@ -230,7 +230,7 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                     if pos<r.from || pos>=r.to { continue }
                     let a=r.caret(pos)
                     let b=r.caret(pos+1)
-                    p.stage.quad(plain(box(left+std.num.min(a,b),base+3.0,std.f32.abs(b-a),1.5),clip,page.solid(p.theme.link,255),0,0.0),false)
+                    p.stage.quad(plain(box(left+std.num.min(a,b),base+3.0,std.f32.abs(b-a),1.5),clip,page.solid(p.theme.accent,255),0,0.0),false)
                 }
             }
             for miss in p.editor.errors {
@@ -261,16 +261,16 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
             if right<r.from { continue }
             let a = r.caret(std.num.max(left,r.from))
             let b = r.caret(std.num.min(right,r.to))
-            let color = if extra.anchor==extra.head { p.theme.link } else { p.editor.selection_ink }
+            let color = if extra.anchor==extra.head { p.theme.accent } else { p.editor.selection_ink }
             p.stage.quad(plain(box(p.left()+std.num.min(a,b),y,std.num.max(1.0,std.f32.abs(b-a)),pitch),clip,page.solid(color,255),0,0.0),false)
         }
         if p.editor.drop_at is .Some(target) && p.editor.source.row(target)==.Some(i) {
             let x=left+std.f32.round(r.caret(target)*p.scale)/p.scale
-            p.stage.quad(plain(box(x-1.0,y,2.0,pitch),clip,page.solid(p.theme.link,255),0,0.0),true)
+            p.stage.quad(plain(box(x-1.0,y,2.0,pitch),clip,page.solid(p.theme.accent,255),0,0.0),true)
         }
         if p.editor.drop_at.is_none() && caret == .Some(i) && lo == hi && p.editor.visible {
             let x = left+std.f32.round(r.caret(sel.head) * p.scale) / p.scale
-            p.stage.quad(plain(box(x, y + 1.0, 2.0/p.scale, pitch - 2.0), clip, page.solid(p.theme.link, 255), 0, 0.0), true)
+            p.stage.quad(plain(box(x, y + 1.0, 2.0/p.scale, pitch - 2.0), clip, page.solid(p.theme.accent, 255), 0, 0.0), true)
         }
     }
     let _ = all

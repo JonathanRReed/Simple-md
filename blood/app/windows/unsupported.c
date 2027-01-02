@@ -1,6 +1,8 @@
 // Unsupported host calls return the failure or empty result of the app ABI.
 #include <stdint.h>
 #include <stddef.h>
+#include <windows.h>
+#include <dwmapi.h>
 #include <time.h>
 #include <stdlib.h>
 extern void unavailable(const char *);
@@ -10,9 +12,15 @@ uint64_t sm_correction(uint64_t host, uint64_t rev, uint8_t *out, size_t cap) { 
 uint32_t sm_prefer(uint64_t host) { return 1; }
 uint64_t sm_visible_matches(uint64_t host, uint64_t *positions, size_t cap) { return 0; }
 uint32_t sm_expand(uint64_t host) { return 0; }
-uint32_t sm_always_scroll(void) { return 0; }
 uint64_t sm_seconds(void) { return time(NULL); }
-uint32_t sm_accent(void) { return getenv("SIMPLEMD_BLOOD_TEST_ACCENT") && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") ? 0xc04012 : 0x2468ce; }
+uint32_t sm_accent(void) {
+    if (getenv("SIMPLEMD_BLOOD_TEST_ACCENT") && getenv("SIMPLEMD_BLOOD_EDIT_ONLY")) return 0xc04012;
+    DWORD color;
+    BOOL opaque;
+    if (SUCCEEDED(DwmGetColorizationColor(&color,&opaque))) return color&0xffffff;
+    COLORREF c=GetSysColor(COLOR_HIGHLIGHT);
+    return GetRValue(c)<<16 | GetGValue(c)<<8 | GetBValue(c);
+}
 void sm_capture(uint64_t host) {}
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) { unavailable("Dictionary"); }
 void sm_test_copy(const uint8_t *s, size_t n) {}

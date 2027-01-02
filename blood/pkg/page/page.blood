@@ -63,7 +63,7 @@ pub struct Page {
     pub collapsed: Vec<text.Span> = []
     pub matches: Vec<Match>
     pub match_now: u64
-    pub show_scroll: bool = false
+    pub show_scroll: u32 = 0
     pub held_knob: Option<Rect> = .None
     table_focus: Option<TableFocus> = .None
     control_at: Option<u64> = .None
@@ -966,7 +966,7 @@ pub fn Page.change(mut p: Page, tree: markdown.Tree, now: text.Content, move the
         theme.custom==p.theme.custom && theme.custom_code==p.theme.custom_code && theme.code_face==p.theme.code_face && theme.code_size==p.theme.code_size &&
         theme.code_line==p.theme.code_line && theme.code_measure==p.theme.code_measure &&
         theme.line == p.theme.line && theme.reading_face == p.theme.reading_face
-    let same_palette = theme.dark == p.theme.dark && theme.family == p.theme.family
+    let same_palette = theme.dark == p.theme.dark && theme.family == p.theme.family && theme.accent == p.theme.accent
     let old = p.room.width
     let was = p.theme.size
     p.theme = theme

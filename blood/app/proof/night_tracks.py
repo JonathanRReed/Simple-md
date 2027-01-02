@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory() as tmp:
             for offset in (0,duration//4,duration//2,3*duration//4,duration):
                 clock(start+offset)
                 actions.append("motion-track "+name)
+        clock(0)
+        actions+=["to 12 260"]
         clock(100)
         actions+=["scroll -1400"]
         trace("rail",100,160)

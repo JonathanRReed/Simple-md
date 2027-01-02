@@ -3,6 +3,8 @@
 namespace app
 
 struct Split {
+    scroll:Scroll=Scroll {}
+
     other_title:str=""
     other_edited:bool=false
     other_damaged:bool=false
@@ -168,7 +170,7 @@ fn Pane.right_frame(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
     let x = p.mouse.0+p.left()-p.second_x()
     for r in mut p.split.right {
         if r.width != w || r.height != h || r.theme.size != p.theme.size || r.theme.zoom != p.theme.zoom ||
-            r.theme.dark != p.theme.dark || r.theme.family != p.theme.family || r.theme.github != p.theme.github {
+            r.theme.accent != p.theme.accent || r.theme.dark != p.theme.dark || r.theme.family != p.theme.family || r.theme.github != p.theme.github {
             r.change(papers[i].syntax(),papers[i].content(),p.theme.clone(),w,h)
         }
         if pull { r.scroll_by(if y<0.0 { y*0.25 } else { (y-h)*0.25 }) }
@@ -229,7 +231,7 @@ fn Stage.right_page(mut s: Stage, r: page.Page, mut photos: Photos, scale: f32, 
     s.shift(split)
     s.page(mut photos,scale,down)
     s.seen = move left
-    let edge = if focused { r.theme.link } else { r.theme.rule }
+    let edge = if focused { r.theme.accent } else { r.theme.rule }
     let rule = if stacked { box(split,down-29.0,r.width,1.0) } else { box(split,down,1.0,r.height) }
     s.quad(plain(rule,all,page.solid(edge,255),0,0.0),true)
 }

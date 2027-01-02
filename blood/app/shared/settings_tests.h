@@ -24,6 +24,15 @@ static void check_notice_pixels(const uint32_t *pixels,int stride,unsigned back)
 static void check_panel_layout(void) {
     uint32_t values[30]={0};
     const Setting *rows[12];
+    int hidden=setting_rows(0,rows,0);
+    assert(setting_rows(0,rows,1)==hidden);
+    assert(setting_rows(0,rows,2)==hidden+1 && rows[hidden]->field==DEFAULT_ROW);
+    for (int width=420;width<=1200;width++) for (int n=0;n<=10;n++) for (int flags=0;flags<16;flags++) {
+        TabLayout t=tab_layout(width,n,n?n-1:0,0,flags);
+        assert(t.gear+32<=width && t.reading+38<=t.gear);
+        assert(t.left+t.width*t.count<=t.modes-32);
+        assert(!(flags&1) || t.modes+(t.compact?108:314)<=t.reading);
+    }
     SettingsPanel p={};
     p.section=2;
     int count=setting_rows(2,rows,0);

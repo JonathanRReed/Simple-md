@@ -32,6 +32,7 @@ struct Motion {
     enabled:bool=false
     tab:Glide=Glide {}
     rail:Glide=Glide {}
+    dashes:Glide=Glide { ready:true }
     arrow:Glide=Glide {}
     color:Glide=Glide {}
     clock:Option<u64> = .None
@@ -68,6 +69,12 @@ fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
         p.motion.color.aim(if files { 0.0 } else { 1.0 },time,TINT_MS,enabled)
     }
     if p.motion.tab.tick(time,enabled) { p.dirty=true }
+    let near=p.mouse.0>=0.0 && p.mouse.0<40.0 && p.mouse.1>=p.down() && p.mouse.1<p.down()+p.room()
+    let reveal=p.ready && p.editor.client==0 && p.source_view.is_none() && p.has_rail() &&
+        (near || p.rail.focus.is_some() || p.drag is .RailDrag { .. })
+    let old=p.motion.dashes.current
+    p.motion.dashes.aim(if reveal { 255.0 } else { 0.0 },time,TINT_MS,enabled)
+    if p.motion.dashes.tick(time,enabled) || old!=p.motion.dashes.current { p.dirty=true }
     if p.motion.rail.tick(time,enabled) { p.dirty=true }
     if p.motion.arrow.tick(time,enabled) { p.dirty=true }
     if p.motion.color.tick(time,enabled) { p.dirty=true }
@@ -104,7 +111,7 @@ fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
     if p.motion.side.tick(time,enabled) { p.dirty=true }
     if p.motion.split.tick(time,enabled) { p.dirty=true }
     if p.motion.panel.duration==0 { p.motion.exit=.None }
-    p.motion.clock.is_none() && (p.motion.tab.duration>0 || p.motion.rail.duration>0 || p.motion.color.duration>0 || p.motion.arrow.duration>0 || p.motion.panel.duration>0 || p.motion.side.duration>0 || p.motion.split.duration>0)
+    p.motion.clock.is_none() && (p.motion.dashes.duration>0 || p.motion.tab.duration>0 || p.motion.rail.duration>0 || p.motion.color.duration>0 || p.motion.arrow.duration>0 || p.motion.panel.duration>0 || p.motion.side.duration>0 || p.motion.split.duration>0)
 }
 
 fn Stage.fade(s:Stage,rgba:u32) -> u32 {
@@ -227,4 +234,20 @@ fn Pane.panel_motion(mut p:Pane) {
         p.stage.quad(plain(rule,all,page.solid(p.theme.rule,255),0,0.0),true)
         p.stage.opacity=255
     }
+}
+
+struct Scroll {
+    at:f64=0.0
+    until:u64=0
+}
+
+fn Scroll.update(mut s:Scroll,offset:f64,now:u64,motion:bool,mut wait:u64) -> u32 {
+    if offset!=s.at {
+        s.at=offset
+        s.until=now+1000
+    }
+    let left=s.until.saturating_sub(now)
+    if left==0 { s.until=0 }
+    else { wait=std.num.min(wait,if !motion { left } else if left>160 { left-160 } else { 16 }) }
+    scroll_alpha(left,motion)
 }

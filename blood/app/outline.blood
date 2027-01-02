@@ -195,7 +195,7 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
     p.outline.follow(if p.editor.client!=0 { p.editor.last.head } else { p.page.source_of(p.page.reading().0) }, count)
     let all = box(x, y, width, p.room())
     let ink = page.solid(p.theme.ink, 255)
-    let link = page.solid(p.theme.link, 255)
+    let link = page.solid(p.theme.accent, 255)
     let muted = page.solid(p.theme.muted, 255)
     let q = p.outline.query.clone()
     p.stage.side_head(p.theme,all,OUTLINE,p.outline.focus,q,!p.outline.field.selection.is_empty())
@@ -212,7 +212,7 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
         let left=x+13.0+h.level.saturating_sub(1).to_f32()*10.0
         let copy=p.outline.reload_at==0 && row.holds(p.mouse.0+width,p.mouse.1)
         let available=width-left-INSET-if copy { ROW } else { 0.0 }
-        p.stage.result_title(h.title,q,if on && q=="" { 600 } else { 400 },if on { link } else { ink },box(left,top,available,ROW))
+        p.stage.result_title(h.title,q,if on && q=="" { 600 } else { 400 },ink,box(left,top,available,ROW))
         if copy {
             let button=box(width-INSET-ROW,top,ROW,ROW)
             p.stage.symbol("link",button.x+9.0,top+9.0,14.0,link,button,ICON,true)
@@ -235,7 +235,6 @@ struct Rail {
     version: u64 = 0
     path: str = ""
     button: page.Rect = box(0.0,0.0,0.0,0.0)
-    viewport: page.Rect = box(0.0,0.0,0.0,0.0)
     revision: u64 = 0
     depth: u32 = 0
     capacity: u64 = 0
@@ -290,7 +289,7 @@ fn Pane.rail_hit(p: Pane,y: f32) -> Option<u64> {
 }
 
 fn rail_ink(theme:page.Theme,active:bool) -> u32 {
-    if active { return theme.link }
+    if active { return theme.accent }
     if theme.family==3 { theme.muted } else { page.mix(theme.muted,theme.back,76) }
 }
 
@@ -309,10 +308,8 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
             if f.entry.kind!=page.START && f.entry.flags & page.COUNTS!=0 { p.rail.marks.push((f.from,0)) }
         }
     }
-    if p.page.knob() is .Some(knob) {
-        p.rail.viewport=box(left+3.0,down+knob.y,2.0,knob.h)
-        p.stage.quad(plain(p.rail.viewport,all,page.solid(p.theme.link,if p.theme.family==3 { 255 } else { 190 }),0,1.0),true)
-    }
+    let alpha=p.motion.dashes.current.to_u32()
+    if alpha==0 { return }
     let marks=p.rail.marks.view_of()
     if marks.is_empty() { return }
     let here=p.page.reading().0
@@ -323,14 +320,14 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
     for (at,level) in marks {
         let y=if at==active { p.motion.rail.current } else { down+rail_y(at,p.page.len,room) }
         let focused=p.rail.focus==.Some(at)
-        let on=at==active || focused
-        let ink=page.solid(rail_ink(p.theme,on),255)
+        let on=at==active
+        let ink=page.solid(rail_ink(p.theme,on),alpha)
         let inset=std.num.max(0.0f32,28.0-p.page.left)
         let w=16.0-inset-level.to_f32()*1.8
         let mark=box(left+8.0,y,w,if on { 2.0 } else { 1.0 })
         p.stage.quad(plain(mark,all,ink,0,0.5),true)
         if focused {
-            p.stage.quad(plain(box(left+5.0,y-5.0,20.0-inset,12.0),all,0,page.solid(p.theme.link,255),4.0),true)
+            p.stage.quad(plain(box(left+5.0,y-5.0,20.0-inset,12.0),all,0,page.solid(p.theme.accent,alpha),4.0),true)
         }
     }
 }

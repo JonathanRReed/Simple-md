@@ -169,7 +169,7 @@ test "shown removals leave no strike or underline over a revealed Markdown link"
         let pic = Picture.new()
         p.paint_live(live,true,mut pic)
         for q in pic.quads { assert q.fill != solid(p.theme.deleted_ink(),205) }
-        for q in pic.over { assert q.fill != solid(p.theme.link,210) }
+        for q in pic.over { assert q.fill != solid(p.theme.added_ink(),210) }
     }
 }
 

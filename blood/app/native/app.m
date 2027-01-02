@@ -328,7 +328,6 @@ uint32_t sm_increase_contrast(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
 }
 
-uint32_t sm_always_scroll(void) { return NSScroller.preferredScrollerStyle==NSScrollerStyleLegacy; }
 uint32_t sm_reduce_motion(void) {
     const char *setting=getenv("SIMPLEMD_BLOOD_TEST_REDUCE");
     if (privateFind && setting && getenv("SIMPLEMD_BLOOD_EDIT_ONLY")) return !strcmp(setting,"1");
@@ -1013,9 +1012,9 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         if ([step isEqual:@"toolbar"]) {
             SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
             NSInteger width=value.integerValue;
-            return bar && !bar.hidden && bar.modes.hidden==(width<=679) && bar.compact.hidden==(width>679) &&
-                bar.reading.hidden==(width<=514) && [bar.reading.menu itemWithTag:97] &&
-                [bar.layout.menu itemWithTag:194] && [bar.layout.menu itemWithTag:193] && [bar.layout.menu itemWithTag:92] &&
+            return bar && !bar.hidden && bar.modes.hidden==(width<=679 || bar.shortTitle) && bar.compact.hidden!=bar.modes.hidden &&
+                !bar.gear.hidden && !bar.reading.hidden && [bar.reading.menu itemWithTag:97] &&
+                [bar.reading.menu itemWithTag:194] && [bar.reading.menu itemWithTag:193] && [bar.reading.menu itemWithTag:92] &&
                 bar.modes.selectedSegment==0 && bar.modes.segmentCount==4;
         }
         if ([step isEqual:@"expire-copy"]) return checkLease();

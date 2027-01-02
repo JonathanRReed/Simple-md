@@ -70,10 +70,12 @@ fn Pane.draw_path(mut p: Pane,all: page.Rect) needs { page.Shaper } {
     let max_width=std.num.max(1.0,p.column()-2.0*p.page.left)
     let ink=page.solid(p.theme.muted,255)
     let label=p.stage.fitted(p.rail.path,max_width,CAPTION,400,ink)
-    let r=box(x-4.0,p.down()+2.0,p.stage.measure_hint(label,ink)+8.0,22.0)
+    let r=box(p.left(),p.down(),p.column(),24.0)
     p.rail.button=r
     p.stage.quad(plain(r,all,page.solid(p.theme.back,255),0,0.0),true)
-    let _=p.stage.say(label,x,r.y+15.0,CAPTION,400,ink,r,true)
+    let rule=box(r.x,r.y+r.h-1.0/p.scale,r.w,1.0/p.scale)
+    p.stage.quad(plain(rule,r,page.solid(p.theme.rule,255),0,0.0),true)
+    let _=p.stage.say(label,x,r.y+17.0,CAPTION,400,ink,r,true)
 }
 
 fn Pane.rail_hover(mut p: Pane,papers: Vec<Paper>,x: f32,y: f32) {

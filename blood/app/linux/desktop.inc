@@ -347,7 +347,7 @@ static void caption_align(cairo_t *cr, const char *s, int x, int y, int width, i
     PangoLayout *p=caption_layout(cr,s,size,weight);
     pango_layout_set_width(p, width * PANGO_SCALE);
     pango_layout_set_alignment(p, align);
-    pango_layout_set_ellipsize(p, PANGO_ELLIPSIZE_END);
+    pango_layout_set_ellipsize(p, align==PANGO_ALIGN_CENTER ? PANGO_ELLIPSIZE_MIDDLE : PANGO_ELLIPSIZE_END);
     int h;
     pango_layout_get_pixel_size(p, NULL, &h);
     color(cr, ink);
@@ -481,8 +481,30 @@ static TabLayout strip(Controls *c) {
     for (int i=0;i<tabs;i++) if (g_array_index(c->tabs,Tab,i).id==c->selected) index=i;
     TabLayout l=tab_layout(c->width,tabs,index,c->first,c->toolbar);
     c->first=l.first;
-    if (!tabs) l.count=0;
     return l;
+}
+const char *sml_tip(uint64_t host,int x,int y) {
+    Controls *c=controls(host);
+    if (!c || c->zen || c->settings || c->menu || y<32 || y>=66) return NULL;
+    TabLayout l=strip(c);
+    return x>=l.gear?"Settings":x<l.left?"Files in This Folder":NULL;
+}
+static void reading_menu(Controls *c,int x) {
+    Menu *last=building;
+    sm_popup();
+    popup.title="Reading Options";
+    for (unsigned i=0;i<G_N_ELEMENTS(reading_commands);i++) {
+        int cmd=reading_commands[i];
+        if (!cmd) { sm_item(0,NULL,0,NULL,0,0); continue; }
+        for (int j=0;j<nmenus;j++) for (unsigned k=0;k<menus[j].items->len;k++) {
+            Item it=g_array_index(menus[j].items,Item,k);
+            if (it.tag!=cmd || it.hidden) continue;
+            sm_item(cmd,(const uint8_t *)it.label,strlen(it.label),NULL,0,it.enabled?0:32);
+            g_array_index(popup.items,Item,popup.items->len-1).on=it.on;
+        }
+    }
+    building=last;
+    open_menu(c,&popup,x,65);
 }
 static void mode_menu(Controls *c,int x) {
     Menu *last=building;
@@ -509,32 +531,45 @@ void sml_controls(uint64_t host, cairo_t *cr, int width, int height) {
     bool dark = (c->back & 255) < 140;
     c->bar = dark ? 0x282a2e : 0xeeeae3;
     c->muted = dark ? 0xa1a5ab : 0x676867;
-    c->accent = dark ? 0x98caff : 0x225e96;
     if (!c->zen) {
         box(cr, 0, 0, width, bar(c), c->bar);
         menu_bar(cr,c);
         if (bar(c) > 32) {
             TabLayout l=strip(c);
             int w=l.width,count=l.count;
-            if (c->toolbar) for (int i=0;i<4;i++) {
+            caption_align(cr,"⚙",l.gear,49,32,17,450,c->ink,PANGO_ALIGN_CENTER);
+            if (l.left) {
+                panel_box(cr,7,42,18,14,2,c->ink);
+                panel_box(cr,8,43,5,12,1,c->back);
+                panel_box(cr,14,43,10,12,1,c->back);
+            }
+            if (c->toolbar&1) caption_align(cr,"Aa",l.reading,49,38,13,450,c->ink,PANGO_ALIGN_CENTER);
+            if (c->toolbar&1) for (int i=0;i<4;i++) {
                 if (l.compact && i!=c->mode) continue;
                 int left=l.modes+(l.compact?0:mode_edges[i]);
                 int space=l.compact?108:mode_edges[i+1]-mode_edges[i];
-                if (i==c->mode) panel_box(cr,left,35,space,28,5,c->back);
+                if (i==c->mode) panel_box(cr,left,35,space,28,5,c->accent);
                 caption_align(cr,mode_labels[i],left,49,space-(l.compact?16:0),13,450,
-                              !i || c->writable?c->ink:c->muted,PANGO_ALIGN_CENTER);
+                              i==c->mode?c->back:!i || c->writable?c->ink:c->muted,PANGO_ALIGN_CENTER);
                 if (l.compact) caption(cr,"⌄",left+91,49,16,12,500,c->ink);
             }
-            for (int i = c->first; i < MIN((int)c->tabs->len, c->first + count); i++) {
+            if (c->tabs->len==1) {
+                if (!c->side) {
+                    Tab tab=g_array_index(c->tabs,Tab,0);
+                    caption_align(cr,tab.flags&1?"●":tab.flags&2?"◆":"×",l.left+32,49,30,14,400,c->muted,PANGO_ALIGN_CENTER);
+                }
+                int inset=width-l.modes+8;
+                caption_align(cr,g_array_index(c->tabs,Tab,0).name,inset,49,width-2*inset,13,450,c->ink,PANGO_ALIGN_CENTER);
+            } else for (int i = c->first; i < MIN((int)c->tabs->len, c->first + count); i++) {
                 Tab t = g_array_index(c->tabs, Tab, i);
-                int left = (i - c->first) * w;
+                int left = l.left+(i - c->first) * w;
                 bool chosen = t.id == c->selected;
                 if (chosen) panel_box(cr,left+3,35,w-6,28,5,c->back);
                 caption(cr, t.name, left + 12, 49, w - 40, 13, chosen ? 600 : 450,
                         t.id == c->focused ? c->accent : c->ink);
                 caption_align(cr,t.flags&1?"●":t.flags&2?"◆":"×",left+w-30,49,26,14,400,c->muted,PANGO_ALIGN_CENTER);
             }
-            caption_align(cr,"+",l.modes-32,49,32,18,450,c->ink,PANGO_ALIGN_CENTER);
+            caption_align(cr,"+",c->tabs->len==1?l.left:l.modes-32,49,32,18,450,c->ink,PANGO_ALIGN_CENTER);
         }
     }
     if (c->searching) search_bar(c, cr, 0, 0);
@@ -637,18 +672,23 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
             }
         } else {
             TabLayout l=strip(c);
-            int w=l.width,i=l.first+x/w;
-            if (c->toolbar && x>=l.modes) {
+            int w=l.width,i=l.first+(x-l.left)/w;
+            if (x<l.left || x>=l.gear) post(1,x<l.left?37:97,host,"pointer");
+            else if ((c->toolbar&1) && x>=l.reading) reading_menu(c,l.reading);
+            else if ((c->toolbar&1) && x>=l.modes) {
                 if (l.compact) mode_menu(c,l.modes);
                 else for (int j=0;j<4;j++) if (x<l.modes+mode_edges[j+1]) {
                     if (!j || c->writable) post(1, mode_commands[j], host, "pointer");
                     break;
                 }
+            } else if (c->tabs->len==1) {
+                if (x<l.left+32) post(1,3,host,"pointer");
+                else if (x<l.left+62 && !c->side) post(11,g_array_index(c->tabs,Tab,0).id,host,NULL);
             } else if (x>=l.modes-32) post(1, 3, host, "pointer");
             else if (x>=0 && i<l.first+l.count && i<(int)c->tabs->len) {
                 Tab tab = g_array_index(c->tabs, Tab, i);
                 post(1, 0, host, "pointer");
-                post(x % w > w - 30 || key == 2 ? 11 : 10, tab.id, host, NULL);
+                post((x-l.left) % w > w - 30 || key == 2 ? 11 : 10, tab.id, host, NULL);
             }
         }
         return 1;
@@ -742,7 +782,8 @@ uint32_t sm_login_launch(void) { return 0; }
 void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {
     Controls *c=controls(host);
     if (!c) return;
-    c->toolbar=ready&1;
+    c->toolbar=ready&15;
+    c->accent=ready>>8;
     c->writable=writable;
     c->mode=mode;
 }

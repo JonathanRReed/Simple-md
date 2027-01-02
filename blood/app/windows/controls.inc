@@ -13,7 +13,7 @@ struct Canvas {
         ink=rgb(s.ink);
         bar=rgb(dark?0x282a2e:0xeeeae3);
         muted=rgb(dark?0xa1a5ab:0x676867);
-        accent=rgb(dark?0x98caff:0x225e96);
+        accent=rgb(s.accent);
         font=CreateFontW(int(-13*z),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
         saved=SelectObject(dc,font);
         SetBkMode(dc,TRANSPARENT);
@@ -61,7 +61,6 @@ static TabLayout strip(Surface &s) {
     for (int i=0;i<tabs;i++) if (s.tabs[i].id==s.selected) selected=i;
     auto l=tab_layout(int(s.w/s.scale),tabs,selected,s.first,s.toolbar);
     s.first=l.first;
-    if (!tabs) l.count=0;
     return l;
 }
 // Keep the edited dot and pin diamond distinct even without symbol fonts.
@@ -81,10 +80,62 @@ static void tab_mark(Canvas *c,int x,bool edited) {
 }
 static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
     auto l=strip(s);
-    if (c) c->fill(0,0,int(s.w/s.scale),32,c->bar);
-    for (int i=l.first;i<l.first+l.count && i<int(s.tabs.size());i++) {
+    if (c) {
+        c->fill(0,0,int(s.w/s.scale),32,c->bar);
+        c->text(l.gear,0,32,32,L"⚙",c->ink,true);
+        if (l.left) {
+            panel_box(c,7,9,18,14,2,s.ink);
+            panel_box(c,8,10,5,12,1,s.back);
+            panel_box(c,14,10,10,12,1,s.back);
+        }
+        if (s.toolbar&1) c->text(l.reading,0,38,32,L"Aa",c->ink,true);
+    } else if (x>=l.gear || x<l.left) {
+        post(1,x>=l.gear?97:37,host,"pointer");
+        return;
+    } else if ((s.toolbar&1) && x>=l.reading) {
+        HMENU menu=CreatePopupMenu();
+        for (int cmd:reading_commands) {
+            if (!cmd) { AppendMenuW(menu,MF_SEPARATOR,0,nullptr); continue; }
+            for (const auto &section:menus) for (const auto &it:section.items) if (it.tag==cmd && !it.hidden)
+                AppendMenuW(menu,(it.enabled?0:MF_GRAYED)|(it.checked?MF_CHECKED:0),cmd,it.title.c_str());
+        }
+        POINT at{LONG(l.gear*s.scale),LONG(32*s.scale)};
+        ClientToScreen(s.hwnd,&at);
+        int tag=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTALIGN,at.x,at.y,0,s.hwnd,nullptr);
+        DestroyMenu(menu);
+        if (tag) post(1,tag,host,"pointer");
+        return;
+    }
+    // With one document, keep its title centered between equal insets.
+    if (s.tabs.size()==1 && !s.sidebar) {
+        int close=l.left+32;
+        if (!c && x>=close && x<close+30) {
+            post(11,int(s.tabs[0].id),host);
+            return;
+        }
+        if (c) {
+            if (s.tabs[0].flags&3) tab_mark(c,close+15,s.tabs[0].flags&1);
+            else c->text(close,0,30,32,L"×",c->muted,true);
+        }
+    }
+    if (c && s.tabs.size()==1) {
+        int width=int(s.w/s.scale),inset=width-l.modes+8;
+        auto title=s.tabs[0].title;
+        SIZE size{};
+        int room=int((width-2*inset)*s.scale);
+        size_t left=title.size()/2,right=left;
+        while (left && GetTextExtentPoint32W(c->dc,title.c_str(),int(title.size()),&size) && size.cx>room) {
+            left--;
+            if (left && IS_LOW_SURROGATE(s.tabs[0].title[left])) left--;
+            right=std::min(right+1,s.tabs[0].title.size());
+            if (right<s.tabs[0].title.size() && IS_LOW_SURROGATE(s.tabs[0].title[right])) right++;
+            title=s.tabs[0].title.substr(0,left)+L"…"+s.tabs[0].title.substr(right);
+        }
+        if (room>0) c->text(inset,0,width-2*inset,32,title,c->ink,true);
+    }
+    if (s.tabs.size()!=1) for (int i=l.first;i<l.first+l.count && i<int(s.tabs.size());i++) {
         auto &tab=s.tabs[i];
-        int left=(i-l.first)*l.width;
+        int left=l.left+(i-l.first)*l.width;
         if (c) {
             if (tab.id==s.selected) panel_box(c,left+3,2,l.width-6,28,5,s.back);
             c->text(left+12,0,l.width-40,32,tab.title,tab.id==s.focused?c->accent:c->ink);
@@ -96,9 +147,10 @@ static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
             return;
         }
     }
-    if (c) c->text(l.modes-32,0,32,32,L"+",c->ink,true);
-    else if (x>=l.modes-32 && x<l.modes) post(1,3,host,"pointer");
-    if (!s.toolbar) return;
+    int plus=s.tabs.size()==1?l.left:l.modes-32;
+    if (c) c->text(plus,0,32,32,L"+",c->ink,true);
+    else if (x>=plus && x<plus+32) post(1,3,host,"pointer");
+    if (!(s.toolbar&1)) return;
     if (!c && l.compact && x>=l.modes) {
         HMENU menu=CreatePopupMenu();
         for (int i=0;i<4;i++)
@@ -115,8 +167,8 @@ static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
         int left=l.modes+(l.compact?0:mode_edges[i]);
         int width=l.compact?108:mode_edges[i+1]-mode_edges[i];
         if (c) {
-            if (i==s.mode) panel_box(c,left,2,width,28,5,s.back);
-            c->text(left,0,width-(l.compact?14:0),32,label(mode_labels[i]),!i || s.writable?c->ink:c->muted,true);
+            if (i==s.mode) panel_box(c,left,2,width,28,5,s.accent);
+            c->text(left,0,width-(l.compact?14:0),32,label(mode_labels[i]),i==s.mode?c->back:!i || s.writable?c->ink:c->muted,true);
             if (l.compact) for (int j=0;j<4;j++) c->fill(left+width-13+j,14+j,7-2*j,1,c->ink);
         } else if (x>=left && x<left+width && (!i || s.writable)) post(1,mode_commands[i],host,"pointer");
     }
@@ -168,7 +220,7 @@ static void settings(Surface &s,u64 host,Canvas *c,int mx,int my) {
     auto l=settings_layout(&s.sheet,int(s.w/s.scale),int(s.h/s.scale),count,GetTickCount64());
     if (c) {
         paint_settings(c,&s.sheet,l,rows,count,preferences,default_state,s.back,s.ink,
-                       (s.back&255)<140?0x98caff:0x225e96);
+                       s.accent);
         return;
     }
     int action=0;
