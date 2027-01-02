@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         system: [Mac]
-        part: [wait]
+        part: [watch]
         turn: [1, 2, 3, 4]
         include:
           - {system: Mac, runner: macos-26, artifact: signed-mac-image, run: 53257528598, old: SimpleMD-0.5.0-mac-arm64.dmg}
@@ -65,6 +65,8 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             clang -fobjc-arc -framework Cocoa blood/packaging/claims/hand.m -o "$RUNNER_TEMP/hand"
             echo "HAND=$RUNNER_TEMP/hand" >> "$GITHUB_ENV"
+            clang -fobjc-arc -dynamiclib -framework Cocoa blood/packaging/claims/watch.m -o "$RUNNER_TEMP/watch.dylib"
+            echo "WATCH=$RUNNER_TEMP/watch.dylib" >> "$GITHUB_ENV"
           fi
       - name: Walk through the promises
         run: |
