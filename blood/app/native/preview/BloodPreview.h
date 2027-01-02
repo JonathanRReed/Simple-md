@@ -6,6 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface BloodPreview : NSViewController <QLPreviewingController>
 
+#ifdef SM_PREVIEW_TESTING
 // Headless rendering helpers for local/CI proofs (no window required).
 + (nullable NSAttributedString *)renderAttributedStringForURL:(NSURL *)url
                                                          dark:(BOOL)dark
@@ -18,11 +19,11 @@ NS_ASSUME_NONNULL_BEGIN
                                                size:(NSSize)size
                                               error:(NSError **)error;
 
-// Drains any pending background Phase 2 work (used by TSan and concurrency tests).
-- (void)waitForBackgroundWorkForTesting;
-
-// Returns the current text storage string (used by concurrency / failed-read tests).
+// Exposes current scroll origin Y and text storage for unit tests.
+- (CGFloat)currentScrollYForTesting;
 - (NSString *)currentRenderedStringForTesting;
+- (void)waitForBackgroundWorkForTesting;
+#endif
 
 @end
 

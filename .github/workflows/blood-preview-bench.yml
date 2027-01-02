@@ -1,9 +1,8 @@
 name: Measure Finder preview speed
-# Runs only on GitHub-hosted Macs. Step 1 proof for second preview design:
-# tests whether a sandboxed Quick Look preview extension can posix_spawn
-# Contents/MacOS/simplemd-blood from its own bundle, verifies sandbox inheritance,
-# measures cold/warm/early-child spawn latency (>= 25 starts on both Macs),
-# captures exact system logs on refusal, and measures pkg/markdown fallback size.
+# Runs only on GitHub-hosted Macs. Step 2 proof: shared libBloodPreview.dylib
+# (`pkg/markdown`) for BloodPreview + BloodThumbnail, real ULMO .dmg size delta,
+# Light/Dark Finder screenshots next to Read view, and post-`sudo purge` speed
+# comparison against Apple .txt, EmptyView, and data-based EmptyRTF.
 on:
   push:
     branches: [blood, t3/preview]
@@ -19,7 +18,7 @@ concurrency:
 
 jobs:
   measure:
-    name: Preview spawn proof (Mac ${{ matrix.mac }})
+    name: Preview Step 2 proof (Mac ${{ matrix.mac }})
     runs-on: macos-26
     timeout-minutes: 25
     strategy:
@@ -47,21 +46,19 @@ jobs:
           curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz -o "$archive"
           echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  $archive" | shasum -a 256 -c -
           tar -xzf "$archive" -C "$dest"
-          cd blood && ./bloodw pkg fetch && ./app/alone pkg fetch
-      # The probe asks the app what its sandbox allows. It is built into this
-      # measurement only and never into the app itself.
-      - name: Add the probe to this build of the app
-        run: git apply --verbose blood/packaging/preview_bench/app-probe.patch
-      - name: Run offline proof checks
-        run: python3 -Bu blood/packaging/preview_bench/check_bench.py
-      - name: Run Step 1 Quick Look posix_spawn & fallback proof
-        run: python3 -Bu blood/packaging/preview_bench/run_bench.py --out results --mac "${{ matrix.mac }}" --purged-cold 12 --cold 10 --warm 20
+          cd blood && ./bloodw pkg fetch && ./app/alone pkg fetch && ./pkg/preview/alone pkg fetch
+      - name: Run offline preview & benchmark checks
+        run: |
+          blood/app/proof/preview_unit
+          python3 -Bu blood/packaging/preview_bench/check_bench.py
+      - name: Run Step 2 Finder preview, purge comparison & thumbnail proof
+        run: python3 -Bu blood/packaging/preview_bench/run_bench.py --out results --mac "${{ matrix.mac }}" --purged 10 --cold 10 --warm 10
       - name: Publish summary to job summary
         if: always() && hashFiles('results/summary.md') != ''
         run: cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: preview-spawn-proof-mac-${{ matrix.mac }}
+          name: preview-step2-mac-${{ matrix.mac }}
           path: results
           retention-days: 14
