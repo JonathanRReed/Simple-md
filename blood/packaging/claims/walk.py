@@ -301,7 +301,7 @@ def install():
         if "accepted" not in said:
             run("xattr", "-r", "-d", "com.apple.quarantine", APP, check=False)  # a rehearsal with the file before signing
         size = sum(f.stat().st_size for f in Path("/Applications/SimpleMD.app").rglob("*") if f.is_file() and not f.is_symlink())
-        note("installed size is 5.8 MB", size == 5812406, bytes=size)
+        note("installed size is 5.8 MB", size == 5812518, bytes=size)
     elif win:
         Path(str(package)+":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
         # The double click returns only when Windows has its answer to the warning about a downloaded file.
@@ -1199,14 +1199,529 @@ def replaced():
     leave()
 
 
+def picked():
+    """An MDX file through the Open dialog."""
+    path = put("Picked trip.mdx", "# Picked trip\n\n<Callout>Take the early boat.</Callout>\n")
+    start(NOTES/"Tour.md")
+    see("North Pier", 20)
+    keys("cmd", "o")
+    time.sleep(4)
+    look("open-dialog")
+    if mac:
+        keys("cmd", "shift", "g")
+        time.sleep(2)
+    write(str(path))
+    time.sleep(1.5)
+    look("open-typed")
+    keys("Return")
+    time.sleep(3)
+    if mac:
+        look("open-chosen")
+        press("Open")
+        time.sleep(3)
+    # The dialog can show the words of the file too, so it has to be gone.
+    shown = squeeze(words(look("picked")))
+    note("an MDX file opens through the Open dialog", "earlyboat" in shown and "cancel" not in shown, shown=shown[:300])
+    leave()
+
+
+def started(path, **more):
+    """The installed app with settings of its own in the environment."""
+    env = {k: str(v) for k, v in more.items()}
+    if mac:
+        run("open", "-n", "-a", APP, *[w for k, v in env.items() for w in ("--env", f"{k}={v}")], path)
+    else:
+        place = str(Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood/SimpleMD Blood.exe") if win else "simplemd-blood"
+        sp.Popen([place, str(path)], cwd=HOME, env={**os.environ, **env})
+
+
+def places():
+    """Where the README says the settings and the recovery copies are."""
+    config("autosave = false\n")
+    tries = [("XDG_CONFIG_HOME", HOME/"Other settings", "simplemd-blood")]
+    if win:
+        tries.append(("HOME", HOME/"Other home", ".config/simplemd-blood"))
+    for name, folder, inside in tries:
+        place = folder/inside
+        place.mkdir(parents=True)
+        (place/"config").write_text("autosave = false\n")
+        usual = fingerprint(SETTINGS)
+        path = put(f"Place {name}.md", "# Place\n\nA quiet line.\n")
+        started(path, **{name: folder})
+        see("quiet line", 20)
+        keys("cmd", "alt", "3")
+        time.sleep(1)
+        to_end()
+        write("\nUnsaved words")
+        time.sleep(1.5)
+        look(name)
+        kill()
+        kept = [str(f.relative_to(folder)) for f in place.rglob("*") if f.is_file()]
+        note(f"with {name} set, settings and recovery copies are there", any("drafts" in f for f in kept), files=kept[:12])
+        note(f"with {name} set, the usual folder stays as it was", fingerprint(SETTINGS) == usual)
+    config("")
+
+
+def terminal():
+    """The command as the README writes it, in a terminal that was opened after installing."""
+    (NOTES/"My note.md").write_text("# My note\n\nStarted from the terminal.\n")
+    bare = 'simplemd-blood "My note.md"'
+    if win:
+        line = ["powershell", "-NoProfile", "-Command", "$env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User'); "+bare]
+    elif mac:
+        said = run(APP/"Contents/MacOS/simplemd-blood", "--install-command")
+        export = [l.strip() for l in said.splitlines() if l.strip().startswith("export ")]
+        note("what the first command prints", None, said=said)
+        line = ["/usr/bin/env", "-i", f"HOME={HOME}", "TERM=xterm", "/bin/zsh", "-lc", "\n".join([*export, bare])]
+    else:
+        line = ["bash", "-lc", bare]
+    sp.Popen(line, cwd=NOTES)
+    note("the command opens the note", see("Started from the terminal", 20))
+    look("terminal")
+    kill()
+
+
+def button():
+    """The default app option in Settings, under General."""
+    start(NOTES/"Tour.md")
+    see("North Pier", 20)
+    keys("cmd", "," if mac else "comma")
+    time.sleep(2.5)
+    look("settings")
+    label = "Set default"
+    found = [t[0] for t in read(screen()) if "default" in t[0].lower()]
+    note("Settings has the default app option", bool(found), shown=found)
+    press(label)
+    time.sleep(7)
+    image = look("default-app")
+    if win:
+        running = "SystemSettings.exe" in run("tasklist", check=False)
+        note("Windows opens its own Settings", running, shown=words(image)[:900])
+        press("Search apps")
+        write("SimpleMD")
+        time.sleep(4)
+        note("how SimpleMD is called there", None, shown=words(look("default-app-search"))[:900])
+        press("Enter a file type")
+        write(".md")
+        time.sleep(3)
+        look("default-app-md")
+        keys("Return")
+        time.sleep(3)
+        note("what Windows offers for .md", None, shown=words(look("default-app-md-chosen"))[:900])
+        run("taskkill", "/F", "/IM", "SystemSettings.exe", check=False)
+    else:
+        for _ in range(3 if mac else 0):
+            # macOS asks once per kind of file.
+            if not (press("Use SimpleMD") or press("Change")):
+                break
+            time.sleep(2)
+            look("default-app-asked")
+        now = default_app()
+        note("SimpleMD is the default now", "SimpleMD.app" in now if mac else now.count("simplemd-blood") == 2, now=now)
+    kill()
+
+
+def mapped():
+    """A note on a mapped drive of another computer. Here the other computer is this one."""
+    if not win:
+        return
+    share = HOME/"Shared notes"
+    share.mkdir()
+    (share/"Far.md").write_text("# Far\n\nA note on the share.\n")
+    run("powershell", "-NoProfile", "-Command", f"New-SmbShare -Name walkshare -Path '{share}' -FullAccess Everyone")
+    run("net", "use", "Z:", r"\\localhost\walkshare")
+    far = Path("Z:/Far.md")
+    first_bytes = far.read_bytes()
+    for name in ("Z:\\Far.md", r"\\localhost\walkshare\Far.md"):
+        start(name)
+        time.sleep(6)
+        shown = words(look("network-drive"))
+        note("a note on a network drive doesn't open", "noteontheshare" not in squeeze(shown), path=name, shown=shown[:400])
+        kill()
+    note("the note on the drive is unchanged", far.read_bytes() == first_bytes, files=sorted(p.name for p in share.iterdir()))
+    run("net", "use", "Z:", "/delete", "/y", check=False)
+
+
+def windows():
+    return run(os.environ["HAND"], "windows") if mac else ""
+
+
+def every_window():
+    """The words of each open note, window by window."""
+    got = []
+    for _ in range(4):
+        got.append(whole())
+        keys("cmd", "`") if mac else keys("alt", "Tab")
+        time.sleep(1)
+    return got
+
+
+def small_disk():
+    room = Path(os.environ["RUNNER_TEMP"])/"small-disk"
+    room.mkdir()
+    if mac:
+        image = Path(os.environ["RUNNER_TEMP"])/"small.dmg"
+        run("hdiutil", "create", "-size", "6m", "-fs", "HFS+", "-volname", "small", image)
+        run("hdiutil", "attach", "-nobrowse", "-mountpoint", room, image)
+    else:
+        run("sudo", "mount", "-t", "tmpfs", "-o", f"size=2m,uid={os.getuid()},mode=700", "tmpfs", room)
+    (room/"simplemd-blood").mkdir()
+    (room/"simplemd-blood/config").write_text("autosave = false\n")
+    return room
+
+
+def fill(room):
+    for size in (65536, 1024, 1):
+        try:
+            with open(room/f"fill{size}", "wb", buffering=0) as f:
+                while f.write(b"x"*size):
+                    pass
+        except OSError:
+            pass
+
+
+def empty(room):
+    for f in [*room.glob("fill*"), *(room/"simplemd-blood/drafts").glob("*.smd")]:
+        f.unlink()
+
+
+def full():
+    """No room for the recovery copy. Either the words come back after a crash, or the app says that they wouldn't."""
+    if win:
+        return
+    room = small_disk()
+    said = lambda: "recoveryfailed" in squeeze(words())
+    for name, filled in (("Roomy", False), ("Few words", True)):
+        path = put(name+".md", "# Full\n\nA quiet line.\n")
+        started(path, XDG_CONFIG_HOME=room)
+        see("quiet line", 20)
+        keys("cmd", "alt", "3")
+        time.sleep(1)
+        if filled:
+            fill(room)
+        to_end()
+        write("\nThe lantern stayed on")
+        time.sleep(4)
+        look(name+"-typed")
+        told = said()
+        drafts = [(f.name, f.stat().st_size, f.stat().st_blocks) for f in (room/"simplemd-blood/drafts").glob("*.smd")]
+        kill()
+        for f in room.glob("fill*"):
+            f.unlink()
+        started(path, XDG_CONFIG_HOME=room)
+        time.sleep(6)
+        look(name+"-again")
+        seen = windows()
+        texts = every_window()
+        back = any("The lantern stayed on" in t for t in texts)
+        note(f"{name}: the words come back after a crash, or the app warned", told or back, told=told, back=back, drafts=drafts, windows=seen, texts=texts)
+        kill()
+        empty(room)
+    path = put("Many words.md", "# Full\n\nA quiet line.\n")
+    started(path, XDG_CONFIG_HOME=room)
+    see("quiet line", 20)
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    fill(room)
+    to_end()
+    clipboard("\n"+"Many more words went into this note today.\n"*3000)
+    keys("cmd", "v")
+    time.sleep(4)
+    shown = words(look("Many-words"))
+    note("the app says that it can't keep a recovery copy", "recoveryfailed" in squeeze(shown), shown=shown[-120:], free=shutil.disk_usage(room).free)
+    keys("cmd", "s")
+    time.sleep(2)
+    look("Many-words-saved")
+    note("saving still works", path.read_text(encoding="utf-8").count("Many more words") == 3000)
+    kill()
+    run(*(["hdiutil", "detach", "-force", room] if mac else ["sudo", "umount", room]), check=False)
+
+
+def again(*args):
+    """The system needs a moment after a kill before it starts the app again."""
+    for _ in range(6):
+        try:
+            return run("open", "-a", APP, *args)
+        except RuntimeError as error:
+            print("open again:", str(error)[:120])
+            time.sleep(1.5)
+    raise RuntimeError("the app doesn't start")
+
+
+def shown_first(listed):
+    return [x.strip() for x in listed.split("|")[0].split(";") if x.strip().startswith("shown")][0].split('"')[1]
+
+
+def keyboard(listed):
+    return listed.split('AXFocusedWindow "')[1].split('"')[0]
+
+
+def left_over(turn):
+    """A note whose unsaved words come back at the next start."""
+    left = put(f"Left {turn}.md", "# Left\n\nA quiet line.\n")
+    again(left)
+    see("quiet line", 15)
+    keys("cmd", "alt", "3")
+    time.sleep(.6)
+    write("Unsaved words")
+    time.sleep(1.2)
+    kill()
+    return left
+
+
+def fronts():
+    """After a crash a note gets opened, not the app. Two windows come: which one is in front, and which one has the keyboard?"""
+    if not mac:
+        return
+    config("autosave = false\n")
+    good = []
+    for turn in range(14):
+        left = left_over(turn)
+        tour = put(f"Opened {turn}.md", "# Opened\n\nNorth Pier\n")
+        again(tour)
+        time.sleep(4)
+        listed = windows()
+        same = shown_first(listed) == keyboard(listed)
+        good.append(same)
+        if not same:
+            look(f"behind-{turn}")
+        keys("cmd", "alt", "3")
+        time.sleep(.6)
+        write("zqk")
+        time.sleep(.8)
+        after = windows()
+        name = [x.split('"')[1] for x in listed.split(";") if '"Left' in x]
+        raised = run(os.environ["HAND"], "raise", name[0]) if name else "no window"
+        time.sleep(1)
+        text = whole()
+        keys("cmd", "s")
+        note(f"try {turn}: the unsaved words are in their window", "Unsaved words" in text, same=same, raised=raised, listed=listed, after_typing=after, text=text[:80])
+        kill()
+        shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+    note("the front window has the keyboard after a crash and opening a note", all(good), good=sum(good), of=len(good))
+    config("")
+
+
+def settings_front():
+    """Settings has to open in front of the notes."""
+    if not mac:
+        return
+    config("autosave = false\n")
+    tally = {}
+    for turn in range(7):
+        for kind in ("one window", "two windows", "a note that came back"):
+            tour = put(f"Opened {turn}.md", "# Opened\n\nNorth Pier\n")
+            if kind == "a note that came back":
+                left_over(turn)
+            again(tour)
+            time.sleep(3)
+            if kind == "two windows":
+                keys("cmd", "shift", "p")
+                time.sleep(.6)
+                write("New Window")
+                time.sleep(.5)
+                keys("Return")
+                time.sleep(1.5)
+            before_it = windows()
+            keys("cmd", ",")
+            time.sleep(2)
+            listed = windows()
+            good = shown_first(listed) == "Settings"
+            tally.setdefault(kind, []).append(good)
+            if not good:
+                look(f"settings-behind-{turn}")
+                keys("cmd", ",")
+                time.sleep(1.5)
+                note(f"Settings opened behind with {kind}, and the same keys again bring it forward", shown_first(windows()) == "Settings", turn=turn, before=before_it, windows=listed)
+            kill()
+            shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+    for kind, tries in tally.items():
+        note(f"Settings opens in front with {kind}", all(tries), good=sum(tries), of=len(tries))
+    config("")
+
+
+def last_time():
+    """Two notes were open last time. The app gets closed or dies, and then somebody opens one of them, another note or just the app."""
+    if not mac:
+        return
+    style, end = [("tab", "quit"), ("tab", "kill"), ("window", "quit"), ("window", "kill")][int(os.environ["TURN"])-1]
+    config(f"open-in = {style}\n")
+    good = []
+    for turn in range(3):
+        for target in ("first", "second", "another", "nothing"):
+            kill()
+            notes = {n: put(f"{n} {turn}.md", f"# The {n} note\n\nNorth Pier\n") for n in ("first", "second", "another")}
+            again(notes["first"])
+            time.sleep(2.5)
+            again(notes["second"])
+            time.sleep(2.5)
+            leave() if end == "quit" else kill()
+            time.sleep(1)
+            again(*([] if target == "nothing" else [notes[target]]))
+            time.sleep(4)
+            listed = windows()
+            look(f"{turn}-{target}")
+            keys("cmd", "alt", "3")
+            time.sleep(1)
+            write("Lantern ")
+            time.sleep(1)
+            typed = "lantern" in squeeze(words(look(f"{turn}-{target}-typed")))
+            keys("cmd", ",")
+            time.sleep(2)
+            after = windows()
+            # After a kill the list of open notes is an older one, so only the note asked for is certain.
+            wanted = {"first": "The first note", "second": "The second note", "another": "The another note"}.get(target) or ("The second note" if end == "quit" else shown_first(listed))
+            ok = typed and shown_first(listed) == wanted == keyboard(listed) and shown_first(after) == "Settings"
+            good.append(ok)
+            note(f"{style}, {end}, then {target} ({turn}): the right note is in front with the keyboard, and Settings opens", ok, typed=typed, listed=listed, after=after)
+            kill()
+            shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+    note(f"{style}, {end}: every try", all(good), good=sum(good), of=len(good))
+    config("")
+
+
+def last_wait():
+    """How long it takes until the windows of last time are on the screen, without a key or a click."""
+    if not mac:
+        return
+    target = ["last", "nothing", "first", "another"][int(os.environ["TURN"])-1]
+    config("open-in = window\n")
+    for count_of in (1, 2, 3, 5, 3, 3):
+        for probe in (False, True):
+            kill()
+            (SETTINGS/"tabs").unlink(missing_ok=True)
+            shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+            notes = [put(f"Page {i}.md", f"# Page {i}\n\nNorth Pier\n") for i in range(count_of+1)]
+            for path in notes[:count_of]:
+                again(path)
+                time.sleep(2)
+            opened = [x.split('"')[1] for x in windows().split("|")[0].split(";") if x.strip().startswith("shown")]
+            leave()
+            time.sleep(1.5)
+            kept = (SETTINGS/"tabs").read_text() if (SETTINGS/"tabs").exists() else ""
+            begun = time.monotonic()
+            again(*{"last": [notes[count_of-1]], "nothing": [], "first": [notes[0]], "another": [notes[count_of]]}[target])
+            if probe:
+                pid = run("pgrep", "-x", "simplemd-blood", check=False).split()
+                if pid:
+                    run("sudo", "sample", pid[0], "3", "10", "-file", OUT/f"busy-{target}-{count_of}-{count}.txt", check=False)
+            seen, rounds = {}, 0
+            while time.monotonic()-begun < 14:
+                listed = windows()
+                rounds += 1
+                for x in listed.split("|")[0].split(";"):
+                    if x.strip().startswith("shown"):
+                        seen.setdefault(x.split('"')[1], round(time.monotonic()-begun, 2))
+                time.sleep(.15)
+            look(f"{target}-{count_of}")
+            note(f"{count_of} notes open last time, then {target}: all windows show by themselves within two seconds",
+                 None if probe else len(seen) >= count_of and max(seen.values()) < 2, probe=probe, seen=seen, rounds=rounds, opened=opened, kept=kept.count("\n"))
+    kill()
+    config("")
+
+
+def last_watch():
+    """What the app does while the windows of last time come back. A test copy of the app, signed again so that it loads the watcher."""
+    if not mac:
+        return
+    run("codesign", "--force", "--deep", "--sign", "-", "/Applications/SimpleMD.app")
+    target = ["last", "nothing", "first", "another"][int(os.environ["TURN"])-1]
+    config("open-in = window\n")
+    for count_of in (1, 2, 3, 2, 3):
+        kill()
+        (SETTINGS/"tabs").unlink(missing_ok=True)
+        shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+        notes = [put(f"Page {i}.md", f"# Page {i}\n\nNorth Pier\n") for i in range(count_of+1)]
+        for path in notes[:count_of]:
+            again(path)
+            time.sleep(2)
+        leave()
+        time.sleep(1.5)
+        again("--env", "GITHUB_ACTIONS_WATCH="+str(OUT/f"watch-{target}-{count_of}-{count}"), "--env", "DYLD_INSERT_LIBRARIES="+os.environ["WATCH"],
+              *{"last": [notes[count_of-1]], "nothing": [], "first": [notes[0]], "another": [notes[count_of]]}[target])
+        time.sleep(8)
+        look(f"{target}-{count_of}")
+    kill()
+    note("the watcher wrote something down", any(OUT.glob("watch-*.txt")))
+    config("")
+
+
+def no_keys():
+    """After the app was killed, Settings opened behind the notes: it had the keyboard and nobody could see it. When does that happen?"""
+    if not mac:
+        return
+    end, settings, pause = [("quit", True, .5), ("quit", False, .5), ("kill", True, 6), ("kill", False, .5)][int(os.environ["TURN"])-1]
+    way = f"{end}, Settings {'open' if settings else 'closed'}, {pause} s later"
+    good = []
+    for i in range(9):
+        start(NOTES/"Tour.md")
+        see("North Pier", 20)
+        if i:
+            keys("cmd", ",")
+            time.sleep(2.5)
+            after = windows()
+            good.append(shown_first(after) == "Settings")
+            if not good[-1]:
+                look(f"behind-{i}")
+            note(f"{way}, try {i}: Settings opens in front", good[-1], after=after)
+            if not settings:
+                keys("cmd", "w")
+                time.sleep(1)
+        elif settings:
+            keys("cmd", ",")
+            time.sleep(2)
+        if end == "quit":
+            keys("cmd", "q")
+            for _ in range(40):
+                if not alive():
+                    break
+                time.sleep(.2)
+        else:
+            kill()
+        time.sleep(pause)
+    note(f"{way}: every try", all(good), good=sum(good), of=len(good))
+    kill()
+
+
+def settings_remove():
+    """Installed apps, Uninstall: Windows runs the line the installer registered."""
+    if not win:
+        return
+    import winreg
+    kept = fingerprint(NOTES)
+    found = {}
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall") as top:
+        for i in range(winreg.QueryInfoKey(top)[0]):
+            with winreg.OpenKey(top, winreg.EnumKey(top, i)) as key:
+                try:
+                    found[winreg.QueryValueEx(key, "DisplayVersion")[0]] = [winreg.QueryValueEx(key, n)[0] for n in ("DisplayName", "UninstallString")]
+                except OSError:
+                    pass
+    note("SimpleMD 0.6.0 is in the list of installed apps", found.get("0.6.0", [""])[0] == "SimpleMD", found=found)
+    sp.Popen(found["0.6.0"][1])
+    place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
+    for i in range(6):
+        time.sleep(3)
+        look(f"uninstall-{i}")
+        if not (place/"SimpleMD Blood.exe").exists() and i:
+            break
+        keys("Return")
+    note("uninstalling removes the app", not (place/"SimpleMD Blood.exe").exists())
+    note("the notes and settings stay", fingerprint(NOTES) == kept and SETTINGS.exists())
+
+
 CASES = [("install", install), ("first", first), ("typing", typing), ("writing", writing), ("mdx", mdx), ("export", export), ("paper", paper),
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
-         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced)]
+         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced),
+         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("fronts", fronts), ("settings-front", settings_front), ("last-time", last_time), ("last-wait", last_wait), ("no-keys", no_keys), ("last-watch", last_watch), ("button", button),
+         ("settings-remove", settings_remove)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
-             dialogs="install dialogs", replace="install replaced")
+             dialogs="install dialogs", replace="install replaced",
+             rest="install picked full button settings-remove",
+             fronts="install first fronts", settings="install first settings-front", last="install first last-time last-wait", watch="install first last-watch", nokeys="install picked no-keys")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue

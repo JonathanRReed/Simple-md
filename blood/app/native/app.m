@@ -177,8 +177,23 @@ static void installCommandDialog(void);
 #include "services.inc"
 #include "app_menus.inc"
 
+// When macOS starts the app to open a file, it holds back every window that shows before the start is over, for about
+// five seconds. Ordering those windows once more afterwards puts them on the screen at once. Until then AppKit doesn't
+// know which one is in front, so they go in the order they were opened, and the one with the keyboard goes last.
+static BOOL started, startedWithFile;
+static void finished(void) {
+    started = YES;
+    if (!startedWithFile) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSArray<NSSortDescriptor *> *opened = @[[NSSortDescriptor sortDescriptorWithKey:@"windowNumber" ascending:YES]];
+        for (NSWindow *w in [NSApp.windows sortedArrayUsingDescriptors:opened]) if (w.visible && w.canBecomeMainWindow) [w orderFront:nil];
+        [NSApp.keyWindow orderFront:nil];
+    });
+}
+
 static void open_urls(id me, SEL what, NSApplication *app, NSArray<NSURL *> *urls) {
     (void)me; (void)what; (void)app;
+    if (!started) startedWithFile = YES;
     for (NSURL *u in urls) {
         if (u.isFileURL) add(2,0,0,u.path);
         else if ([u.scheme.lowercaseString isEqual:@"simplemd-blood"]) add(27,0,0,u.absoluteString);
@@ -299,6 +314,8 @@ void sm_start(uint32_t testing) {
                 object:nil queue:nil usingBlock:^(NSNotification *note) { (void)note; add(26,0,0,nil); }];
         }
         listenForWindows();
+        if (!privateFind) [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification
+            object:nil queue:nil usingBlock:^(NSNotification *note) { (void)note; finished(); }];
         Class c = objc_getClass("UiAppDelegate");
         class_replaceMethod(c,@selector(applicationDockMenu:),(IMP)dockForApp,"@@:@");
         class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
