@@ -10,13 +10,13 @@ SimpleMD Blood is a Markdown editor for [Mac](#mac), [Windows](#windows) and [Li
 
 On the [releases page](https://github.com/JonathanRReed/Simple-md/releases), look for files that start with `SimpleMD-Blood`. Download the `.dmg` for Mac, the installer ending in `Setup.exe` for Windows or the `.deb` for Ubuntu.
 
-You can keep SimpleMD installed. The two apps have separate settings and commands. Installing SimpleMD Blood leaves your default editor alone. On a Mac where you've never opened an app for Markdown files, macOS may pick this one after you open it for the first time.
+You can keep SimpleMD installed. The two apps have separate settings and commands. If you've picked an app for your Markdown files, they keep opening there. If you never have, your computer may start opening them with this one.
 
-Apple hasn't notarized the Mac app and the Windows downloads are unsigned. Your system may block them. If it does, wait for a signed build.
+The Mac app is signed and Apple has checked it. The Windows installer is unsigned, so Windows shows a warning the first time. If you got the file from the releases page, choose More info and then Run anyway.
 
 ## Mac
 
-You'll need an Apple silicon Mac with macOS 15 or later. Open `SimpleMD-Blood-macOS-arm64.dmg` and drag SimpleMD Blood to Applications. If you downloaded `SimpleMD-Blood-macOS-arm64.zip`, unzip it and move the app there. Open it in Applications and press Command+O to choose a note.
+You'll need an Apple silicon Mac with macOS 15 or later. Open `SimpleMD-Blood-macOS-arm64.dmg` and drag SimpleMD Blood to Applications. Open it in Applications and press Command+O to choose a note.
 
 To use it for all Markdown files, select a note in Finder, press Command+I, choose SimpleMD Blood under Open with and click Change All.
 
@@ -39,8 +39,6 @@ To make it your default, open Settings in SimpleMD Blood and choose the default 
 
 Quit the app and run the next installer to update. To remove it, choose SimpleMD Blood in Windows Settings under Apps, then Installed apps, then Uninstall.
 
-You can also extract `SimpleMD-Blood-Windows-x64.zip` and open `SimpleMD Blood.exe` directly. It skips the Start menu and the terminal command. Replace or delete the extracted folder when you're finished with that version. Keep your own notes outside it.
-
 ## Linux
 
 On Ubuntu 24.04 for x86-64, open a terminal in the download folder and run
@@ -53,16 +51,6 @@ simplemd-blood "My note.md"
 You can also open SimpleMD Blood from the applications menu and press Ctrl+O. To make it the default for Markdown, use the default app option in General settings.
 
 Quit the app and repeat the install command with the new package to update. To remove it, run `sudo apt remove simplemd-blood`.
-
-For a per-user install, check the [Linux libraries](linux/APP.md) first. Then run
-
-```sh
-tar xzf SimpleMD-Blood-Linux-x64.tar.gz
-./simplemd-blood/install
-~/.local/bin/simplemd-blood "My note.md"
-```
-
-To remove that copy, run `~/.local/lib/simplemd-blood/uninstall`. Run it before installing the next archive too.
 
 ## What stays on your computer
 
@@ -92,4 +80,4 @@ An encrypted note on Windows stays encrypted in the app's own recovery copies. P
 
 ## What's missing
 
-These builds don't check for updates. You need to download each new version yourself. The Mac package leaves out Finder previews. See [platform differences](PLATFORMS.md) and the [feature list](FEATURES.md) for the other gaps.
+The app doesn't update itself. Get the Latest Version in the Help menu brings you to the downloads. The Mac package leaves out Finder previews. See [platform differences](PLATFORMS.md) and the [feature list](FEATURES.md) for the other gaps.

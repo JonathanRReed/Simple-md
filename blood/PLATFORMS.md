@@ -6,8 +6,8 @@ MDX, the editor, commands, tabs, split panes, page breaks, saving,
 private recovery journals, file watching, word-level change tracking,
 and hardened read-only Git HEAD comparison.
 
-See [installation and removal](README.md) for the Mac disk image and ZIP,
-the Windows installer and portable ZIP, and the Ubuntu package and tar archive.
+See [installation and removal](README.md) for the Mac disk image, the Windows
+installer and the Ubuntu package.
 You can choose Launch at Login,
 Autosave, and the default app in Settings. The editor opens at 860 by
 700 points unless the profile has a saved size. Try two notes called
@@ -33,7 +33,7 @@ stay distinct in a narrow window.
 | Go to Line dialog (`sm_edit_prompt`) | Yes | Yes (GTK dialog) | Yes (Ctrl+G, Enter or Escape) |
 | Share menu (`sm_share`) | Yes (AppKit Share Sheet) | Yes (`xdg-desktop-portal` Email) | Saved local files on systems with the Windows Share sheet. The live sheet still needs a Windows check. |
 | System Dictionary lookup (`sm_look_up`) | Yes (AppKit Look Up) | Unavailable (macOS-only service) | Unavailable (macOS-only service) |
-| Finder Quick Look preview & thumbnail, macOS Dock / status menu | Yes | GTK status icon. No Finder or Dock. | Optional notification icon and menu. No Finder or Dock. |
+| Dock and status menu, Finder previews | Dock and status menu. The release has no Finder previews yet. | GTK status icon. No Finder or Dock. | Optional notification icon and menu. No Finder or Dock. |
 | Native focus ring on note | Thin, keyboard-only (Tab / keyboard Read) | Thin, keyboard-only (Tab / keyboard Read) | Thin, keyboard-only (Tab / keyboard Read) |
 
 ## Mac

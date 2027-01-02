@@ -49,7 +49,7 @@ Download size is the number of bytes in the official disk image for Apple silico
 
 We run app copies one at a time. Each view keeps a data folder per note from warm-up onward, so it can reuse what it saved. Before each start we write the same [note](lib.py) and leave the Mac's file cache alone.
 
-Opening and memory come first, against VS Code, Zettlr, Obsidian and MarkEdit in one set and MacDown in another. Next, for the film alone, both versions of SimpleMD open a separate 5,000,000-byte diary headed "Today" in reading view.
+Opening and memory come first, against VS Code, Zettlr, Obsidian and MarkEdit in one set and MacDown in another. Next, both versions of SimpleMD open a separate 5,000,000-byte diary headed "Today" in reading view.
 
 Each set has one warm-up and then the counted rounds. We planned ten for each. A time set beforehand could end a set early, and then only its whole rounds count, the same number for every app. VS Code, Obsidian, Zettlr, MarkEdit and the diary have ten. MacDown 3000 has seven. After warm-up we [save the order](local.py) for each note and measurement. Each view that passed takes each position equally often, as far as the number of rounds allows. With seven views, for example, each goes first once or twice. The log shows the actual counts if a view drops out.
 
