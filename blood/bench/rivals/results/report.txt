@@ -1,0 +1,179 @@
+open-1
+Verdict	Our view	App	Note	Measure	Compared with on each Mac	Per Mac	Reason
+no result	ours	markedit	all	download_bytes	markedit	no result	
+no result	ours	obsidian	all	download_bytes	obsidian	no result	
+no result	ours	vscode	five	memory_mb	vscode	no result	vscode tool round 0 incomplete process list
+no result	ours	vscode	all	download_bytes	vscode	no result	
+no result	ours	release	small	word_ms	release	no result	release shares its settings with the installed app
+no result	ours	release	small	memory_mb	release	no result	release shares its settings with the installed app
+no result	ours	release	five	word_ms	release	no result	release shares its settings with the installed app
+no result	ours	release	five	memory_mb	release	no result	release shares its settings with the installed app
+no result	ours	release	all	download_bytes	release	no result	
+no result	ours	zettlr	all	download_bytes	zettlr	no result	
+no result	ours	marktext	small	word_ms	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours	marktext	small	memory_mb	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours	marktext	five	word_ms	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours	marktext	five	memory_mb	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours	marktext	all	download_bytes	marktext	no result	
+no result	ours	marktext	all	installed_bytes	marktext	no result	
+no result	ours-source	vscode	five	memory_mb	vscode	no result	vscode tool round 0 incomplete process list
+no result	ours-source	release	small	word_ms	release	no result	release shares its settings with the installed app
+no result	ours-source	release	small	memory_mb	release	no result	release shares its settings with the installed app
+no result	ours-source	release	five	word_ms	release	no result	release shares its settings with the installed app
+no result	ours-source	release	five	memory_mb	release	no result	release shares its settings with the installed app
+no result	ours-source	marktext	small	word_ms	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours-source	marktext	small	memory_mb	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours-source	marktext	five	word_ms	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours-source	marktext	five	memory_mb	marktext	no result	marktext unsigned Mac build (publisher release notes)
+win	ours	markedit	small	word_ms	markedit	win	
+win	ours	markedit	small	memory_mb	markedit	win	
+win	ours	markedit	five	word_ms	markedit	win	
+win	ours	markedit	five	memory_mb	markedit	win	
+win	ours	markedit	all	installed_bytes	markedit	win	
+win	ours	obsidian	small	word_ms	obsidian	win	
+win	ours	obsidian	small	memory_mb	obsidian	win	
+win	ours	obsidian	five	word_ms	obsidian	win	
+win	ours	obsidian	five	memory_mb	obsidian	win	
+win	ours	obsidian	all	installed_bytes	obsidian	win	
+win	ours	vscode	small	word_ms	vscode-source	win	
+win	ours	vscode	small	memory_mb	vscode	win	
+win	ours	vscode	five	word_ms	vscode-source	win	
+win	ours	vscode	all	installed_bytes	vscode	win	
+win	ours	release	all	installed_bytes	release	win	
+win	ours	zettlr	small	word_ms	zettlr	win	
+win	ours	zettlr	small	memory_mb	zettlr	win	
+win	ours	zettlr	five	word_ms	zettlr	win	
+win	ours	zettlr	five	memory_mb	zettlr	win	
+win	ours	zettlr	all	installed_bytes	zettlr	win	
+win	ours-source	markedit	small	word_ms	markedit	win	
+win	ours-source	markedit	small	memory_mb	markedit	win	
+win	ours-source	markedit	five	word_ms	markedit	win	
+win	ours-source	markedit	five	memory_mb	markedit	win	
+win	ours-source	obsidian	small	word_ms	obsidian	win	
+win	ours-source	obsidian	small	memory_mb	obsidian	win	
+win	ours-source	obsidian	five	word_ms	obsidian	win	
+win	ours-source	obsidian	five	memory_mb	obsidian	win	
+win	ours-source	vscode	small	word_ms	vscode-source	win	
+win	ours-source	vscode	small	memory_mb	vscode	win	
+win	ours-source	vscode	five	word_ms	vscode-source	win	
+win	ours-source	zettlr	small	word_ms	zettlr	win	
+win	ours-source	zettlr	small	memory_mb	zettlr	win	
+win	ours-source	zettlr	five	word_ms	zettlr	win	
+win	ours-source	zettlr	five	memory_mb	zettlr	win	
+Both notes, reading view, used profile	word_ms	markedit, obsidian, vscode, zettlr
+Both notes, reading view, used profile	memory_mb	markedit, obsidian, zettlr
+
+Mac	App	Last absent to first picture median ms	Largest ms	Onscreen to first picture median ms	Largest ms
+1	ours	80.69	106.95	75.66	92.39
+1	markedit	132.39	240.28	129.66	238.49
+1	obsidian	84.00	115.93	77.39	93.40
+1	vscode	264.74	301.11	263.14	292.87
+1	zettlr	152.09	297.36	150.40	295.69
+1	vscode-source	159.99	284.86	155.18	283.12
+1	ours-source	76.87	107.78	74.86	89.40
+
+Median [minimum, maximum], excluding warm-up
+App	Version	Note	Download B	Installed B	Opening ms	Memory MiB	Distance in source lines	Still share	Longest stop ms	Heading copies	Earliest ms	Latest ms	Last absent to first picture ms	Onscreen to first picture ms	Load before launch	Memory at 3 s MiB	Memory read ms	Empty share	Memory status	Excluded
+SimpleMD Blood	0.1.0	small	-	5812306	369.125 [338.462, 394.336]	51.5096 [51.1112, 54.9862]	-	-	-	1	290.216 [261.472, 315.804]	369.125 [338.462, 394.336]	78.6623 [66.9497, 106.18]	75.6557 [65.4712, 78.3886]	5.33228 [3.51367, 9.01953]	51.6659 [51.2831, 53.6425]	5460.01 [5406.85, 5641.99]	-	settled	
+MarkEdit	1.38.0	small	3557180	6488403	904.765 [833.31, 2453.56]	317.827 [312.71, 322.085]	-	-	-	1	756.447 [716.796, 2317.93]	904.765 [833.31, 2453.56]	138.561 [116.514, 240.281]	137.127 [114.673, 238.487]	4.44849 [3.0918, 13.3062]	320.702 [319.944, 322.85]	8344.47 [5950.64, 21116.7]	-	settled	
+Obsidian	1.16.2	small	234372692	528400304	778.761 [742.309, 807.506]	234.209 [230.427, 235.818]	-	-	-	1	769.82 [733.696, 793.343]	778.761 [742.309, 807.506]	83.7819 [78.1636, 99.195]	76.9606 [74.87, 84.9898]	5.38159 [2.93311, 23.0239]	234.24 [230.412, 235.865]	5646.33 [5604.67, 5681.12]	-	settled	
+Visual Studio Code	1.151.1	small	356520939	975630663	1804.38 [1424.14, 2002.13]	1105.83 [1089.53, 1123.69]	-	-	-	1	1787.87 [1407.76, 1984.66]	1804.38 [1424.14, 2002.13]	216.301 [152.735, 301.11]	214.762 [150.85, 292.869]	4.90796 [3.43311, 10.9189]	1264.4 [1246.26, 1275.55]	6233.87 [6181.24, 6776.35]	-	settled	
+SimpleMD	0.5.0	small	125069259	286139289	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	shares its settings with the installed app
+Zettlr	4.11.1	small	202828673	578676586	1592.69 [1514.92, 1650.07]	431.383 [405.258, 471.883]	-	-	-	1	1555.07 [1306.23, 1624.54]	1592.69 [1514.92, 1650.07]	155.871 [141.922, 296.688]	151.282 [140.032, 295.001]	6.55933 [3.27295, 12.8804]	706.555 [704.289, 709.008]	7600.24 [6191.69, 13289.3]	-	settled	
+MarkText	-	small	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	unsigned Mac build (publisher release notes)
+Zed	-	small	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	terms treat performance figures as confidential
+Visual Studio Code (source)	1.151.1	small	356520939	975630663	1254.54 [916.629, 1339.16]	1232.06 [1174.53, 1301.34]	-	-	-	1	1218.06 [899.356, 1324.26]	1254.54 [916.629, 1339.16]	156.139 [146.276, 270.246]	153.515 [144.568, 263.589]	7.18237 [3.33203, 17.6255]	1436.84 [1236.05, 1490.33]	6257.56 [6192, 6850.35]	-	settled	
+SimpleMD Blood (source)	0.1.0	small	-	5812306	385.949 [356.62, 396.264]	61.7363 [61.3456, 62.1113]	-	-	-	1	298.791 [272.041, 319.056]	385.949 [356.62, 396.264]	79.0816 [71.919, 106.53]	72.4155 [68.2181, 89.3974]	5.11743 [3.79932, 9.28613]	62.041 [61.6894, 62.3925]	5479.88 [5453.13, 5527.32]	-	settled	
+SimpleMD Blood	0.1.0	five	-	5812306	386.398 [362.47, 401.476]	76.8769 [76.58, 77.3301]	-	-	-	1	292.413 [275.655, 331.088]	386.398 [362.47, 401.476]	84.0568 [70.3885, 106.945]	75.6269 [69.2899, 92.3889]	5.14355 [3.19434, 9.61133]	77.1504 [76.8144, 77.8301]	5525.64 [5471.28, 5546.63]	-	settled	
+MarkEdit	1.38.0	five	3557180	6488403	1018.17 [973.74, 1358.75]	361.515 [354.382, 369.038]	-	-	-	1	906.169 [836.912, 1234.1]	1018.17 [973.74, 1358.75]	121.797 [99.6163, 136.828]	117.634 [93.5246, 134.935]	4.93823 [3.20752, 10.7876]	363.202 [360.725, 365.21]	7203.32 [6045.97, 14814]	-	settled	
+Obsidian	1.16.2	five	234372692	528400304	1129.01 [1041.23, 1162.38]	1172.14 [1139.88, 1217.01]	-	-	-	1	1112.16 [1024.63, 1149.72]	1129.01 [1041.23, 1162.38]	84.0031 [76.2327, 115.926]	78.1799 [74.8238, 93.3992]	5.81152 [2.93115, 14.2998]	987.123 [917.787, 1041.87]	9425.82 [8892.84, 9502.74]	-	settled	
+Visual Studio Code	1.151.1	five	356520939	975630663	3088.94 [2742.51, 3207.21]	-	-	-	-	1	3076.95 [2732.69, 3196.8]	3088.94 [2742.51, 3207.21]	268.868 [132.845, 293.118]	267.116 [125.829, 291.436]	5.56641 [3.00732, 10.7017]	-	-	-	- (unverified)	memory tool round 0 incomplete process list
+SimpleMD	0.5.0	five	125069259	286139289	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	shares its settings with the installed app
+Zettlr	4.11.1	five	202828673	578676586	4830.43 [4703.38, 5398.35]	1498.83 [1475.88, 1510.71]	-	-	-	1	4817.22 [4685.53, 5388.42]	4830.43 [4703.38, 5398.35]	152.085 [144.03, 297.357]	150.403 [141.53, 295.691]	5.65234 [3.07812, 17.4443]	1145.54 [1073.21, 1257.59]	16453.3 [15741.6, 20466.5]	-	settled	
+MarkText	-	five	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	unsigned Mac build (publisher release notes)
+Zed	-	five	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	terms treat performance figures as confidential
+Visual Studio Code (source)	1.151.1	five	356520939	975630663	1233.64 [911.405, 1366.67]	2961.81 [2932.77, 3233.94]	-	-	-	1	1219.19 [893.625, 1349.28]	1233.64 [911.405, 1366.67]	266.654 [151.505, 284.858]	264.933 [149.646, 283.121]	6.24023 [3.54785, 14.6416]	2876.4 [2648.83, 2950.33]	9651.74 [9421.25, 9769.87]	-	settled	
+SimpleMD Blood (source)	0.1.0	five	-	5812306	403.186 [369.989, 415.784]	123.518 [122.158, 124.846]	-	-	-	1	324.424 [294.553, 339.94]	403.186 [369.989, 415.784]	76.6073 [75.4363, 107.781]	75.0451 [71.3631, 78.2438]	5.44019 [3.2832, 12.229]	123.752 [122.486, 125.002]	5532.07 [5499.89, 5578.15]	-	settled	
+Failed attempt 1	MarkEdit	round 0	small	word	picture memory limit
+Failed attempt 1	Visual Studio Code	round 0	five	memory	incomplete process list
+Failed attempt 2	Visual Studio Code	round 0	five	memory	incomplete process list
+Failed attempt 3	Visual Studio Code	round 0	five	memory	incomplete process list
+Failed attempt 1	Visual Studio Code (source)	round 2	small	memory	incomplete process list
+Failed attempt 1	Visual Studio Code (source)	round 4	five	memory	incomplete process list
+Failed attempt 1	Obsidian	round 4	five	memory	incomplete process list
+Failed attempt 1	Visual Studio Code	round 7	small	memory	incomplete process list
+Failed attempt 1	Zettlr	round 7	five	memory	incomplete process list
+Failed attempt 1	Obsidian	round 9	five	memory	incomplete process list
+Failed attempt 1	Visual Studio Code	round 10	small	memory	incomplete process list
+
+open-2
+Verdict	Our view	App	Note	Measure	Compared with on each Mac	Per Mac	Reason
+tie	ours	macdown	small	word_ms	macdown	tie	
+tie	ours-source	macdown	small	word_ms	macdown	tie	
+no result	ours	release	small	word_ms	release	no result	release shares its settings with the installed app
+no result	ours	release	small	memory_mb	release	no result	release shares its settings with the installed app
+no result	ours	release	five	word_ms	release	no result	release shares its settings with the installed app
+no result	ours	release	five	memory_mb	release	no result	release shares its settings with the installed app
+no result	ours	release	all	download_bytes	release	no result	
+no result	ours	marktext	small	word_ms	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours	marktext	small	memory_mb	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours	marktext	five	word_ms	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours	marktext	five	memory_mb	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours	marktext	all	download_bytes	marktext	no result	
+no result	ours	marktext	all	installed_bytes	marktext	no result	
+no result	ours	macdown	five	memory_mb	macdown	no result	macdown tool round 1 incomplete process list
+no result	ours	macdown	all	download_bytes	macdown	no result	
+no result	ours-source	release	small	word_ms	release	no result	release shares its settings with the installed app
+no result	ours-source	release	small	memory_mb	release	no result	release shares its settings with the installed app
+no result	ours-source	release	five	word_ms	release	no result	release shares its settings with the installed app
+no result	ours-source	release	five	memory_mb	release	no result	release shares its settings with the installed app
+no result	ours-source	marktext	small	word_ms	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours-source	marktext	small	memory_mb	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours-source	marktext	five	word_ms	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours-source	marktext	five	memory_mb	marktext	no result	marktext unsigned Mac build (publisher release notes)
+no result	ours-source	macdown	five	memory_mb	macdown	no result	macdown tool round 1 incomplete process list
+win	ours	release	all	installed_bytes	release	win	
+win	ours	macdown	small	memory_mb	macdown	win	
+win	ours	macdown	five	word_ms	macdown	win	
+win	ours	macdown	all	installed_bytes	macdown	win	
+win	ours-source	macdown	small	memory_mb	macdown	win	
+win	ours-source	macdown	five	word_ms	macdown	win	
+Both notes, reading view, used profile	word_ms	none
+Both notes, reading view, used profile	memory_mb	none
+
+Mac	App	Last absent to first picture median ms	Largest ms	Onscreen to first picture median ms	Largest ms
+1	ours	85.32	110.96	76.15	95.75
+1	macdown	133.49	148.85	131.89	147.57
+1	ours-source	81.62	114.54	75.00	86.24
+
+Median [minimum, maximum], excluding warm-up
+App	Version	Note	Download B	Installed B	Opening ms	Memory MiB	Distance in source lines	Still share	Longest stop ms	Heading copies	Earliest ms	Latest ms	Last absent to first picture ms	Onscreen to first picture ms	Load before launch	Memory at 3 s MiB	Memory read ms	Empty share	Memory status	Excluded
+SimpleMD Blood	0.1.0	small	-	5812306	365.27 [352.692, 401.591]	51.2988 [50.7206, 54.9706]	-	-	-	1	277.518 [268.343, 325.755]	365.27 [352.692, 401.591]	84.8082 [75.356, 104.178]	75.5233 [74.1913, 95.748]	4.15845 [3.53467, 8.18359]	51.5175 [51.0956, 55.3769]	5498.18 [5433.78, 5659.09]	-	settled	
+SimpleMD	0.5.0	small	125069259	286139289	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	shares its settings with the installed app
+MarkText	-	small	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	unsigned Mac build (publisher release notes)
+Zed	-	small	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	terms treat performance figures as confidential
+MacDown 3000	3000.0.9	small	9536226	21402939	538.509 [518.71, 586.321]	111.488 [111.207, 114.3]	-	-	-	2	405.388 [383.388, 447.206]	538.509 [518.71, 586.321]	133.747 [131.36, 142.023]	132.159 [126.185, 139.586]	4.00854 [2.99463, 9.40576]	112.082 [111.519, 114.894]	5637.01 [5611.48, 5741.43]	-	settled	
+SimpleMD Blood (source)	0.1.0	small	-	5812306	369.834 [364.423, 404.352]	61.5644 [61.1581, 62.0331]	-	-	-	1	294.591 [281.902, 322.206]	369.834 [364.423, 404.352]	81.9352 [75.2427, 82.5977]	75.5259 [71.668, 80.9502]	4.98047 [3.2085, 7.67041]	61.8144 [61.6269, 62.205]	5478.15 [5456.44, 5579.15]	-	settled	
+SimpleMD Blood	0.1.0	five	-	5812306	380.254 [345.372, 388.845]	77.2051 [76.955, 77.6113]	-	-	-	1	278.539 [273.63, 313.477]	380.254 [345.372, 388.845]	88.6617 [67.7917, 110.964]	76.7801 [66.7189, 94.7291]	3.91089 [3.17236, 7.83154]	77.4863 [77.1269, 77.7832]	5490.39 [5410.67, 5580.34]	-	settled	
+SimpleMD	0.5.0	five	125069259	286139289	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	shares its settings with the installed app
+MarkText	-	five	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	unsigned Mac build (publisher release notes)
+Zed	-	five	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	terms treat performance figures as confidential
+MacDown 3000	3000.0.9	five	9536226	21402939	18782.7 [18617.5, 19023.6]	-	-	-	-	1	18773.1 [18607.9, 19014.7]	18782.7 [18617.5, 19023.6]	132.972 [129.408, 148.854]	131.273 [124.999, 147.565]	5.03271 [2.8999, 11.4077]	-	-	-	- (unverified)	memory tool round 1 incomplete process list
+SimpleMD Blood (source)	0.1.0	five	-	5812306	407.044 [394.001, 423.476]	123.33 [123.127, 124.127]	-	-	-	1	328.504 [292.505, 341.32]	407.044 [394.001, 423.476]	81.3127 [74.9434, 114.539]	74.4806 [73.7962, 86.2363]	4.84351 [3.4209, 10.3608]	123.689 [123.471, 124.455]	5489.58 [5463.27, 5655.23]	-	settled	
+Failed attempt 1	MacDown 3000	round 1	five	memory	incomplete process list
+Failed attempt 2	MacDown 3000	round 1	five	memory	incomplete process list
+Failed attempt 3	MacDown 3000	round 1	five	memory	incomplete process list
+
+diary
+Plant diary for the film (5,000,000 bytes, separate from the scorecard)
+SHA-256 417ea0487d7187ab6714f4033ad406789e99596545b6f4d59f49d12a79ac5712
+10 rounds, median [minimum, maximum]. Time stops when Vision first reads Today.
+SimpleMD 0.5.0 runs as Electron with updates, login items and system recents off.
+App	Version	Readable ms	Memory MiB	Earliest ms	Latest ms	Last absent to first picture ms	Onscreen to first picture ms	Load before launch	Memory at 3 s MiB	Memory read ms	Empty share	Memory status
+SimpleMD	0.5.0	603.04 [502.336, 727.384]	1416.88 [1234.32, 1509.63]	447.745 [378.353, 627.007]	603.04 [502.336, 727.384]	128.265 [114.826, 259.488]	122.125 [108.102, 258.424]	6.20532 [3.47559, 30.9814]	876.967 [846.537, 926.771]	30439.6 [30401.5, 30462.6]	-	not settled in 1,2,3,4,5,6,7,8,9,10
+SimpleMD Blood	0.1.0	375.405 [348.296, 401.149]	91.4941 [90.6894, 92.7051]	287.655 [278.841, 322.683]	375.405 [348.296, 401.149]	81.6454 [67.0315, 98.0897]	75.7551 [65.8373, 82.5228]	5.3999 [3.28174, 10.5879]	91.791 [91.0644, 92.7988]	5491.34 [5453.43, 5576.19]	-	settled
+Failed attempt 1	SimpleMD	round 2	diary	memory	incomplete process list
+Failed attempt 1	SimpleMD	round 5	diary	memory	incomplete process list
+Failed attempt 1	SimpleMD	round 8	diary	memory	incomplete process list
+Failed attempt 1	SimpleMD	round 9	diary	memory	incomplete process list
+Failed attempt 1	SimpleMD	round 10	diary	memory	incomplete process list

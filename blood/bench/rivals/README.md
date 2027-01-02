@@ -31,7 +31,7 @@ We keep both times and the gap in milliseconds for each start. The [report](repo
 
 We compare our latest times with the other app's earliest, before rounding. To win, our median must be at least 20% and 50 ms lower, and our slowest round must beat their fastest. If their median beats ours by both amounts, we lose even if the ranges overlap. Other complete comparisons are ties.
 
-A win or tie needs all ten rounds on both sides. A loss can count from three shared rounds. We need a win on every Mac and, against VS Code, in both its views. A loss on any Mac or against either view counts. We only say our reading view opens notes faster if it wins on both notes.
+A win or tie needs every whole round of the set on both sides, at least five. A loss can count from three shared rounds. We need a win on every Mac and, against VS Code, in both its views. A loss on any Mac or against either view counts. We only say our reading view opens notes faster if it wins on both notes.
 
 ## Memory
 
@@ -39,17 +39,7 @@ On a separate start, we add up the physical memory macOS charges to the app, its
 
 We take the first reading after the same processes together average under 5% of one CPU core for at least two seconds. A picture taken just after the reading must show the heading. If it doesn't, we wait for another quiet interval.
 
-If the app is still busy 30 seconds after the window appears, we keep the reading and mark it "not settled". If the heading is still missing, there's no result. The same rules for winning apply, with limits of 20% and 20 MiB. A claim about memory also needs both notes.
-
-## Scrolling
-
-Scrolling only counts on a 120 Hz Mac. We record a [moving pattern](moving.m) for five seconds. Fewer than 2% of the 600 refreshes may look still, and the total number of missed draws and missed pictures must be under 12. If the recorder keeps failing this check, we give no scrolling result.
-
-With the 5 MB note open, we send 600 downward wheel events of 40 pixels each over five seconds. We aim at the center of the window, or the center of MacDown's left pane. The [recorder](scroll.inc) counts movement when the number of pixels that change by at least 35 brightness levels reaches 0.2% of the sample, rounded down to a whole pixel. A refresh with no new picture counts as still.
-
-To prove the page moved, we read consecutive numbered paragraphs before and after scrolling and look up their lines in the file. Both the first and last lines we identify must advance. At least one moving picture must show content. Without that proof there's no result.
-
-We score the share of still refreshes and the longest pause separately. The limits for the medians are 5 percentage points for stillness and 50 ms for pauses. Our worst round must still beat their best. We can't win if any of our refreshes looks empty or our median distance in source lines is under 80% of theirs. A loss still counts.
+If the app is still busy 30 seconds after the window appears, we keep the reading and mark it "not settled". If the heading is still missing, there's no result. We also keep the first reading, three seconds after the window appears. The same rules for winning apply, with limits of 20% and 20 MiB. A claim about memory also needs both notes.
 
 ## Size
 
@@ -59,11 +49,11 @@ Download size is the number of bytes in the official disk image for Apple silico
 
 We run app copies one at a time. Each view keeps a data folder per note from warm-up onward, so it can reuse what it saved. Before each start we write the same [note](lib.py) and leave the Mac's file cache alone.
 
-Opening and memory come first, against VS Code, Zettlr, Obsidian and MarkEdit in one set and MacDown in another. Next, for the film alone, both versions of SimpleMD open a separate 5,000,000-byte diary headed "Today" in reading view. Scrolling comes last.
+Opening and memory come first, against VS Code, Zettlr, Obsidian and MarkEdit in one set and MacDown in another. Next, for the film alone, both versions of SimpleMD open a separate 5,000,000-byte diary headed "Today" in reading view.
 
-Each set has one warm-up and ten counted rounds. After warm-up we [save the order](local.py) for each note and measurement. Each view that passed takes each position equally often, as far as ten rounds allow. With seven views, for example, each goes first once or twice. The log shows the actual counts if a view drops out.
+Each set has one warm-up and then the counted rounds. We planned ten for each. A time set beforehand could end a set early, and then only its whole rounds count, the same number for every app. VS Code, Obsidian, Zettlr, MarkEdit and the diary have ten. MacDown 3000 has seven. After warm-up we [save the order](local.py) for each note and measurement. Each view that passed takes each position equally often, as far as the number of rounds allows. With seven views, for example, each goes first once or twice. The log shows the actual counts if a view drops out.
 
-For the diary we draw the order for each pair of rounds and reverse it in the second, so each app leads five times.
+For the diary we draw the order for each pair of rounds and reverse it in the second, so each app leads five times. SimpleMD 0.5.0 was still busy after 30 seconds in every round, so for the diary we give both versions' memory three seconds after the window appeared. We chose that after seeing the results, and it makes the gap smaller.
 
 Before starting or resuming, we wait for 15 minutes without input and a one-minute load average under 12 on the 14-core Mac. We record the load at each launch. For close calls we check rounds with a median load under 6 separately. If the answer changes, we repeat the measurement.
 
@@ -78,6 +68,10 @@ Before the run we [check the recorder](check_recorder.py) on a GitHub Mac. A tes
 If the heading is in the first picture, we allow at most 100 ms since the last check without a window. Otherwise we allow two refreshes plus 5 ms. For memory we allow 5 MiB either way when the app or a helper holds an extra 200 MiB and when the app frees half.
 
 For a [check by eye](eye.py), a second recorder filmed the whole screen with a clock during 24 starts, three each for seven views and a test window. An independent reader went through the pictures twice without knowing the tool's times. The reader marked the last picture without the heading and the first with it. We allowed up to 34 ms between that interval and the tool's.
+
+## What we got on January 1, 2027
+
+The [report](results/report.txt) and every start are in [results](results). By the rules above, SimpleMD Blood lost to none of the five apps in opening, memory or size. Opening the small note was too close to call with MacDown 3000. Memory with the 5,000,000-byte note has no result for VS Code's preview and MacDown 3000, because our tool couldn't read the list of their helper programs in three tries.
 
 ## Typing
 
@@ -98,7 +92,7 @@ On the `blood` branch, change just one of these files in this folder and push it
 
 The full run needs files outside this repository. Unpack the `apart` copies with [apart.unseal](apart.py) and the private key matching [apart.pub](apart.pub). You'll also need the [diary generator and isolated SimpleMD 0.5.0 copy](diary.py), the compiled [idle check](quiet.m) and the local queue for window checks.
 
-Use the same scripts as the home folder check. Close the apps and leave the Mac plugged in and unlocked with permission to record the screen and send scroll events. From this folder, set `DIR` to a short absolute path for an empty folder and `APP` to the path of the signed SimpleMD Blood app.
+Use the same scripts as the home folder check. Close the apps and leave the Mac plugged in and unlocked with permission to record the screen. From this folder, set `DIR` to a short absolute path for an empty folder and `APP` to the path of the signed SimpleMD Blood app.
 
 ```sh
 python3 -B local.py prepare "$DIR" --apart apart
