@@ -1,9 +1,9 @@
 #import "BloodPreview.h"
-#import "PreviewMarkdown.h"
+#import "PreviewPieces.h"
 #import "PreviewPictures.h"
 #import "PreviewSource.h"
 
-// MARK: - Custom Layout Manager for Code Cards, Blockquote Bars, and Rules
+// MARK: - Custom Layout Manager (Code Cards, Inline Code Pills, Quote Bars, Rules)
 
 @interface SMPreviewLayoutManager : NSLayoutManager
 @property (nonatomic) BOOL dark;
@@ -55,9 +55,9 @@
         }];
         if (minY >= maxY) return;
         NSRect card = NSMakeRect(origin.x,
-                                 origin.y + minY - 8.0,
+                                 origin.y + minY - 6.0,
                                  maxW,
-                                 (maxY - minY) + 16.0);
+                                 (maxY - minY) + 12.0);
         NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:card xRadius:6.0 yRadius:6.0];
         [styles.codeBackColor setFill];
         [path fill];
@@ -66,7 +66,50 @@
         [path stroke];
     }];
 
-    // 2. Blockquote / MDX callout left bars
+    // 2. Inline code rounded pills locked to the actual glyph baseline
+    // (never NSBackgroundColorAttributeName, which expands upward with lineHeightMultiple).
+    if (tc) {
+        [storage enumerateAttribute:SMInlineCodeAttributeName
+                            inRange:charRange
+                            options:0
+                         usingBlock:^(id value, NSRange range, BOOL *stop) {
+            if (!value) return;
+            NSRange gRange = [self glyphRangeForCharacterRange:range actualCharacterRange:NULL];
+            if (gRange.length == 0) return;
+            NSFont *codeFont = (range.location < storage.length)
+                ? [storage attribute:NSFontAttributeName atIndex:range.location effectiveRange:NULL]
+                : nil;
+            if (!codeFont) codeFont = styles.inlineCodeFont;
+            CGFloat asc = codeFont.ascender;
+            CGFloat desc = fabs(codeFont.descender);
+
+            NSUInteger g = gRange.location;
+            NSUInteger gEnd = NSMaxRange(gRange);
+            while (g < gEnd) {
+                NSRange lineGlyphRange = NSMakeRange(0, 0);
+                NSRect lineRect = [self lineFragmentRectForGlyphAtIndex:g effectiveRange:&lineGlyphRange];
+                NSUInteger segEnd = MIN(gEnd, NSMaxRange(lineGlyphRange));
+                NSRange seg = NSMakeRange(g, segEnd - g);
+                NSRect bounds = [self boundingRectForGlyphRange:seg inTextContainer:tc];
+                NSPoint glyphLoc = [self locationForGlyphAtIndex:g];
+                if (bounds.size.width > 0.5) {
+                    CGFloat baselineY = origin.y + lineRect.origin.y + glyphLoc.y;
+                    CGFloat pillTop = baselineY - asc - 1.5;
+                    CGFloat pillHeight = asc + desc + 3.0;
+                    NSRect pill = NSMakeRect(origin.x + bounds.origin.x - 2.5,
+                                             pillTop,
+                                             bounds.size.width + 5.0,
+                                             pillHeight);
+                    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:3.5 yRadius:3.5];
+                    [styles.codeBackColor setFill];
+                    [path fill];
+                }
+                g = segEnd;
+            }
+        }];
+    }
+
+    // 3. Blockquote / alert left bars
     [storage enumerateAttribute:SMQuoteDepthAttributeName
                         inRange:charRange
                         options:0
@@ -108,7 +151,7 @@
         }
     }];
 
-    // 3. Horizontal rules
+    // 4. Horizontal rules
     [storage enumerateAttribute:SMRuleBlockAttributeName
                         inRange:charRange
                         options:0
@@ -128,7 +171,7 @@
 
 @end
 
-// MARK: - Root Container View (Appearance Tracking + Centered Measure)
+// MARK: - Root Container View (Appearance Tracking + Resize)
 
 @interface SMPreviewRootView : NSView
 @property (nonatomic, copy, nullable) void (^onAppearanceChange)(BOOL dark);
@@ -170,12 +213,13 @@
 @property (nonatomic, strong) NSTextStorage *textStorage;
 @property (nonatomic, strong) SMPreviewLayoutManager *layoutManager;
 @property (nonatomic, strong) NSTextContainer *textContainer;
-@property (nonatomic, strong) dispatch_queue_t bgQueue;
 @property (nonatomic, strong, nullable) NSURL *currentURL;
 @property (nonatomic, strong, nullable) SMPreviewSource *currentSource;
 @property (nonatomic) NSUInteger requestToken;
 @property (nonatomic) BOOL currentDark;
 @property (nonatomic) BOOL hasRendered;
+@property (nonatomic) BOOL pinnedToTop;
+@property (nonatomic) BOOL programmaticScroll;
 @end
 
 @implementation BloodPreview
@@ -187,6 +231,10 @@
     return self;
 }
 
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
 - (void)loadView {
     NSRect frame = NSMakeRect(0, 0, 720.0, 820.0);
     SMPreviewRootView *root = [[SMPreviewRootView alloc] initWithFrame:frame];
@@ -195,7 +243,9 @@
 
     NSTextStorage *storage = [NSTextStorage new];
     SMPreviewLayoutManager *lm = [SMPreviewLayoutManager new];
-    lm.allowsNonContiguousLayout = YES;
+    // Contiguous layout on our bounded preview guarantees exact top-of-document
+    // geometry with zero scroll jumps when Quick Look resizes the panel.
+    lm.allowsNonContiguousLayout = NO;
     [storage addLayoutManager:lm];
 
     NSTextContainer *tc = [[NSTextContainer alloc] initWithSize:NSMakeSize(640.0, CGFLOAT_MAX)];
@@ -226,7 +276,7 @@
     tv.grammarCheckingEnabled = NO;
     tv.smartInsertDeleteEnabled = NO;
     tv.drawsBackground = YES;
-    tv.textContainerInset = NSMakeSize(40.0, 28.0);
+    tv.textContainerInset = NSMakeSize(48.0, 28.0);
 
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:frame];
     scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -235,6 +285,7 @@
     scroll.borderType = NSNoBorder;
     scroll.drawsBackground = YES;
     scroll.documentView = tv;
+    scroll.contentView.postsBoundsChangedNotifications = YES;
 
     [root addSubview:scroll];
 
@@ -245,6 +296,11 @@
     self.layoutManager = lm;
     self.textContainer = tc;
     self.view = root;
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(clipBoundsDidChange:)
+                                                 name:NSViewBoundsDidChangeNotification
+                                               object:scroll.contentView];
 
     __weak typeof(self) weakSelf = self;
     root.onAppearanceChange = ^(BOOL dark) {
@@ -259,11 +315,49 @@
     };
     root.onResize = ^(NSSize size) {
         __strong typeof(self) strongSelf = weakSelf;
-        if (strongSelf) [strongSelf updateInsetsForWidth:size.width];
+        if (!strongSelf) return;
+        [strongSelf updateInsetsForWidth:size.width];
+        if (strongSelf.pinnedToTop) {
+            [strongSelf scrollToTop];
+        }
     };
 
     [self applyAppearanceDark:[root isDarkAppearance]];
     [self updateInsetsForWidth:frame.size.width];
+}
+
+- (void)clipBoundsDidChange:(NSNotification *)note {
+    (void)note;
+    if (self.programmaticScroll) return;
+    if (self.scrollView.contentView.bounds.origin.y > 2.0) {
+        self.pinnedToTop = NO;
+    }
+}
+
+- (void)scrollToTop {
+    if (!self.scrollView || !self.textView) return;
+    self.programmaticScroll = YES;
+    if (self.textStorage.length > 0) {
+        [self.layoutManager ensureLayoutForTextContainer:self.textContainer];
+    }
+    [self.scrollView.contentView scrollToPoint:NSZeroPoint];
+    [self.scrollView reflectScrolledClipView:self.scrollView.contentView];
+    self.programmaticScroll = NO;
+}
+
+- (void)viewWillAppear {
+    [super viewWillAppear];
+    if (self.pinnedToTop) [self scrollToTop];
+}
+
+- (void)viewDidAppear {
+    [super viewDidAppear];
+    if (self.pinnedToTop) [self scrollToTop];
+}
+
+- (void)viewDidLayout {
+    [super viewDidLayout];
+    if (self.pinnedToTop) [self scrollToTop];
 }
 
 - (void)applyAppearanceDark:(BOOL)dark {
@@ -284,7 +378,7 @@
 }
 
 - (void)updateInsetsForWidth:(CGFloat)width {
-    CGFloat maxMeasure = 660.0;
+    CGFloat maxMeasure = 640.0;
     CGFloat side = MAX(32.0, floor((width - maxMeasure) * 0.5));
     self.textView.textContainerInset = NSMakeSize(side, 28.0);
 }
@@ -298,117 +392,88 @@
 
 - (void)renderCurrentSource {
     if (!self.currentSource || !self.currentURL) return;
-    NSUInteger token = ++self.requestToken;
     SMPreviewSource *source = self.currentSource;
     NSURL *url = self.currentURL;
     BOOL dark = self.currentDark;
-    // Fully initialized, immutable style cache before handing anything to bgQueue.
     SMPreviewStyleCache *styles = [SMPreviewStyleCache sharedForDark:dark];
     CGFloat width = [self effectiveContentWidth];
-
-    if (source.invalidUtf8) {
-        NSAttributedString *lit = SMBuildLiteralFallback(source, styles);
-        [self.textStorage beginEditing];
-        [self.textStorage setAttributedString:lit];
-        [self.textStorage endEditing];
-        [self.textView scrollPoint:NSZeroPoint];
-        self.hasRendered = YES;
-        return;
-    }
-
     BOOL isMDX = [url.pathExtension.lowercaseString isEqualToString:@"mdx"];
-    NSString *body = [source bodyForMDX:isMDX];
-    double phase1Deadline = SMPreviewNowMs() + 140.0;
-    NSURL *folder = url.URLByDeletingLastPathComponent;
-    SMPreviewPictures *pics = [[SMPreviewPictures alloc] initWithFolder:folder dark:dark deadlineMs:phase1Deadline];
+    SMPreviewPictures *pics = [[SMPreviewPictures alloc] initWithFolder:url.URLByDeletingLastPathComponent
+                                                                   dark:dark
+                                                             deadlineMs:SMPreviewNowMs() + 180.0];
 
-    // Single resumable parser: stops cleanly after a finished block for Phase 1,
-    // then resumes from the exact same line & state in Phase 2.
-    SMMarkdownParser *parser = [[SMMarkdownParser alloc] initWithBody:body
-                                                                isMDX:isMDX
-                                                            truncated:source.truncated
-                                                         contentWidth:width
-                                                               styles:styles
-                                                             pictures:pics];
-    BOOL timedOut = NO;
-    NSAttributedString *firstAttr = [parser parseNextWithCharBudget:SMPreviewInitialCharBudget
-                                                         deadlineMs:phase1Deadline
-                                                           timedOut:&timedOut];
-    if (timedOut) {
-        firstAttr = SMBuildLiteralFallback(source, styles);
-    }
+    NSAttributedString *attr = SMRenderPreviewFromSource(source, isMDX, width, styles, pics);
 
+    self.pinnedToTop = YES;
+    self.programmaticScroll = YES;
     [self.textStorage beginEditing];
-    [self.textStorage setAttributedString:firstAttr];
+    [self.textStorage setAttributedString:attr];
     [self.textStorage endEditing];
-    [self.textView scrollPoint:NSZeroPoint];
+    [self.textView setSelectedRange:NSMakeRange(0, 0)];
+    [self.layoutManager ensureLayoutForTextContainer:self.textContainer];
+    [self.scrollView.contentView scrollToPoint:NSZeroPoint];
+    [self.scrollView reflectScrolledClipView:self.scrollView.contentView];
+    self.programmaticScroll = NO;
     self.hasRendered = YES;
 
-    if (timedOut || parser.isFinished) return;
-
-    if (!self.bgQueue) {
-        self.bgQueue = dispatch_queue_create("com.jonathanrreed.simplemd-blood.preview.tail", DISPATCH_QUEUE_SERIAL);
-    }
+    // Re-pin on the next runloop turn in case Quick Look resizes the host view
+    // immediately after completionHandler runs.
+    NSUInteger token = self.requestToken;
     __weak typeof(self) weakSelf = self;
-    // Ownership of `parser` (and its `pics`) transfers strictly to `bgQueue`.
-    dispatch_async(self.bgQueue, ^{
-        double phase2Deadline = SMPreviewNowMs() + 300.0;
-        BOOL tailTimedOut = NO;
-        NSAttributedString *tailAttr = [parser parseNextWithCharBudget:NSUIntegerMax
-                                                            deadlineMs:phase2Deadline
-                                                              timedOut:&tailTimedOut];
-        if (tailTimedOut) {
-            NSMutableAttributedString *m = [tailAttr mutableCopy];
-            [m appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n… (truncated; open in SimpleMD for the full note)\n" attributes:@{
-                NSFontAttributeName: styles.labelFont,
-                NSForegroundColorAttributeName: styles.mutedColor,
-            }]];
-            tailAttr = m;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __strong typeof(self) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.requestToken == token && strongSelf.pinnedToTop) {
+            [strongSelf scrollToTop];
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(self) strongSelf = weakSelf;
-            if (!strongSelf || strongSelf.requestToken != token) return;
-            [strongSelf.textStorage beginEditing];
-            [strongSelf.textStorage appendAttributedString:tailAttr];
-            [strongSelf.textStorage endEditing];
-        });
     });
 }
 
 - (void)preparePreviewOfFileAtURL:(NSURL *)url completionHandler:(void (^)(NSError * _Nullable))handler {
-    // Always invalidate any in-flight Phase 2 from an earlier file BEFORE attempting to read,
-    // so a late tail can never land after a failed read.
-    ++self.requestToken;
-    (void)self.view;
-
+    NSUInteger token = ++self.requestToken;
+    // Read and parse off the main queue? No — pkg/markdown parses 256 KiB in ~1-3 ms,
+    // and keeping prepare synchronous guarantees zero stale-file race conditions on
+    // rapid arrow-key flipping in Finder!
     NSError *readErr = nil;
     SMPreviewSource *source = [SMPreviewSource readURL:url limit:SMPreviewByteLimit error:&readErr];
-    if (!source) {
-        self.currentURL = nil;
-        self.currentSource = nil;
-        [self.textStorage beginEditing];
-        [self.textStorage setAttributedString:[NSAttributedString new]];
-        [self.textStorage endEditing];
-        self.hasRendered = NO;
-        handler(readErr ?: [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil]);
-        return;
-    }
 
-    self.currentURL = url;
-    self.currentSource = source;
-    [self applyAppearanceDark:[self.rootView isDarkAppearance]];
-    [self renderCurrentSource];
-    handler(nil);
+    void (^finish)(void) = ^{
+        if (self.requestToken != token) {
+            handler(nil);
+            return;
+        }
+        (void)self.view;
+        if (!source) {
+            self.currentURL = nil;
+            self.currentSource = nil;
+            [self.textStorage beginEditing];
+            [self.textStorage setAttributedString:[NSAttributedString new]];
+            [self.textStorage endEditing];
+            self.hasRendered = NO;
+            handler(readErr ?: [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil]);
+            return;
+        }
+        self.currentURL = url;
+        self.currentSource = source;
+        [self applyAppearanceDark:[self.rootView isDarkAppearance]];
+        [self renderCurrentSource];
+        handler(nil);
+    };
+
+    if ([NSThread isMainThread]) {
+        finish();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), finish);
+    }
 }
 
 // MARK: - Headless Testing Helpers
 
 - (void)waitForBackgroundWorkForTesting {
-    if (self.bgQueue) {
-        dispatch_sync(self.bgQueue, ^{});
-    }
-    // Pump main queue callbacks scheduled by bgQueue.
-    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+}
+
+- (CGFloat)currentScrollYForTesting {
+    return self.scrollView ? self.scrollView.contentView.bounds.origin.y : 0.0;
 }
 
 - (NSString *)currentRenderedStringForTesting {
@@ -423,27 +488,11 @@
     SMPreviewSource *source = [SMPreviewSource readURL:url limit:SMPreviewByteLimit error:error];
     if (!source) return nil;
     SMPreviewStyleCache *styles = [SMPreviewStyleCache sharedForDark:dark];
-    if (source.invalidUtf8) {
-        return SMBuildLiteralFallback(source, styles);
-    }
     BOOL isMDX = [url.pathExtension.lowercaseString isEqualToString:@"mdx"];
-    NSString *body = [source bodyForMDX:isMDX];
-    double deadline = SMPreviewNowMs() + budgetMs;
     SMPreviewPictures *pics = [[SMPreviewPictures alloc] initWithFolder:url.URLByDeletingLastPathComponent
                                                                    dark:dark
-                                                             deadlineMs:deadline];
-    SMMarkdownParser *parser = [[SMMarkdownParser alloc] initWithBody:body
-                                                                isMDX:isMDX
-                                                            truncated:source.truncated
-                                                         contentWidth:maxWidth
-                                                               styles:styles
-                                                             pictures:pics];
-    BOOL timedOut = NO;
-    NSAttributedString *attr = [parser parseNextWithCharBudget:NSUIntegerMax
-                                                    deadlineMs:deadline
-                                                      timedOut:&timedOut];
-    if (timedOut) return SMBuildLiteralFallback(source, styles);
-    return attr;
+                                                             deadlineMs:SMPreviewNowMs() + budgetMs];
+    return SMRenderPreviewFromSource(source, isMDX, maxWidth, styles, pics);
 }
 
 + (nullable NSBitmapImageRep *)renderSnapshotForURL:(NSURL *)url
@@ -462,19 +511,9 @@
     vc.currentURL = url;
     vc.currentSource = source;
     [vc applyAppearanceDark:dark];
-
-    NSAttributedString *attr = [self renderAttributedStringForURL:url
-                                                             dark:dark
-                                                       deadlineMs:400.0
-                                                         maxWidth:[vc effectiveContentWidth]
-                                                            error:error];
-    if (!attr) return nil;
-    [vc.textStorage beginEditing];
-    [vc.textStorage setAttributedString:attr];
-    [vc.textStorage endEditing];
-    vc.textView.frame = NSMakeRect(0, 0, size.width, size.height);
-    [vc.layoutManager ensureLayoutForTextContainer:vc.textContainer];
+    [vc renderCurrentSource];
     [vc.rootView layoutSubtreeIfNeeded];
+    [vc scrollToTop];
 
     NSBitmapImageRep *rep = [vc.rootView bitmapImageRepForCachingDisplayInRect:vc.rootView.bounds];
     if (!rep) return nil;

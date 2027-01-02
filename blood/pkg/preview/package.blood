@@ -1,12 +1,13 @@
 Package {
-    name: "fallback-probe"
-    entry: "fallback_probe.main"
-    caps: [.Env, .Stdio]
+    name: "preview"
+    entry: "preview.preview_parse"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio, .Clock]
     deps: [
         Dep { name: "markdown", source: .Path { path: "../markdown" } }
         Dep { name: "text", source: .Path { path: "../text" } }
     ]
     ffi: Ffi {
-        symbols: ["sm_fallback_parse"]
+        symbols: ["sm_preview_parse", "sm_preview_thumb"]
     }
 }

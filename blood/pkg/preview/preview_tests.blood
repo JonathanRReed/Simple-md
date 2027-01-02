@@ -1,0 +1,192 @@
+/// Unit tests for `pkg/preview`: correctness against `pkg/markdown`'s own
+/// reading, all first/second review faults, hostile inputs, broken UTF-8,
+/// deep nesting, long lines, frontmatter vs leading `---`, MDX, and thumbnails.
+namespace preview
+
+priv fn extract_words(stream: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    if stream.len() < 8 { return "" }
+    let pos: u64 = 8
+    while pos + 8 <= stream.len() {
+        let kind = stream[pos]
+        let rlen = stream[pos + 4].to_u64() |
+                   (stream[pos + 5].to_u64() << 8) |
+                   (stream[pos + 6].to_u64() << 16) |
+                   (stream[pos + 7].to_u64() << 24)
+        pos += 8
+        if pos + rlen > stream.len() { break }
+        let payload = stream[pos..pos + rlen]
+        pos += rlen
+        if kind == REC_RUN {
+            if !out.is_empty() && out.view_of()[out.len() - 1] != ' ' && !payload.is_empty() && payload[0] != ' ' {
+                out.push_byte(' ')
+            }
+            out.push_bytes(payload)
+        } else if kind == REC_BLOCK_END || kind == REC_BREAK {
+            if !out.is_empty() && out.view_of()[out.len() - 1] != ' ' { out.push_byte(' ') }
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of()).trim().clone()
+}
+
+priv fn has_record(stream: [u8], want_kind: u8) -> bool {
+    if stream.len() < 8 { return false }
+    let pos: u64 = 8
+    while pos + 8 <= stream.len() {
+        let kind = stream[pos]
+        let rlen = stream[pos + 4].to_u64() |
+                   (stream[pos + 5].to_u64() << 8) |
+                   (stream[pos + 6].to_u64() << 16) |
+                   (stream[pos + 7].to_u64() << 24)
+        pos += 8
+        if pos + rlen > stream.len() { break }
+        if kind == want_kind { return true }
+        pos += rlen
+    }
+    false
+}
+
+priv fn parse_to_vec(src: [u8], flags: u32, cap: u64 = 262144) -> Vec<u8> {
+    let buf = Vec.filled<u8>(cap, 0u8)
+    let n = parse_into(src, flags, mut buf)
+    buf.truncate(n)
+    buf
+}
+
+test "leading rule keeps first lines" {
+    let src = "---\n\n# First Heading\n\nOpening words stay visible.\n\n---\n\n# Second Heading\n"
+    assert !looks_like_frontmatter(src)
+    let out = parse_to_vec(src, 0)
+    let words = extract_words(out)
+    assert words.contains("First Heading")
+    assert words.contains("Opening words stay visible.")
+    assert words.contains("Second Heading")
+}
+
+test "real yaml frontmatter is hidden" {
+    let src = "---\ntitle: Harbor Notes\ndate: 2027-01-02\n---\n\n# Visible Heading\n\nBody text.\n"
+    assert looks_like_frontmatter(src)
+    let out = parse_to_vec(src, 0)
+    let words = extract_words(out)
+    assert !words.contains("Harbor Notes")
+    assert words.contains("Visible Heading")
+    assert words.contains("Body text.")
+}
+
+test "unclosed html and callout are linear and keep text" {
+    let s = std.bytes.Bytes.new()
+    for _ in 0..400 {
+        s.push_bytes("Line with <scripture>word</scripture> and Vec<String> and <Callout>kept</Callout>\n")
+    }
+    s.push_bytes("<script src=\"app.js\" /> After self-closing script.\n")
+    s.push_bytes("<script>hidden_js();</script> After real script.\n")
+    s.push_bytes("<style>.a{color:red}</style> After real style.\n")
+    s.push_bytes("<svg><text>hidden_svg</text></svg> After svg.\n")
+    s.push_bytes("<noscript>hidden_noscript</noscript> After noscript.\n")
+    let out = parse_to_vec(s.view_of(), 0)
+    let words = extract_words(out)
+    assert words.contains("word")
+    assert words.contains("Vec")
+    assert words.contains("kept")
+    assert words.contains("After self-closing script.")
+    assert words.contains("After real script.")
+    assert words.contains("After real style.")
+    assert words.contains("After svg.")
+    assert words.contains("After noscript.")
+    assert !words.contains("hidden_js")
+    assert !words.contains("color:red")
+    assert !words.contains("hidden_svg")
+    assert !words.contains("hidden_noscript")
+}
+
+test "unclosed backtick in table keeps later columns" {
+    let src = "| A | B | C |\n| --- | --- | --- |\n| `unclosed | middle | right |\n"
+    let out = parse_to_vec(src, 0)
+    let words = extract_words(out)
+    assert words.contains("middle")
+    assert words.contains("right")
+}
+
+test "ref links footnotes indented code quotes and mdx" {
+    let src = "import Box from './Box'\n\n{/* hidden mdx comment */}\n\n# Top\n\nSee [Guide][g] and note[^n1].\n\n> Outer\n>> Nested quote\n\n    indented_code_line()\n\n<img src=\"pic.png\" alt=\"Harbor\" />\n\n[g]: https://example.com\n[^n1]: Footnote body text.\n"
+    let out = parse_to_vec(src, FLAG_MDX)
+    let words = extract_words(out)
+    assert !words.contains("import Box")
+    assert !words.contains("hidden mdx comment")
+    assert words.contains("Top")
+    assert words.contains("Guide")
+    assert words.contains("Outer")
+    assert words.contains("Nested quote")
+    assert words.contains("indented_code_line()")
+    assert words.contains("Footnote body text.")
+    assert has_record(out, REC_IMAGE)
+}
+
+test "many styled pieces and headings respect limits and mark cut" {
+    let s = std.bytes.Bytes.new()
+    for _ in 0..5000 { s.push_bytes("*a* **b** ") }
+    let out = parse_to_vec(s.view_of(), 0)
+    assert out.len() >= 8
+    assert out[5] == 1u8
+    assert has_record(out, REC_TRUNCATED)
+
+    let h = std.bytes.Bytes.new()
+    for i in 0..2000 { h.push_bytes("# H$i\n\n") }
+    let hout = parse_to_vec(h.view_of(), 0)
+    assert hout[5] == 1u8
+    assert has_record(hout, REC_TRUNCATED)
+}
+
+test "deep nesting and long line and broken utf8" {
+    let deep = std.bytes.Bytes.new()
+    for _ in 0..1200 { deep.push_bytes("> ") }
+    deep.push_bytes("Bottom text\n")
+    let dout = parse_to_vec(deep.view_of(), 0)
+    assert extract_words(dout).contains("Bottom text")
+
+    let long = std.bytes.Bytes.new()
+    for _ in 0..4000 { long.push_bytes("*a _b ~c [d <e `f ") }
+    long.push_bytes("&amp; tailword\n")
+    let lout = parse_to_vec(long.view_of(), 0)
+    assert lout.len() >= 8
+
+    let bad: [u8; 16] = [0x23, 0x20, 0x48, 0x69, 0x0A, 0xFF, 0xFE, 0x80, 0x20, 0x4F, 0x4B, 0x0A, 0xC3, 0x28, 0x20, 0x58]
+    let bout = parse_to_vec(bad, 0)
+    assert bout.len() >= 8
+    assert extract_words(bout).contains("Hi")
+}
+
+test "thumbnail extracts title and code lines" {
+    let src = "---\ntitle: Ignored\n---\n\n# Birch Island Ferry\n\nFirst paragraph line.\n\n```python\ndef sail():\n    return 1\n```\n"
+    let buf = Vec.filled<u8>(8192, 0u8)
+    let n = preview_thumb(src, 0, mut buf)
+    assert n > 8
+    assert buf[0] == 'S' && buf[1] == 'M' && buf[2] == 'T' && buf[3] == 'H'
+    let raw = std.text.from_utf8_lossy(buf[8..n])
+    assert raw.contains("Birch Island Ferry")
+    assert raw.contains("First paragraph line.")
+    assert raw.contains("def sail():")
+}
+
+test "matches markdown shown_text words" {
+    let samples: [str; 4] = [
+        "# Harbor Beacon\n\nThe **lantern** burns beside `stone pier` with [a link](https://example.com) and ~~old~~ text.\n",
+        "- [x] Buy tickets\n- [ ] Pack lunch\n\n1. First item\n2. Second item\n",
+        "| Station | Depth |\n| --- | ---: |\n| North Pier | 4.8 m |\n| Birch Cove | 3.6 m |\n",
+        "Entities &amp; &mdash; and emoji :smile: plus escapes \\*literal\\*.\n",
+    ]
+    for s in samples {
+        let out = parse_to_vec(s, 0)
+        let got = extract_words(out)
+        let tree = markdown.parse(s, markdown.Options.github())
+        let expected = tree.shown_text(s, 0, s.len()).replace("\n", " ").replace("\t", " ")
+        tree.close()
+        // Every non-empty word in `shown_text` must appear in our preview output.
+        for word in expected.split(" ") {
+            let clean = word.trim()
+            if clean.len() >= 3 && clean != "---" {
+                assert got.contains(clean)
+            }
+        }
+    }
+}

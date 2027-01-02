@@ -1,0 +1,1287 @@
+/// Single-reader Markdown/MDX -> styled pieces & thumbnail extractor backed by
+/// `pkg/markdown` (same commit as the app). Linear time, zero capabilities.
+namespace preview
+
+priv fn is_gap(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+
+priv fn trim_slice(d: [u8]) -> [u8] {
+    let a: u64 = 0
+    let b = d.len()
+    while a < b && is_gap(d[a]) { a += 1 }
+    while b > a && is_gap(d[b - 1]) { b -= 1 }
+    d[a..b]
+}
+
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+priv fn ascii_lower_str(d: [u8]) -> str {
+    let b = std.bytes.Bytes.new()
+    for c in d { b.push_byte(ascii_lower_byte(c)) }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+priv fn eq_icase(a: [u8], b: str) -> bool {
+    let bb = std.bytes.of_str(b)
+    if a.len() != bb.len() { return false }
+    for i in 0..a.len() {
+        if ascii_lower_byte(a[i]) != bb[i] { return false }
+    }
+    true
+}
+
+/// Only enable YAML frontmatter parsing when the leading `---` block actually
+/// looks like YAML metadata (has at least one top-level `key:` line and no
+/// Markdown heading/prose lines). A note starting with a `---` horizontal rule
+/// keeps every one of its opening lines.
+pub fn looks_like_frontmatter(raw: [u8]) -> bool {
+    let i: u64 = 0
+    if raw.len() >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF { i = 3 }
+    if i + 3 > raw.len() || raw[i] != '-' || raw[i + 1] != '-' || raw[i + 2] != '-' { return false }
+    let eol = std.bytes.find_byte(raw, i, raw.len(), '\n')
+    let line_end = if eol > i && eol <= raw.len() && raw[eol - 1] == '\r' { eol - 1 } else { eol }
+    for k in (i + 3)..line_end {
+        if raw[k] != ' ' && raw[k] != '\t' { return false }
+    }
+    if eol >= raw.len() { return false }
+    i = eol + 1
+    let limit = std.num.min(raw.len(), i + 16384)
+    let has_key = false
+    let lines: u32 = 0
+    while i < limit && lines < 256 {
+        let next = std.bytes.find_byte(raw, i, limit, '\n')
+        let end = if next > i && next <= limit && raw[next - 1] == '\r' { next - 1 } else { next }
+        let t = trim_slice(raw[i..end])
+        if t.len() == 3 && ((t[0] == '-' && t[1] == '-' && t[2] == '-') || (t[0] == '.' && t[1] == '.' && t[2] == '.')) {
+            return has_key
+        }
+        if !t.is_empty() && t[0] != '#' {
+            // Indented lines (YAML continuation / list items) are fine after a key.
+            if raw[i] == ' ' || raw[i] == '\t' || raw[i] == '-' {
+                if !has_key { return false }
+            } else {
+                let colon = std.bytes.find_byte(raw, i, end, ':')
+                if colon >= end || colon == i { return false }
+                // Key must look like an identifier/YAML key, not a Markdown sentence.
+                for k in i..colon {
+                    let ch = raw[k]
+                    let ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                             (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.' || ch == ' '
+                    if !ok { return false }
+                }
+                has_key = true
+            }
+        }
+        if next >= limit { break }
+        i = next + 1
+        lines += 1
+    }
+    false
+}
+
+priv fn is_silent_tag(name: [u8]) -> bool {
+    eq_icase(name, "script") || eq_icase(name, "style") || eq_icase(name, "title") ||
+    eq_icase(name, "template") || eq_icase(name, "noscript") || eq_icase(name, "iframe") ||
+    eq_icase(name, "object") || eq_icase(name, "textarea") || eq_icase(name, "select") ||
+    eq_icase(name, "svg") || eq_icase(name, "math")
+}
+
+priv fn is_void_tag(name: [u8]) -> bool {
+    eq_icase(name, "br") || eq_icase(name, "hr") || eq_icase(name, "img") ||
+    eq_icase(name, "input") || eq_icase(name, "meta") || eq_icase(name, "link") ||
+    eq_icase(name, "source") || eq_icase(name, "area") || eq_icase(name, "base") ||
+    eq_icase(name, "col") || eq_icase(name, "embed") || eq_icase(name, "param") ||
+    eq_icase(name, "track") || eq_icase(name, "wbr")
+}
+
+priv fn style_for_tag(name: [u8]) -> u8 {
+    if eq_icase(name, "b") || eq_icase(name, "strong") || eq_icase(name, "th") { STYLE_BOLD }
+    else if eq_icase(name, "i") || eq_icase(name, "em") || eq_icase(name, "var") || eq_icase(name, "cite") || eq_icase(name, "dfn") { STYLE_ITALIC }
+    else if eq_icase(name, "code") || eq_icase(name, "tt") || eq_icase(name, "samp") || eq_icase(name, "kbd") { STYLE_CODE }
+    else if eq_icase(name, "s") || eq_icase(name, "strike") || eq_icase(name, "del") { STYLE_STRIKE }
+    else if eq_icase(name, "sup") { STYLE_SUP }
+    else if eq_icase(name, "sub") { STYLE_SUB }
+    else if eq_icase(name, "a") { STYLE_LINK }
+    else { 0u8 }
+}
+
+priv struct ParsedTag {
+    name_from: u64 = 0
+    name_to: u64 = 0
+    close: bool = false
+    self_close: bool = false
+    valid: bool = false
+}
+
+priv fn parse_tag_head(d: [u8]) -> ParsedTag {
+    if d.len() < 3 || d[0] != '<' || d[d.len() - 1] != '>' { return ParsedTag {} }
+    let i: u64 = 1
+    let close = false
+    if d[i] == '/' { close = true; i += 1 }
+    if i >= d.len() - 1 { return ParsedTag {} }
+    let b0 = d[i]
+    let is_alpha = (b0 >= 'a' && b0 <= 'z') || (b0 >= 'A' && b0 <= 'Z')
+    if !is_alpha { return ParsedTag {} }
+    let start = i
+    i += 1
+    while i < d.len() - 1 {
+        let c = d[i]
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                 (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == ':'
+        if !ok { break }
+        i += 1
+    }
+    if i < d.len() - 1 {
+        let sep = d[i]
+        if sep != ' ' && sep != '\t' && sep != '\n' && sep != '\r' && sep != '/' && sep != '>' {
+            return ParsedTag {}
+        }
+    }
+    let self_close = !close && d.len() >= 3 && d[d.len() - 2] == '/'
+    ParsedTag { name_from: start, name_to: i, close, self_close, valid: true }
+}
+
+/// Extract an HTML attribute value (e.g. `src` or `alt`) from a single tag slice.
+priv fn tag_attr(d: [u8], want: str) -> str {
+    let i: u64 = 1
+    while i < d.len() && d[i] != ' ' && d[i] != '\t' && d[i] != '\n' && d[i] != '\r' && d[i] != '>' { i += 1 }
+    while i < d.len() {
+        while i < d.len() && is_gap(d[i]) { i += 1 }
+        if i >= d.len() || d[i] == '>' || d[i] == '/' { break }
+        let k0 = i
+        while i < d.len() && !is_gap(d[i]) && d[i] != '=' && d[i] != '>' && d[i] != '/' { i += 1 }
+        let k1 = i
+        while i < d.len() && is_gap(d[i]) { i += 1 }
+        let v0 = i
+        let v1 = i
+        if i < d.len() && d[i] == '=' {
+            i += 1
+            while i < d.len() && is_gap(d[i]) { i += 1 }
+            if i < d.len() && (d[i] == '"' || d[i] == '\'') {
+                let q = d[i]
+                i += 1
+                v0 = i
+                while i < d.len() && d[i] != q { i += 1 }
+                v1 = i
+                if i < d.len() { i += 1 }
+            } else {
+                v0 = i
+                while i < d.len() && !is_gap(d[i]) && d[i] != '>' { i += 1 }
+                v1 = i
+            }
+        }
+        if eq_icase(d[k0..k1], want) {
+            return std.text.from_utf8_lossy(d[v0..v1])
+        }
+    }
+    ""
+}
+
+priv struct OpenLink {
+    picture: bool
+    raw: std.bytes.Bytes
+    before: Vec<u32>
+    target: std.bytes.Bytes
+    label: std.bytes.Bytes
+    alt: std.bytes.Bytes
+}
+
+priv struct ListState {
+    ordered: bool
+    next_num: u64
+}
+
+priv struct WornTag {
+    name: str
+    style: u8
+}
+
+priv struct State {
+    w: Writer
+    opts: markdown.Options
+    links: Map<u64, str>
+    notes: Vec<u64>
+    note_order: Vec<u64>
+    tokens_seen: u64 = 0
+
+    // Container nesting
+    quote_depth: u32 = 0
+    alert_kind: u8 = 0
+    lists: Vec<ListState>
+    pending_item: bool = false
+    item_task: u8 = 0
+    item_mark: str = ""
+    in_def: bool = false
+    in_front: bool = false
+    in_footnote: bool = false
+
+    // Active block state
+    block_open: bool = false
+    block_kind: u8 = 0
+    in_code: bool = false
+    code_info: std.bytes.Bytes
+    code_body: std.bytes.Bytes
+    code_started_body: bool = false
+
+    // Table state
+    in_table: bool = false
+    table_cols: u32 = 0
+    table_col_idx: u32 = 0
+    table_header_row: bool = false
+    table_row_open: bool = false
+    table_cell_open: bool = false
+    table_col_align: Vec<u8>
+
+    // Inline state
+    em: u32 = 0
+    strong: u32 = 0
+    strike: u32 = 0
+    code_span: bool = false
+    link_depth: u32 = 0
+    worn: Vec<WornTag>
+    open: Vec<OpenLink>
+    math_open: bool = false
+    math_block: bool = false
+    math_buf: std.bytes.Bytes
+    gap_pending: bool = false
+    last_was_space: bool = true
+
+    // HTML hidden-tag state (O(1) stack, never rescans forward)
+    silent_tag: str = ""
+    silent_depth: u32 = 0
+    html_raw: std.bytes.Bytes
+    in_html_block: bool = false
+    tag_parts: std.bytes.Bytes
+
+    // Coalesced run buffer for current block
+    run_style: u8 = 0
+    run_buf: std.bytes.Bytes
+}
+
+priv fn State.new(cap: u64, opts: markdown.Options, input_truncated: bool) -> State {
+    State {
+        w: Writer.new(cap, input_truncated),
+        opts,
+        links: Map.new(),
+        notes: [],
+        note_order: [],
+        lists: [],
+        code_info: std.bytes.Bytes.new(),
+        code_body: std.bytes.Bytes.new(),
+        table_col_align: [],
+        worn: [],
+        open: [],
+        math_buf: std.bytes.Bytes.new(),
+        html_raw: std.bytes.Bytes.new(),
+        tag_parts: std.bytes.Bytes.new(),
+        run_buf: std.bytes.Bytes.new(),
+    }
+}
+
+priv fn State.current_style(s: State) -> u8 {
+    let bits: u8 = 0
+    if s.strong > 0 { bits |= STYLE_BOLD }
+    if s.em > 0 { bits |= STYLE_ITALIC }
+    if s.code_span { bits |= STYLE_CODE }
+    if s.strike > 0 { bits |= STYLE_STRIKE }
+    if s.link_depth > 0 { bits |= STYLE_LINK }
+    for w in s.worn { bits |= w.style }
+    bits
+}
+
+priv fn State.quote_byte(s: State) -> u8 {
+    let q = std.num.min(s.quote_depth, 7u32).to_u8()
+    let a = std.num.min(s.alert_kind, 7u8)
+    (q << 3) | a
+}
+
+priv fn State.flush_run(mut s: State) {
+    if s.run_buf.is_empty() { return }
+    if s.w.runs >= MAX_RUNS {
+        s.w.truncated = true
+        s.w.full = true
+        s.run_buf.clear()
+        return
+    }
+    s.w.runs += 1
+    let _ = s.w.emit(REC_RUN, s.run_style, 0u8, 0u8, s.run_buf.view_of())
+    s.run_buf.clear()
+}
+
+priv fn State.push_styled(mut s: State, text: [u8], style: u8) {
+    if text.is_empty() || s.w.full { return }
+    if s.run_buf.len() > 0 && s.run_style != style {
+        s.flush_run()
+    }
+    if s.w.full { return }
+    s.run_style = style
+    // Split oversized single runs into bounded chunks so wire records stay small.
+    let i: u64 = 0
+    while i < text.len() && !s.w.full {
+        let take = std.num.min(text.len() - i, 4096u64)
+        s.run_buf.push_bytes(text[i..i + take])
+        if s.run_buf.len() >= 4096 { s.flush_run() }
+        i += take
+    }
+}
+
+priv fn State.in_alt(s: State) -> bool {
+    !s.open.is_empty() && s.open[s.open.len() - 1].picture
+}
+
+priv fn State.append_text(mut s: State, d: [u8], preserve_ws: bool) {
+    if d.is_empty() || s.w.full { return }
+    if s.silent_depth > 0 { return }
+    if s.in_alt() {
+        let idx = s.open.len() - 1
+        s.open[idx].alt.push_bytes(d)
+        return
+    }
+    if s.gap_pending {
+        s.gap_pending = false
+        if !s.last_was_space {
+            s.push_styled(" ", s.current_style())
+            s.last_was_space = true
+        }
+    }
+    let st = s.current_style()
+    if preserve_ws || s.code_span {
+        s.push_styled(d, st)
+        let last = d[d.len() - 1]
+        s.last_was_space = last == ' ' || last == '\n' || last == '\t'
+        return
+    }
+    // Collapse runs of ASCII whitespace into a single space, matching Read view.
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < d.len() {
+        if !is_gap(d[i]) { i += 1; continue }
+        let end = i
+        while end < d.len() && is_gap(d[end]) { end += 1 }
+        if i > start {
+            s.push_styled(d[start..i], st)
+            s.last_was_space = false
+        }
+        if !s.last_was_space {
+            s.push_styled(" ", st)
+            s.last_was_space = true
+        }
+        i = end
+        start = end
+    }
+    if start < d.len() {
+        s.push_styled(d[start..d.len()], st)
+        s.last_was_space = false
+    }
+}
+
+priv fn State.reset_inline(mut s: State) {
+    s.em = 0
+    s.strong = 0
+    s.strike = 0
+    s.code_span = false
+    s.link_depth = 0
+    s.worn.clear()
+    s.open.clear()
+    s.math_open = false
+    s.math_block = false
+    s.math_buf.clear()
+    s.gap_pending = false
+    s.last_was_space = true
+    s.run_buf.clear()
+    s.run_style = 0
+    s.tag_parts.clear()
+}
+
+priv fn State.open_block(mut s: State, kind: u8, b: u8, payload: [u8]) -> bool {
+    if s.w.full { return false }
+    if s.w.blocks >= MAX_BLOCKS {
+        s.w.truncated = true
+        s.w.full = true
+        return false
+    }
+    s.reset_inline()
+    s.w.blocks += 1
+    if !s.w.emit(REC_BLOCK_START, kind, b, s.quote_byte(), payload) { return false }
+    s.block_open = true
+    s.block_kind = kind
+    true
+}
+
+priv fn State.close_block(mut s: State) {
+    if !s.block_open { return }
+    s.flush_run()
+    // Always emit REC_BLOCK_END even if full so the wire stream stays balanced.
+    s.w.emit_raw(REC_BLOCK_END, s.block_kind, 0u8, 0u8, "")
+    s.block_open = false
+    s.block_kind = 0
+    s.reset_inline()
+}
+
+priv fn State.emit_image(mut s: State, alt: str, src: str) {
+    if s.w.full { return }
+    if s.gap_pending && !s.last_was_space {
+        s.gap_pending = false
+        s.push_styled(" ", s.current_style())
+    }
+    s.flush_run()
+    let ab = std.bytes.of_str(alt)
+    let sb = std.bytes.of_str(src)
+    let alen = std.num.min(ab.len(), 2048u64)
+    let slen = std.num.min(sb.len(), 2048u64)
+    let payload = std.bytes.Bytes.new()
+    payload.push_byte((alen & 255).to_u8())
+    payload.push_byte(((alen >> 8) & 255).to_u8())
+    if alen > 0 { payload.push_bytes(ab[0..alen]) }
+    if slen > 0 { payload.push_bytes(sb[0..slen]) }
+    let _ = s.w.emit(REC_IMAGE, 0u8, 0u8, 0u8, payload.view_of())
+    s.last_was_space = false
+}
+
+priv fn State.handle_inline_tag(mut s: State, d: [u8]) {
+    let pt = parse_tag_head(d)
+    if !pt.valid { return }
+    let name = d[pt.name_from..pt.name_to]
+    if is_silent_tag(name) {
+        if pt.close {
+            if s.silent_depth > 0 && eq_icase(name, s.silent_tag) {
+                s.silent_depth -= 1
+                if s.silent_depth == 0 { s.silent_tag = "" }
+            }
+        } else if !pt.self_close {
+            if s.silent_depth == 0 {
+                s.silent_tag = ascii_lower_str(name)
+                s.silent_depth = 1
+            } else if eq_icase(name, s.silent_tag) {
+                s.silent_depth += 1
+            }
+        }
+        return
+    }
+    if s.silent_depth > 0 { return }
+    if eq_icase(name, "br") {
+        if !pt.close && !s.in_alt() {
+            s.flush_run()
+            let _ = s.w.emit(REC_BREAK, 0u8, 0u8, 0u8, "")
+            s.last_was_space = true
+            s.gap_pending = false
+        }
+        return
+    }
+    if eq_icase(name, "img") && !pt.close {
+        let src = tag_attr(d, "src")
+        let alt = tag_attr(d, "alt")
+        if s.in_alt() {
+            if !alt.is_empty() { s.append_text(std.bytes.of_str(alt), false) }
+        } else {
+            s.emit_image(alt, src)
+        }
+        return
+    }
+    if eq_icase(name, "q") {
+        s.append_text(if pt.close { "”" } else { "“" }, false)
+        return
+    }
+    let st = style_for_tag(name)
+    if st != 0u8 {
+        if pt.close {
+            let k = s.worn.len()
+            while k > 0 {
+                k -= 1
+                if eq_icase(name, s.worn[k].name) {
+                    let _ = s.worn.remove(k) catch { NotFound => WornTag { name: "", style: 0u8 } }
+                    break
+                }
+            }
+        } else if !pt.self_close && s.worn.len() < 32 {
+            s.worn.push(WornTag { name: ascii_lower_str(name), style: st })
+        }
+    }
+}
+
+priv fn State.note_raw_open(mut s: State, kind: u32, d: [u8]) {
+    for o in mut s.open {
+        o.before.push(o.raw.len().to_u32())
+        if kind != markdown.PREFIX && kind != markdown.PIPE_ESCAPE { o.raw.push_bytes(d) }
+    }
+    if s.open.is_empty() { return }
+    let idx = s.open.len() - 1
+    if kind == markdown.TARGET { s.open[idx].target.push_bytes(d) }
+    else if kind == markdown.LABEL { s.open[idx].label.push_bytes(d) }
+}
+
+priv fn State.close_link_or_image(mut s: State, value: u32) {
+    let o = s.open.pop() catch { NotFound => return }
+    let url = ""
+    let form = value & 3
+    if form == markdown.BY_TARGET {
+        url = markdown.decode(trim_slice(o.target.view_of()), s.opts)
+    } else {
+        let key: u64 = 0
+        if form == markdown.BY_LABEL {
+            key = markdown.label_key(o.label.view_of(), s.opts.modern)
+        } else {
+            let back = (value >> 2).to_u64()
+            let cut = if back <= o.before.len() { o.before[o.before.len() - back].to_u64() } else { o.raw.len() }
+            let skip: u64 = if o.picture { 2 } else { 1 }
+            if cut > skip { key = markdown.label_key(o.raw.view_of()[skip..cut], s.opts.modern) }
+        }
+        if s.links.get_view(key) is .Some(found) { url = found.to_owned() }
+    }
+    if o.picture {
+        let alt = std.text.from_utf8_lossy(o.alt.view_of())
+        if s.in_alt() {
+            s.append_text(std.bytes.of_str(alt), false)
+        } else {
+            s.emit_image(alt, url)
+        }
+    } else {
+        s.link_depth = s.link_depth.saturating_sub(1)
+    }
+}
+
+/// Process a raw HTML block (`HTML`..`HTML_END`) in strictly linear O(N) time:
+/// skips comments and silent elements (`script`, `style`, `svg`, `noscript`, ...),
+/// extracts `<img>`, `<hr>`, headings, list items, inline styles, and visible text.
+priv fn State.flush_html_block(mut s: State) {
+    let raw = s.html_raw.view_of()
+    if raw.is_empty() || s.w.full { s.html_raw.clear(); return }
+
+    let i: u64 = 0
+    let local_silent = ""
+    let local_silent_depth: u32 = 0
+    let in_pre = false
+    let para_open = false
+
+    while i < raw.len() && !s.w.full {
+        if raw[i] == '<' {
+            // HTML comment <!-- ... -->
+            if i + 4 <= raw.len() && raw[i + 1] == '!' && raw[i + 2] == '-' && raw[i + 3] == '-' {
+                let k = i + 4
+                let found = raw.len()
+                while k + 2 < raw.len() {
+                    if raw[k] == '-' && raw[k + 1] == '-' && raw[k + 2] == '>' {
+                        found = k + 3
+                        break
+                    }
+                    k += 1
+                }
+                i = found
+                continue
+            }
+            // Declaration / processing instruction / CDATA
+            if i + 2 <= raw.len() && (raw[i + 1] == '!' || raw[i + 1] == '?') {
+                let gt = std.bytes.find_byte(raw, i + 2, raw.len(), '>')
+                i = if gt < raw.len() { gt + 1 } else { raw.len() }
+                continue
+            }
+            let gt = std.bytes.find_byte(raw, i + 1, raw.len(), '>')
+            if gt < raw.len() {
+                let slice = raw[i..gt + 1]
+                let pt = parse_tag_head(slice)
+                if pt.valid {
+                    let name = slice[pt.name_from..pt.name_to]
+                    if is_silent_tag(name) {
+                        if pt.close {
+                            if local_silent_depth > 0 && eq_icase(name, local_silent) {
+                                local_silent_depth -= 1
+                                if local_silent_depth == 0 { local_silent = "" }
+                            }
+                        } else if !pt.self_close {
+                            if local_silent_depth == 0 {
+                                local_silent = ascii_lower_str(name)
+                                local_silent_depth = 1
+                            } else if eq_icase(name, local_silent) {
+                                local_silent_depth += 1
+                            }
+                        }
+                        i = gt + 1
+                        continue
+                    }
+                    if local_silent_depth > 0 {
+                        i = gt + 1
+                        continue
+                    }
+                    if eq_icase(name, "hr") {
+                        if para_open { s.close_block(); para_open = false }
+                        if s.open_block(BLK_RULE, 0u8, "") { s.close_block() }
+                        i = gt + 1
+                        continue
+                    }
+                    if eq_icase(name, "pre") {
+                        if para_open { s.close_block(); para_open = false }
+                        in_pre = !pt.close
+                        i = gt + 1
+                        continue
+                    }
+                    let is_blk = eq_icase(name, "p") || eq_icase(name, "div") || eq_icase(name, "section") ||
+                                 eq_icase(name, "article") || eq_icase(name, "li") || eq_icase(name, "blockquote") ||
+                                 eq_icase(name, "tr") || eq_icase(name, "summary") || eq_icase(name, "details") ||
+                                 (name.len() == 2 && (name[0] == 'h' || name[0] == 'H') && name[1] >= '1' && name[1] <= '6')
+                    if is_blk {
+                        if para_open { s.close_block(); para_open = false }
+                        if !pt.close && name.len() == 2 && (name[0] == 'h' || name[0] == 'H') && name[1] >= '1' && name[1] <= '6' {
+                            let lvl = name[1] - '0'
+                            if s.open_block(BLK_HEADING, lvl, "") { para_open = true }
+                        } else if !pt.close && eq_icase(name, "li") {
+                            if s.open_block(BLK_LIST_ITEM, 16u8, "• ") { para_open = true }
+                        }
+                        i = gt + 1
+                        continue
+                    }
+                    if eq_icase(name, "img") && !pt.close {
+                        if !para_open && s.open_block(BLK_PARA, 0u8, "") { para_open = true }
+                        if para_open { s.handle_inline_tag(slice) }
+                        i = gt + 1
+                        continue
+                    }
+                    if para_open { s.handle_inline_tag(slice) }
+                    i = gt + 1
+                    continue
+                }
+            }
+        }
+        // Plain text stretch until next '<'
+        let stop = std.bytes.find_byte(raw, i + 1, raw.len(), '<')
+        if local_silent_depth == 0 {
+            let chunk = raw[i..stop]
+            let trimmed = trim_slice(chunk)
+            if !trimmed.is_empty() || (para_open && in_pre) {
+                if !para_open {
+                    if s.open_block(if in_pre { BLK_CODE } else { BLK_PARA }, 0u8, "") { para_open = true }
+                }
+                if para_open {
+                    let decoded = markdown.decode(chunk, s.opts)
+                    s.append_text(std.bytes.of_str(decoded), in_pre)
+                }
+            }
+        }
+        i = stop
+    }
+    if para_open { s.close_block() }
+    s.html_raw.clear()
+}
+
+priv fn State.handle_inline(mut s: State, t: markdown.Token, d: [u8]) {
+    let kind = t.kind
+    if kind != markdown.LINK && kind != markdown.LINK_END && kind != markdown.IMAGE && kind != markdown.IMAGE_END {
+        s.note_raw_open(kind, d)
+    }
+    match kind {
+        markdown.TEXT => s.append_text(d, false)
+        markdown.CODE_TEXT => s.append_text(d, true)
+        markdown.ESCAPE => if d.len() > 1 { s.append_text(d[1..d.len()], false) }
+        markdown.ENTITY => {
+            let decoded = markdown.decode(d, s.opts)
+            s.append_text(std.bytes.of_str(decoded), true)
+        }
+        markdown.EMOJI => {
+            let em = if d.len() > 2 { markdown.emoji_named(d[1..d.len() - 1]) ?? std.text.from_utf8_lossy(d) } else { std.text.from_utf8_lossy(d) }
+            s.append_text(std.bytes.of_str(em), false)
+        }
+        markdown.SOFT_BREAK => {
+            if s.in_alt() { s.append_text(" ", false) }
+            else { s.gap_pending = true }
+        }
+        markdown.HARD_BREAK => {
+            if s.in_alt() { s.append_text(" ", false) }
+            else if s.silent_depth == 0 {
+                s.flush_run()
+                let _ = s.w.emit(REC_BREAK, 0u8, 0u8, 0u8, "")
+                s.last_was_space = true
+                s.gap_pending = false
+            }
+        }
+        markdown.CODE_BREAK => s.append_text(" ", true)
+        markdown.EM_OPEN => s.em += 1
+        markdown.EM_CLOSE => s.em = s.em.saturating_sub(1)
+        markdown.STRONG_OPEN => s.strong += 1
+        markdown.STRONG_CLOSE => s.strong = s.strong.saturating_sub(1)
+        markdown.STRIKE_OPEN => s.strike += 1
+        markdown.STRIKE_CLOSE => s.strike = s.strike.saturating_sub(1)
+        markdown.CODE_OPEN => {
+            if s.gap_pending && !s.last_was_space {
+                s.gap_pending = false
+                s.push_styled(" ", s.current_style())
+            }
+            s.code_span = true
+        }
+        markdown.CODE_CLOSE => s.code_span = false
+        markdown.MATH_OPEN | markdown.MATH_BLOCK_OPEN => {
+            s.math_buf.clear()
+            s.math_open = true
+            s.math_block = kind == markdown.MATH_BLOCK_OPEN || (d.len() >= 2 && d[0] == '$' && d[1] == '$')
+        }
+        markdown.MATH_TEXT => if s.math_open { s.math_buf.push_bytes(d) }
+        markdown.MATH_CLOSE => {
+            if s.math_open {
+                s.math_open = false
+                let saved = s.code_span
+                s.code_span = true
+                s.append_text(s.math_buf.view_of(), true)
+                s.code_span = saved
+                s.math_buf.clear()
+            }
+        }
+        markdown.FOOT_REF => {
+            let key = markdown.note_key_of(d, s.opts)
+            let num: u64 = 0
+            for i in 0..s.note_order.len() {
+                if s.note_order[i] == key { num = i + 1; break }
+            }
+            if num == 0 {
+                for n in s.notes {
+                    if n == key {
+                        s.note_order.push(key)
+                        num = s.note_order.len()
+                        break
+                    }
+                }
+            }
+            if num > 0 && !s.in_alt() {
+                s.push_styled("[$num]", s.current_style() | STYLE_SUP | STYLE_LINK)
+                s.last_was_space = false
+            } else {
+                s.append_text(d, false)
+            }
+        }
+        markdown.LINK | markdown.IMAGE => {
+            let picture = kind == markdown.IMAGE
+            if !picture { s.link_depth += 1 }
+            if s.open.len() < 32 {
+                s.open.push(OpenLink {
+                    picture,
+                    raw: std.bytes.Bytes.new(),
+                    before: [],
+                    target: std.bytes.Bytes.new(),
+                    label: std.bytes.Bytes.new(),
+                    alt: std.bytes.Bytes.new(),
+                })
+            }
+        }
+        markdown.LINK_END | markdown.IMAGE_END => s.close_link_or_image(t.value)
+        markdown.AUTO => if !s.in_alt() { s.link_depth += 1 }
+        markdown.AUTO_END => if !s.in_alt() { s.link_depth = s.link_depth.saturating_sub(1) }
+        markdown.TAG_OPEN | markdown.TAG_CLOSE => {
+            if !d.is_empty() && (d[d.len() - 1] == '\n' || d[d.len() - 1] == '\r') {
+                s.tag_parts.push_bytes(d)
+            } else if !s.tag_parts.is_empty() {
+                s.tag_parts.push_bytes(d)
+                let joined = s.tag_parts.view_of()
+                let copy = std.bytes.Bytes.new()
+                copy.push_bytes(joined)
+                s.tag_parts.clear()
+                s.handle_inline_tag(copy.view_of())
+            } else {
+                s.handle_inline_tag(d)
+            }
+        }
+        markdown.TAG_COMMENT | markdown.TAG_PROCESS | markdown.TAG_DECLARE | markdown.TAG_CDATA => ()
+        markdown.MDX_COMMENT | markdown.MDX_ESM => ()
+        markdown.MDX_TAG => {
+            if d.len() > 2 && d[0] == '<' && d[d.len() - 1] == '>' {
+                let pt = parse_tag_head(d)
+                if pt.valid {
+                    let name = d[pt.name_from..pt.name_to]
+                    // Lowercase HTML tags inside MDX (<img>, <br>, <strong>, etc.)
+                    if name[0] >= 'a' && name[0] <= 'z' {
+                        s.handle_inline_tag(d)
+                    } else if !pt.close && pt.self_close {
+                        // Self-closing JSX component: show clean muted component name.
+                        if s.gap_pending && !s.last_was_space { s.gap_pending = false; s.push_styled(" ", 0u8) }
+                        s.push_styled(name, STYLE_MUTED)
+                        s.last_was_space = false
+                    } else if !pt.close {
+                        // Opening JSX wrapper like <Callout> — show subtle label if needed, keep children!
+                        if eq_icase(name, "Badge") || eq_icase(name, "Key") || eq_icase(name, "Kbd") {
+                            if s.worn.len() < 32 { s.worn.push(WornTag { name: "kbd", style: STYLE_CODE }) }
+                        }
+                    } else {
+                        if eq_icase(name, "Badge") || eq_icase(name, "Key") || eq_icase(name, "Kbd") {
+                            let k = s.worn.len()
+                            while k > 0 {
+                                k -= 1
+                                if s.worn[k].name == "kbd" { let _ = s.worn.remove(k) catch { NotFound => WornTag { name: "", style: 0u8 } }; break }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        markdown.MDX_EXPRESSION => {
+            if d.len() > 2 && s.silent_depth == 0 {
+                let inner = trim_slice(d[1..d.len() - 1])
+                if !inner.is_empty() && !(inner.len() >= 2 && inner[0] == '/' && inner[1] == '*') {
+                    s.push_styled("Expression", STYLE_MUTED)
+                    s.last_was_space = false
+                }
+            }
+        }
+        markdown.ALERT_MARK => {
+            if s.alert_kind > 0 {
+                let label = match s.alert_kind {
+                    1 => "Note"
+                    2 => "Tip"
+                    3 => "Important"
+                    4 => "Warning"
+                    _ => "Caution"
+                }
+                s.push_styled(label, STYLE_BOLD | STYLE_LINK)
+                s.flush_run()
+                let _ = s.w.emit(REC_BREAK, 0u8, 0u8, 0u8, "")
+                s.last_was_space = true
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn State.begin_pending_item_or_para(mut s: State) -> bool {
+    if s.pending_item {
+        s.pending_item = false
+        let depth = std.num.min(s.lists.len(), 7u64).to_u8()
+        let b = (depth << 4) | (s.item_task & 3u8)
+        let prefix = s.item_mark.clone()
+        s.item_mark = ""
+        s.item_task = 0
+        return s.open_block(BLK_LIST_ITEM, b, std.bytes.of_str(prefix))
+    }
+    if s.in_footnote {
+        return s.open_block(BLK_FOOTNOTE, 0u8, "")
+    }
+    s.open_block(BLK_PARA, 0u8, "")
+}
+
+priv fn State.process_token(mut s: State, t: markdown.Token, source: [u8]) {
+    if s.w.full { return }
+    s.tokens_seen += 1
+    if s.tokens_seen > MAX_TOKENS {
+        s.w.truncated = true
+        s.w.full = true
+        return
+    }
+    let d: [u8] = if t.to > t.from && t.to <= source.len() { source[t.from..t.to] } else { "" }
+    let kind = t.kind
+
+    if kind == markdown.FRONT { s.in_front = true; return }
+    if kind == markdown.FRONT_END { s.in_front = false; return }
+    if s.in_front { return }
+
+    if kind == markdown.DEFINITION { s.in_def = true; return }
+    if kind == markdown.DEFINITION_END { s.in_def = false; return }
+    if s.in_def { return }
+
+    if kind == markdown.HTML {
+        s.in_html_block = true
+        s.html_raw.clear()
+        return
+    }
+    if kind == markdown.HTML_END {
+        s.in_html_block = false
+        s.flush_html_block()
+        return
+    }
+    if s.in_html_block {
+        if kind == markdown.RAW && s.html_raw.len() < 131072 {
+            s.html_raw.push_bytes(d)
+        }
+        return
+    }
+
+    // Containers
+    if kind == markdown.QUOTE {
+        s.quote_depth = std.num.min(s.quote_depth + 1, MAX_DEPTH)
+        if t.value > 0 && t.value <= 5 { s.alert_kind = t.value.to_u8() }
+        return
+    }
+    if kind == markdown.QUOTE_END {
+        s.quote_depth = s.quote_depth.saturating_sub(1)
+        if s.quote_depth == 0 { s.alert_kind = 0 }
+        return
+    }
+    if kind == markdown.LIST {
+        if s.lists.len() < MAX_DEPTH.to_u64() {
+            let ordered = (t.value & 2) != 0
+            s.lists.push(ListState { ordered, next_num: 1 })
+        }
+        return
+    }
+    if kind == markdown.LIST_END {
+        let _ = s.lists.pop() catch { NotFound => ListState { ordered: false, next_num: 1 } }
+        return
+    }
+    if kind == markdown.ITEM {
+        s.pending_item = true
+        s.item_task = (t.value & 3).to_u8()
+        if !s.lists.is_empty() && s.lists[s.lists.len() - 1].ordered {
+            let n = s.lists[s.lists.len() - 1].next_num
+            s.item_mark = "$n. "
+            s.lists[s.lists.len() - 1].next_num = n + 1
+        } else {
+            s.item_mark = "• "
+        }
+        return
+    }
+    if kind == markdown.ITEM_END {
+        s.pending_item = false
+        return
+    }
+    if kind == markdown.ITEM_MARK && s.pending_item && !s.lists.is_empty() && s.lists[s.lists.len() - 1].ordered {
+        // Honour explicit starting number (e.g. `3. `) on the first item of an ordered list.
+        let num_str = trim_slice(d)
+        let n: u64 = 0
+        let digits = false
+        for b in num_str {
+            if b >= '0' && b <= '9' { n = std.num.min(n * 10 + (b - '0').to_u64(), 999999); digits = true }
+            else { break }
+        }
+        if digits {
+            let idx = s.lists.len() - 1
+            if s.lists[idx].next_num == 2 {
+                s.item_mark = "$n. "
+                s.lists[idx].next_num = n + 1
+            }
+        }
+        return
+    }
+    if kind == markdown.FOOTNOTE { s.in_footnote = true; return }
+    if kind == markdown.FOOTNOTE_END { s.in_footnote = false; return }
+    if kind == markdown.FOOT_MARK {
+        let label = trim_slice(d)
+        if s.open_block(BLK_FOOTNOTE, 1u8, "") {
+            s.push_styled(label, STYLE_BOLD | STYLE_MUTED)
+            s.close_block()
+        }
+        return
+    }
+
+    // Leaf blocks
+    if kind == markdown.RULE {
+        let _ = s.open_block(BLK_RULE, 0u8, "")
+        s.close_block()
+        return
+    }
+    if kind == markdown.HEADING {
+        let lvl = std.num.clamp(t.value & 7, 1, 6).to_u8()
+        s.pending_item = false
+        let _ = s.open_block(BLK_HEADING, lvl, "")
+        return
+    }
+    if kind == markdown.HEADING_END {
+        s.close_block()
+        return
+    }
+    if kind == markdown.PARA {
+        let _ = s.begin_pending_item_or_para()
+        return
+    }
+    if kind == markdown.PARA_END {
+        s.close_block()
+        return
+    }
+    if kind == markdown.CODE {
+        s.in_code = true
+        s.code_info.clear()
+        s.code_body.clear()
+        s.code_started_body = false
+        return
+    }
+    if kind == markdown.CODE_END {
+        s.in_code = false
+        let lang = trim_slice(s.code_info.view_of())
+        // First word of info string.
+        let l_end: u64 = 0
+        while l_end < lang.len() && !is_gap(lang[l_end]) && lang[l_end] != '{' && lang[l_end] != ',' { l_end += 1 }
+        let body = s.code_body.view_of()
+        let b_end = body.len()
+        if b_end > 0 && body[b_end - 1] == '\n' { b_end -= 1 }
+        if b_end > 0 && body[b_end - 1] == '\r' { b_end -= 1 }
+        let is_math = eq_icase(lang[0..l_end], "math")
+        if s.open_block(if is_math { BLK_MATH } else { BLK_CODE }, 0u8, lang[0..l_end]) {
+            if b_end > 0 { s.push_styled(body[0..b_end], STYLE_CODE) }
+            s.close_block()
+        }
+        s.code_info.clear()
+        s.code_body.clear()
+        return
+    }
+    if s.in_code {
+        if kind == markdown.INFO && !s.code_started_body && s.code_info.len() < 128 {
+            s.code_info.push_bytes(d)
+        } else if kind == markdown.CODE_TEXT {
+            s.code_started_body = true
+            if s.code_body.len() < 65536 { s.code_body.push_bytes(d) }
+        } else if kind >= markdown.TAB1 && kind <= markdown.TAB3 {
+            s.code_started_body = true
+            let spaces = (kind - markdown.TAB1 + 1).to_u64()
+            if s.code_body.len() + spaces <= 65536 { s.code_body.push_bytes("   "[0..spaces]) }
+        }
+        return
+    }
+
+    // Tables
+    if kind == markdown.TABLE {
+        s.in_table = true
+        s.table_cols = std.num.clamp(t.value, 1, MAX_TABLE_COLS)
+        s.table_col_align.clear()
+        s.table_header_row = false
+        s.table_row_open = false
+        s.table_cell_open = false
+        let _ = s.w.emit(REC_BLOCK_START, BLK_TABLE_START, s.table_cols.to_u8(), s.quote_byte(), "")
+        s.w.blocks += 1
+        return
+    }
+    if kind == markdown.TABLE_END {
+        if s.table_cell_open { s.close_block(); s.table_cell_open = false }
+        if s.table_row_open { s.w.emit_raw(REC_BLOCK_END, BLK_TABLE_ROW, 0u8, 0u8, ""); s.table_row_open = false }
+        s.w.emit_raw(REC_BLOCK_END, BLK_TABLE_END, 0u8, 0u8, "")
+        s.in_table = false
+        return
+    }
+    if s.in_table {
+        if kind == markdown.ROW {
+            if s.w.cells >= MAX_CELLS {
+                s.w.truncated = true
+                s.w.full = true
+                return
+            }
+            s.table_header_row = t.value == 1
+            s.table_col_idx = 0
+            s.table_row_open = s.w.emit(REC_BLOCK_START, BLK_TABLE_ROW, if s.table_header_row { 1u8 } else { 0u8 }, 0u8, "")
+            return
+        }
+        if kind == markdown.ROW_END {
+            if s.table_cell_open { s.close_block(); s.table_cell_open = false }
+            if s.table_row_open { s.w.emit_raw(REC_BLOCK_END, BLK_TABLE_ROW, 0u8, 0u8, ""); s.table_row_open = false }
+            return
+        }
+        if kind == markdown.PLAIN_CELL {
+            if !s.table_row_open || s.table_col_idx >= s.table_cols { return }
+            if s.w.cells >= MAX_CELLS { s.w.truncated = true; s.w.full = true; return }
+            let cp = t.cell()
+            let align: u8 = if s.table_col_idx.to_u64() < s.table_col_align.len() { s.table_col_align[s.table_col_idx.to_u64()] } else { 0u8 }
+            s.table_col_idx += 1
+            s.w.cells += 1
+            let hdr: u8 = if s.table_header_row { 1u8 } else { 0u8 }
+            if s.w.emit(REC_BLOCK_START, BLK_TABLE_CELL, align, hdr, "") {
+                s.block_open = true
+                s.block_kind = BLK_TABLE_CELL
+                s.reset_inline()
+                let tstart = t.from + cp.pipe + cp.lead
+                let tend = tstart + cp.text
+                if tend <= source.len() && tend > tstart {
+                    s.append_text(source[tstart..tend], false)
+                }
+                s.close_block()
+            }
+            return
+        }
+        if kind == markdown.CELL {
+            if !s.table_row_open || s.table_col_idx >= s.table_cols { return }
+            if s.w.cells >= MAX_CELLS { s.w.truncated = true; s.w.full = true; return }
+            let align = (t.value & 3).to_u8()
+            if s.table_header_row {
+                s.table_col_align.push(align)
+            } else if align == 0u8 && s.table_col_idx.to_u64() < s.table_col_align.len() {
+                align = s.table_col_align[s.table_col_idx.to_u64()]
+            }
+            s.table_col_idx += 1
+            s.w.cells += 1
+            let hdr: u8 = if s.table_header_row { 1u8 } else { 0u8 }
+            if s.w.emit(REC_BLOCK_START, BLK_TABLE_CELL, align, hdr, "") {
+                s.block_open = true
+                s.block_kind = BLK_TABLE_CELL
+                s.table_cell_open = true
+                s.reset_inline()
+            }
+            return
+        }
+        if kind == markdown.CELL_END {
+            if s.table_cell_open {
+                s.close_block()
+                s.table_cell_open = false
+            }
+            return
+        }
+    }
+
+    // Inline tokens inside an open paragraph, heading, list item, or table cell.
+    if s.block_open {
+        s.handle_inline(t, d)
+    }
+}
+
+/// Core parser helper callable from both `@export` entry points and Blood tests.
+pub fn parse_into(source: [u8], flags: u32, mut out: [u8]) -> u64 {
+    if out.len() < 16 { return 0 }
+    let is_mdx = (flags & FLAG_MDX) != 0
+    let input_truncated = (flags & FLAG_INPUT_TRUNCATED) != 0
+
+    // Strip UTF-8 BOM if present at byte 0.
+    let src = if source.len() >= 3 && source[0] == 0xEF && source[1] == 0xBB && source[2] == 0xBF {
+        source[3..source.len()]
+    } else {
+        source
+    }
+
+    let opts = markdown.Options {
+        mdx: is_mdx,
+        frontmatter: looks_like_frontmatter(src),
+        ..markdown.Options.github()
+    }
+    let tree = markdown.parse(src, opts)
+    let state = State.new(out.len(), opts, input_truncated)
+
+    if tree.has_definitions() {
+        for def in tree.definitions(src) {
+            if def.unused { continue }
+            if def.note {
+                state.notes.push(def.key)
+            } else {
+                state.links.insert(def.key, def.url.clone())
+            }
+        }
+    }
+
+    tree.tokens(0, src.len()) { tok =>
+        state.process_token(tok, src)
+    }
+    tree.close()
+
+    // Ensure all open containers/blocks are cleanly balanced.
+    if state.block_open { state.close_block() }
+    if state.in_table {
+        if state.table_row_open { state.w.emit_raw(REC_BLOCK_END, BLK_TABLE_ROW, 0u8, 0u8, "") }
+        state.w.emit_raw(REC_BLOCK_END, BLK_TABLE_END, 0u8, 0u8, "")
+    }
+    if state.w.truncated {
+        state.w.emit_raw(REC_TRUNCATED, 0u8, 0u8, 0u8, "")
+    }
+    state.w.copy_to(mut out)
+}
+
+/// Parse Markdown/MDX bytes with `pkg/markdown` and write styled preview records
+/// into `out`. Returns bytes written (0 on invalid/tiny buffer).
+@export("sm_preview_parse")
+pub fn preview_parse(source: [u8], flags: u32, mut out: [u8]) -> u64 {
+    parse_into(source, flags, mut out)
+}
+
+/// Extract a thumbnail card (first heading title + up to 24 visible body/code
+/// lines) using the exact same `pkg/markdown` reader.
+/// Wire format: 4-byte magic "SMTH", u8 version=1, u8 reserved=0, u16 count,
+/// then records: u8 kind (1=title, 2=line), u8 is_code (0/1), u16 len, UTF-8 bytes.
+@export("sm_preview_thumb")
+pub fn preview_thumb(source: [u8], flags: u32, mut out: [u8]) -> u64 {
+    if out.len() < 16 { return 0 }
+    // Parse into a temporary styled stream (capped tightly for thumbnails) and
+    // project directly into title + up to 24 visible lines so thumbnails and
+    // Finder previews share 100% of the same parsing, frontmatter, HTML, and MDX rules.
+    let tmp = Vec.filled<u8>(65536, 0u8)
+    let n = parse_into(source, flags, mut tmp)
+    if n < 8 { return 0 }
+    let stream = tmp[0..n]
+
+    let title = std.bytes.Bytes.new()
+    let has_title = false
+    let lines: Vec<(bool, std.bytes.Bytes)> = []
+    let cur = std.bytes.Bytes.new()
+    let cur_blk: u8 = 0
+    let cur_is_code = false
+    let in_block = false
+
+    let pos: u64 = 8
+    while pos + 8 <= n {
+        let kind = stream[pos]
+        let a = stream[pos + 1]
+        let rlen = stream[pos + 4].to_u64() |
+                   (stream[pos + 5].to_u64() << 8) |
+                   (stream[pos + 6].to_u64() << 16) |
+                   (stream[pos + 7].to_u64() << 24)
+        pos += 8
+        if pos + rlen > n { break }
+        let payload = stream[pos..pos + rlen]
+        pos += rlen
+
+        if kind == REC_BLOCK_START {
+            if a == BLK_HEADING || a == BLK_PARA || a == BLK_LIST_ITEM || a == BLK_CODE || a == BLK_MATH || a == BLK_TABLE_CELL || a == BLK_FOOTNOTE {
+                cur.clear()
+                cur_blk = a
+                cur_is_code = (a == BLK_CODE || a == BLK_MATH)
+                in_block = true
+            }
+        } else if kind == REC_RUN && in_block {
+            if cur.len() < 512 {
+                let take = std.num.min(payload.len(), 512 - cur.len())
+                cur.push_bytes(payload[0..take])
+            }
+        } else if kind == REC_BREAK && in_block {
+            if cur.len() < 512 { cur.push_byte(' ') }
+        } else if kind == REC_BLOCK_END && in_block {
+            in_block = false
+            if cur_is_code {
+                // Split code block into individual lines for thumbnail cards.
+                let view = cur.view_of()
+                let s0: u64 = 0
+                while s0 < view.len() && lines.len() < MAX_THUMB_LINES.to_u64() {
+                    let nl = std.bytes.find_byte(view, s0, view.len(), '\n')
+                    let seg = view[s0..nl]
+                    let lb = std.bytes.Bytes.new()
+                    lb.push_bytes(seg)
+                    lines.push((true, lb))
+                    s0 = if nl < view.len() { nl + 1 } else { view.len() }
+                }
+            } else {
+                let t = trim_slice(cur.view_of())
+                if !t.is_empty() {
+                    if !has_title && cur_blk == BLK_HEADING {
+                        let take = std.num.min(t.len(), 180u64)
+                        title.push_bytes(t[0..take])
+                        has_title = true
+                    } else if lines.len() < MAX_THUMB_LINES.to_u64() {
+                        let lb = std.bytes.Bytes.new()
+                        let take = std.num.min(t.len(), 256u64)
+                        lb.push_bytes(t[0..take])
+                        lines.push((false, lb))
+                    }
+                }
+            }
+            if has_title && lines.len() >= MAX_THUMB_LINES.to_u64() { break }
+        }
+    }
+
+    // Write compact thumbnail wire buffer.
+    let w = std.bytes.Bytes.new()
+    w.push_byte('S')
+    w.push_byte('M')
+    w.push_byte('T')
+    w.push_byte('H')
+    w.push_byte(1u8)
+    w.push_byte(0u8)
+    let total_recs = (if has_title { 1u64 } else { 0u64 }) + lines.len()
+    w.push_byte((total_recs & 255).to_u8())
+    w.push_byte(((total_recs >> 8) & 255).to_u8())
+
+    if has_title {
+        let tv = title.view_of()
+        w.push_byte(THUMB_TITLE)
+        w.push_byte(0u8)
+        w.push_byte((tv.len() & 255).to_u8())
+        w.push_byte(((tv.len() >> 8) & 255).to_u8())
+        w.push_bytes(tv)
+    }
+    for (is_code, lb) in lines {
+        let lv = lb.view_of()
+        if w.len() + 4 + lv.len() > out.len() { break }
+        w.push_byte(THUMB_LINE)
+        w.push_byte(if is_code { 1u8 } else { 0u8 })
+        w.push_byte((lv.len() & 255).to_u8())
+        w.push_byte(((lv.len() >> 8) & 255).to_u8())
+        w.push_bytes(lv)
+    }
+    let view = w.view_of()
+    let written = std.num.min(view.len(), out.len())
+    for i in 0..written { out[i] = view[i] }
+    written
+}

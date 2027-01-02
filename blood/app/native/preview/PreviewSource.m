@@ -6,7 +6,6 @@
 #include <unistd.h>
 
 const NSUInteger SMPreviewByteLimit = 256 * 1024;
-const NSUInteger SMPreviewInitialCharBudget = 4 * 1024;
 
 NSData *SMReadRegularFile(NSURL *url, NSUInteger limit, NSError **error) {
     if (!url || !url.isFileURL) {
@@ -18,7 +17,10 @@ NSData *SMReadRegularFile(NSURL *url, NSUInteger limit, NSError **error) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadInvalidFileNameError userInfo:nil];
         return nil;
     }
-    int fd = open(fsPath, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY | O_NOCTTY);
+    // Use O_NOFOLLOW (not O_NOFOLLOW_ANY) so regular files in directories
+    // reached through a symlink (/tmp, /var, linked Documents) remain readable,
+    // while symlink files themselves are refused.
+    int fd = open(fsPath, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
     if (fd < 0) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoPermissionError userInfo:nil];
         return nil;
@@ -143,12 +145,14 @@ static NSString *decodeLossyUTF8(const uint8_t *bytes, NSUInteger len) {
 
 @implementation SMPreviewSource
 
-- (instancetype)initWithText:(NSString *)text
-                   bytesRead:(NSUInteger)bytesRead
-                   truncated:(BOOL)truncated
-                 invalidUtf8:(BOOL)invalidUtf8
-                      hasNul:(BOOL)hasNul {
+- (instancetype)initWithUTF8Bytes:(NSData *)utf8Bytes
+                             text:(NSString *)text
+                        bytesRead:(NSUInteger)bytesRead
+                        truncated:(BOOL)truncated
+                      invalidUtf8:(BOOL)invalidUtf8
+                           hasNul:(BOOL)hasNul {
     if ((self = [super init])) {
+        _utf8Bytes = [utf8Bytes copy];
         _text = [text copy];
         _bytesRead = bytesRead;
         _truncated = truncated;
@@ -170,98 +174,19 @@ static NSString *decodeLossyUTF8(const uint8_t *bytes, NSUInteger len) {
     BOOL hasNul = (size > 0 && memchr(bytes, 0, size) != NULL);
     NSUInteger end = truncated ? utf8PrefixEnd(bytes, size, raw.length) : size;
 
+    NSData *slice = [NSData dataWithBytes:bytes length:end];
     NSString *strict = nil;
     if (!hasNul) {
         strict = [[NSString alloc] initWithBytes:bytes length:end encoding:NSUTF8StringEncoding];
     }
     BOOL invalidUtf8 = (strict == nil);
     NSString *text = strict ?: decodeLossyUTF8(bytes, end);
-    return [[self alloc] initWithText:text
-                            bytesRead:end
-                            truncated:truncated
-                          invalidUtf8:invalidUtf8
-                               hasNul:hasNul];
-}
-
-static NSString *trimWhitespace(NSString *s) {
-    return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-}
-
-- (NSString *)bodyForMDX:(BOOL)isMDX {
-    NSString *s = self.text;
-    if (s.length == 0) return s;
-
-    // Normalize CRLF and lone CR once so downstream line scanners stay simple.
-    if ([s rangeOfString:@"\r"].location != NSNotFound) {
-        s = [s stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
-        s = [s stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
-    }
-    if (s.length > 0 && [s characterAtIndex:0] == 0xFEFF) {
-        s = [s substringFromIndex:1];
-    }
-
-    NSUInteger pos = 0;
-    NSUInteger len = s.length;
-
-    // Strip a closed YAML frontmatter block at the start of the document.
-    if ([s hasPrefix:@"---"]) {
-        NSRange nl = [s rangeOfString:@"\n" options:0 range:NSMakeRange(0, len)];
-        NSUInteger lineEnd = (nl.location == NSNotFound) ? len : nl.location;
-        NSString *firstLine = trimWhitespace([s substringToIndex:lineEnd]);
-        if ([firstLine isEqualToString:@"---"] && nl.location != NSNotFound) {
-            NSUInteger scan = nl.location + 1;
-            BOOL closed = NO;
-            while (scan < len) {
-                NSRange nextNl = [s rangeOfString:@"\n" options:0 range:NSMakeRange(scan, len - scan)];
-                NSUInteger end = (nextNl.location == NSNotFound) ? len : nextNl.location;
-                NSString *line = trimWhitespace([s substringWithRange:NSMakeRange(scan, end - scan)]);
-                scan = (nextNl.location == NSNotFound) ? len : nextNl.location + 1;
-                if ([line isEqualToString:@"---"] || [line isEqualToString:@"..."]) {
-                    closed = YES;
-                    pos = scan;
-                    break;
-                }
-            }
-            if (!closed) pos = 0;
-        }
-    }
-
-    // For MDX, omit leading module import/export declarations (single or multiline).
-    if (isMDX) {
-        while (pos < len) {
-            NSRange nl = [s rangeOfString:@"\n" options:0 range:NSMakeRange(pos, len - pos)];
-            NSUInteger end = (nl.location == NSNotFound) ? len : nl.location;
-            NSString *trimmed = trimWhitespace([s substringWithRange:NSMakeRange(pos, end - pos)]);
-            if (trimmed.length == 0) {
-                pos = (nl.location == NSNotFound) ? len : nl.location + 1;
-                continue;
-            }
-            if ([trimmed hasPrefix:@"import "] || [trimmed hasPrefix:@"export "]) {
-                NSUInteger braceDepth = 0;
-                NSUInteger scan = pos;
-                while (scan < len) {
-                    NSRange lnl = [s rangeOfString:@"\n" options:0 range:NSMakeRange(scan, len - scan)];
-                    NSUInteger lend = (lnl.location == NSNotFound) ? len : lnl.location;
-                    NSString *chunk = [s substringWithRange:NSMakeRange(scan, lend - scan)];
-                    for (NSUInteger k = 0; k < chunk.length; k++) {
-                        unichar ch = [chunk characterAtIndex:k];
-                        if (ch == '{') braceDepth++;
-                        else if (ch == '}' && braceDepth > 0) braceDepth--;
-                    }
-                    scan = (lnl.location == NSNotFound) ? len : lnl.location + 1;
-                    NSString *t = trimWhitespace(chunk);
-                    if (braceDepth == 0 && (t.length == 0 || ![t hasSuffix:@","])) {
-                        break;
-                    }
-                }
-                pos = scan;
-                continue;
-            }
-            break;
-        }
-    }
-
-    return pos == 0 ? s : [s substringFromIndex:pos];
+    return [[self alloc] initWithUTF8Bytes:slice
+                                      text:text
+                                 bytesRead:end
+                                 truncated:truncated
+                               invalidUtf8:invalidUtf8
+                                    hasNul:hasNul];
 }
 
 @end
