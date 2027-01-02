@@ -55,6 +55,7 @@ pub struct Pane {
     pub host: u64
     selected: bool = true
     tab_changed: bool = true
+    sidebar_tabs_visible:bool=false
     peer_title: bool = false
     used: u64 = 0
     previous_tab: u64 = 0
@@ -498,7 +499,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
     else if p.motion.exit is .Some(previous) { previous.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.id) }
     if p.picker.kind==TAB_LIST && p.picker.focus && p.picker.edge_focus {
         p.stage.quad(plain(box(p.left()-2.0,p.top,2.0,p.h-p.top),all,page.solid(p.theme.accent,255),0,0.0),true)
-    } else if p.picker.kind==TAB_LIST && p.picker.focus && !p.picker.rows.is_empty() && p.motion.tab.ready {
+    } else if p.picker.kind==TAB_LIST && p.picker.focus && !p.picker.single_tab() && !p.picker.rows.is_empty() && p.motion.tab.ready {
         let r=p.picker.frame(p.w,p.h,p.top)
         let row=box(r.x+INSET,p.motion.tab.current,r.w-2.0*INSET,ROW)
         // Soften the stroke where it crosses letters between rows.

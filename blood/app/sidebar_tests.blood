@@ -1,0 +1,28 @@
+namespace app
+
+test "sidebar tab hit testing stops before the headings, including the last nine of twenty" {
+    let g=Picker {kind:TAB_LIST,docked:true,width:244.0}
+    for i in 0..20u64 { g.items.push(Choice {title:"$i.md",hint:"",host:i+1}) }
+    g.filter()
+    g.selected=19
+    g.section.path="/Notes"
+    g.navigation.rows.push(0)
+    let r=g.frame(1084.0,704.0,0.0)
+    assert g.first(r)==11 && g.last(r)==20
+    assert g.row_top(r,40.0,g.head()+8.0*ROW+6.0)==g.head()+8.0*ROW
+    assert g.row_top(r,40.0,g.section_y(r)+6.0)<0.0
+    assert g.heading_count(r)>1
+    assert !g.show_files() && g.folder_rows(r).is_empty()
+    g.files=true
+    assert g.show_files() && g.folder_rows(r)[0].at.y==g.heading_top(r)
+}
+
+test "sidebar does not repeat a single document as a tab" {
+    let g=Picker {kind:TAB_LIST,docked:true,width:244.0}
+    g.items.push(Choice {title:"README.md",hint:"",host:1})
+    g.filter()
+    let r=g.frame(404.0,300.0,0.0)
+    assert g.single_tab() && g.head()==0.0 && g.last(r)==0
+    assert g.section_y(r)==INSET
+    assert g.heading_count(r)>0 && r.w<=404.0*0.44
+}

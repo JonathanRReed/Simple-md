@@ -1148,9 +1148,9 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk, store.Native } {
     d.sweep(mut papers)
     d.poll_feed(mut papers)
+    d.restore_sidebar(papers)
     d.update_tabs(papers)
     d.sync_splits(papers)
-    d.restore_sidebar(papers)
     let config_due=if d.office.settings.reload_at!=0 { d.office.settings.reload_at } else { d.office.settings.retry }
     let wait = if config_due == 0 { IDLE } else { config_due.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
     if d.office.feed.pane!=0 { wait=std.num.min(wait,25) }
@@ -1218,6 +1218,11 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         if p.selected && p.reveal_at!=0 {
             if now>=p.reveal_at { p.reveal_zen(papers,true) }
             else { wait=std.num.min(wait,1+(p.reveal_at-now)/1_000_000) }
+        }
+        if p.selected && p.ready && p.picker.kind==TAB_LIST {
+            p.sync_headings(papers,now)
+            let due=p.picker.navigation.reload_at
+            if due>now { wait=std.num.min(wait,1+(due-now)/1_000_000) }
         }
         if p.selected && p.outline.open && p.outline.reload_at!=0 {
             if p.outline.reload_at==1 { p.outline.reload_at=now+180_000_000 }
@@ -1404,10 +1409,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let mode=if p.source_view.is_some() { 3u32 } else if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
             let compact=std.os.target_os()!=1u8 && p.compact_modes()
             let side=if p.outline.open || p.picker.docked { 16u32 } else { 0u32 }
-            let outline=p.outline.open || (!folder && p.picker.kind!=SIBLINGS)
             let mac_side=if std.os.target_os()==1u8 {
-                side | if p.picker.kind==TAB_LIST || d.office.settings.prefs.side_tabs() && !p.outline.open && p.picker.kind!=SIBLINGS { 64u32 }
-                    else if outline { 32u32 } else { 0u32 }
+                side | if p.outline.open { 32u32 } else if p.picker.kind==SIBLINGS { 0u32 } else { 64u32 }
             } else { 0u32 }
             Mac.toolbar(p.host,mode,if edits { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }) | (if compact { 8u32 } else { 0 }) | mac_side | (p.theme.accent<<8))
         }

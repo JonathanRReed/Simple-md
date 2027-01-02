@@ -65,6 +65,7 @@ int main(int argc,const char **argv) {
         [bar applyInk:ink accent:accent];
         bar.inset=82;
         bar.folder.hidden=NO;
+        if (getenv("FRAME_SIDEBAR")) bar.folder.contentTintColor=accent;
         bar.modes.selectedSegment=mode;
         [bar showName:@(argv[8])];
         [bar place:width];

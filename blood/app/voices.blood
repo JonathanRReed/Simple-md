@@ -63,7 +63,7 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
     if p.editor.client==0 && focus==0 { p.task_focus=0 }
     if p.picker.kind==QUICK && p.picker.scope_focus {
         focus=FIRST_CONTROL+controls.len()-1
-    } else if p.picker.focus && p.picker.selected < p.picker.rows.len() {
+    } else if p.picker.focus && !p.picker.single_tab() && p.picker.selected < p.picker.rows.len() {
         let g: view Picker = p.picker
         let r = g.frame(p.w,p.h,p.top)
         let item: view Choice = g.items[g.rows[g.selected]]
@@ -147,12 +147,15 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
             out.push(Control { label:"Outline",role:.Button,at:box(x+INSET+w,y+STEP,w,ROW) })
         }
         let filter = if tabs { "Filter tabs ${p.picker.query}" } else if p.picker.docked { "Filter files ${p.picker.query}" } else { "Filter headings ${p.outline.query}" }
-        out.push(Control { label:filter,role:.TextField,at:box(x+INSET,y+40.0,w*2.0,ROW) })
+        if !p.picker.single_tab() {
+            out.push(Control { label:filter,role:.TextField,at:box(x+INSET,y+40.0,w*2.0,ROW) })
+            if tabs { out.push(Control { label:"New Tab",role:.Button,at:box(p.left()-40.0,y,36.0,36.0) }) }
+        }
         if p.picker.docked {
             let g: view Picker = p.picker
             let r = g.frame(p.w,p.h,p.top)
             let top = r.y+SIDE_HEAD
-            for i in g.first(r)..g.rows.len() {
+            for i in g.first(r)..g.last(r) {
                 if top+ROW>p.h-INSET { break }
                 let item: view Choice = g.items[g.rows[i]]
                 let label = if item.folder { "Folder ${item.title}" } else { item.title.clone() }
@@ -161,6 +164,19 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 if item.pane!="" { label.push(", ${item.pane} pane") }
                 out.push(Control { label,role:.Button,at:box(INSET,top,w*2.0,ROW),selected:tabs && p.focused_id()==item.host })
                 top+=ROW
+            }
+            if g.has_headings() {
+                out.push(Control { label:"Headings",role:.Button,at:g.section_button(r,false),selected:!g.show_files() })
+                if g.section.path!="" { out.push(Control { label:"Files",role:.Button,at:g.section_button(r,true),selected:g.show_files() }) }
+                if !g.show_files() {
+                    let nav:view Outline=g.navigation
+                    let y=g.heading_top(r)
+                    for i in nav.first..std.num.min(nav.first+g.heading_count(r),nav.rows.len()) {
+                        let index=nav.rows[i]
+                        out.push(Control {label:nav.headings[index].title.clone(),role:.Button,at:box(INSET,y,w*2.0,ROW),selected:nav.active==index})
+                        y+=ROW
+                    }
+                }
             }
             for row in g.folder_rows(r) {
                 let label=if row.path=="" { if g.section.closed { "Expand ${row.title}" } else { "Collapse ${row.title}" } } else { row.title.clone() }

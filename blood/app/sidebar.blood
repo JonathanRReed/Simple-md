@@ -1,0 +1,132 @@
+namespace app
+
+// Tabs and the lower list scroll independently. Use the same row bounds
+// for drawing, hit testing, drag targets and accessibility.
+fn Picker.single_tab(g:Picker) -> bool { g.kind==TAB_LIST && g.items.len()==1 && g.query=="" }
+
+fn Picker.tab_capacity(g:Picker, r:page.Rect) -> u64 {
+    if g.single_tab() { return 0 }
+    let room=std.num.max(ROW,r.h-g.head()-INSET)
+    if g.kind!=TAB_LIST || g.query!="" || (g.navigation.rows.is_empty() && g.section.path=="") { return (room/ROW).to_u64() }
+    std.num.clamp(std.f32.floor(room*0.5/ROW),1.0,9.0).to_u64()
+}
+
+fn Picker.last(g:Picker,r:page.Rect) -> u64 {
+    if g.kind!=TAB_LIST { return g.rows.len() }
+    std.num.min(g.rows.len(),g.first(r)+g.tab_capacity(r))
+}
+
+fn Picker.has_headings(g:Picker) -> bool {
+    g.kind==TAB_LIST && g.query=="" && !g.navigation.rows.is_empty()
+}
+
+fn Picker.show_files(g:Picker) -> bool { !g.has_headings() || (g.files && g.section.path!="") }
+
+fn Picker.section_y(g:Picker,r:page.Rect) -> f32 {
+    r.y+g.head()+std.num.min(g.tab_capacity(r),g.rows.len()).to_f32()*ROW+INSET
+}
+
+fn Picker.section_button(g:Picker,r:page.Rect,files:bool) -> page.Rect {
+    let w=(r.w-2.0*INSET)*0.5
+    box(r.x+INSET+if files { w } else { 0.0 },g.section_y(r),w,ROW)
+}
+
+fn Picker.heading_top(g:Picker,r:page.Rect) -> f32 { g.section_y(r)+ROW+STEP }
+fn Picker.heading_count(g:Picker,r:page.Rect) -> u64 {
+    (std.num.max(0.0,r.y+r.h-g.heading_top(r)-STEP)/ROW).to_u64()
+}
+
+fn Pane.sync_headings(mut p:Pane,papers:Vec<Paper>,now:u64) {
+    let right=p.split.focused && !p.split.right.is_empty()
+    let id=if right { p.split.id } else { p.id }
+    let revision=if right { p.split.revision } else { p.revision }
+    if id!=p.picker.navigation_id || revision!=p.picker.revision {
+        if id==p.picker.navigation_id && p.editor.client!=0 {
+            if p.picker.navigation.reload_at==0 { p.picker.navigation.reload_at=now+180_000_000 }
+            if p.picker.navigation.reload_at>now { return }
+        }
+        let i=paper_of(papers,id) ?? { return }
+        p.picker.navigation.load(papers[i])
+        p.picker.navigation_id=id
+        p.picker.revision=revision
+        p.dirty=true
+    }
+    if p.picker.show_files() { return }
+    let r=p.picker.frame(p.w,p.h,p.top)
+    let at=if right { p.split.right[0].source_of(p.split.right[0].reading().0) }
+        else if p.editor.client!=0 { p.editor.last.head } else { p.page.source_of(p.page.reading().0) }
+    let count=p.picker.heading_count(r)
+    p.picker.navigation.follow(at,count)
+    p.picker.navigation.first=std.num.min(p.picker.navigation.first,p.picker.navigation.rows.len().saturating_sub(count))
+}
+
+fn Pane.goto_sidebar_heading(mut p:Pane,papers:Vec<Paper>,at:u64) needs { Mac,page.Shaper } {
+    let id=p.picker.navigation_id
+    let right=p.split.focused && !p.split.right.is_empty()
+    if id!=p.focused_id() || p.picker.revision!=(if right { p.split.revision } else { p.revision }) { return }
+    let i=paper_of(papers,id) ?? { return }
+    p.picker.focus=false
+    p.dirty=true
+    Mac.picker(p.host,0)
+    if right {
+        p.split.right[0].navigate(papers[i].syntax(),papers[i].content(),p.split.right[0].display_place(at),8.0)
+    } else if p.editor.client!=0 {
+        p.editor.jump=.Some((at,p.revision))
+    } else {
+        p.following=false
+        p.page.navigate(papers[i].syntax(),papers[i].content(),p.page.display_place(at),8.0)
+    }
+}
+
+fn sidebar_thumb(mut s:Stage,t:page.Theme,r:page.Rect,y:f32,start:u64,count:u64,total:u64) {
+    if count==0 || total<=count { return }
+    let h=count.to_f32()*ROW
+    let thumb=std.num.max(16.0,h*count.to_f32()/total.to_f32())
+    let at=y+(h-thumb)*start.to_f32()/(total-count).to_f32()
+    s.quad(plain(box(r.x+r.w-6.0,at,3.0,thumb),r,page.solid(t.muted,180),0,1.5),true)
+}
+
+fn Picker.draw_sections(g:Picker,mut s:Stage,t:page.Theme,r:page.Rect) needs { page.Shaper } {
+    let ink=page.solid(t.ink,255)
+    let muted=page.solid(t.muted,255)
+    let accent=page.solid(t.accent,255)
+    if !g.single_tab() {
+        if r.w>=175.0 {
+            let _=s.say("${g.items.len()}",r.x+92.0,r.y+25.0,12.0,500,muted,r,true)
+        }
+        s.symbol("plus",r.x+r.w-30.0,r.y+12.0,14.0,muted,r,ICON,true)
+        sidebar_thumb(mut s,t,r,r.y+g.head(),g.first(r),g.tab_capacity(r),g.rows.len())
+    }
+    if !g.has_headings() { return }
+    let files=g.show_files()
+    let y=g.section_y(r)
+    if !g.single_tab() { s.quad(plain(box(r.x+14.0,y-2.0,r.w-28.0,0.5),r,page.solid(t.rule,255),0,0.0),true) }
+    for option in [false,true] {
+        if option && g.section.path=="" { continue }
+        let rect=g.section_button(r,option)
+        let active=files==option
+        let label=if option { "Files" } else { "Headings" }
+        let _=s.say(label,rect.x+3.0,rect.y+22.0,if r.w<172.0 { 11.5 } else { 12.5 },if active { 600 } else { 400 },if active { ink } else { muted },rect,true)
+        if !option && r.w>=210.0 {
+            let _=s.say("${g.navigation.rows.len()}",rect.x+69.0,rect.y+22.0,12.0,400,muted,rect,true)
+        }
+    }
+    if files { return }
+    let nav:view Outline=g.navigation
+    let top=g.heading_top(r)
+    let count=g.heading_count(r)
+    sidebar_thumb(mut s,t,r,top,nav.first,count,nav.rows.len())
+    for i in nav.first..std.num.min(nav.first+count,nav.rows.len()) {
+        let h:view markdown.Heading=nav.headings[nav.rows[i]]
+        let active=nav.active==nav.rows[i]
+        let row=box(r.x+INSET,top,r.w-2.0*INSET,ROW)
+        s.row_state(t,row,r,false,false,g.hot_y==top)
+        let x=row.x+10.0+9.0*std.num.min(h.level.saturating_sub(1),5).to_f32()
+        if active { s.quad(plain(box(row.x,top+8.0,2.5,16.0),r,accent,0,1.25),true) }
+        let color=if active { accent } else { ink }
+        let weight=if active { 600u32 } else { 400u32 }
+        let name=s.fitted(h.title,row.x+row.w-x,13.0,weight,color)
+        let _=s.say(name,x,top+21.0,13.0,weight,color,row,true)
+        top+=ROW
+    }
+}

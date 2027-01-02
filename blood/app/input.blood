@@ -441,8 +441,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             }
             return
         }
-        if ev.kind==4 && x<edge && y>=top && y<top+40.0 {
-            if d.panes[k].picker.kind==TAB_LIST { return }
+        if !tabs && ev.kind==4 && x<edge && y>=top && y<top+40.0 {
             let files = x < edge*0.5
             if files && d.panes[k].outline.open { return d.command(papers,SIBLINGS,host,jobs) }
             if !files && d.panes[k].picker.docked { return d.command(papers,OUTLINE,host,jobs) }
