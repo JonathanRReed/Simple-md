@@ -23,10 +23,11 @@ NOTES = HOME/"Walk notes"
 NOTES.mkdir(exist_ok=True)
 SETTINGS = HOME/".config/simplemd-blood"
 NAME = "SimpleMD Blood.exe" if win else "simplemd-blood"
+# Both apps are called SimpleMD. On the Mac, somebody who keeps both has renamed the older one first.
+NEW_ID, OLD_ID = "com.jonathanrreed.simplemd-blood", "com.jonathanreed.simplemd"
+APP, OLD = Path("/Applications/SimpleMD.app"), Path("/Applications/SimpleMD 0.5.app")
 results, count, case_name = [], 0, ""
-SUMS = {"SimpleMD-macOS-arm64.dmg": "7dfc593ae74218ccd06fc7d98f16b8c894b69f1f6223af848e14e829722540da",
-        "SimpleMD-Windows-x64-Setup.exe": "afb9d2cd8bad4208ebfd922febe37148d2daaf4808d957a6cd2e5805c33af21e",
-        "SimpleMD-Linux-x64.deb": "3ce31f2f678597ca6ffc9bdc26accaa09825364f45a2b85ce6392ce27b52ee49"}
+SUMS = {name: want for want, name in (line.split() for line in (Path(__file__).parent/"SUMS").read_text().splitlines())}
 
 
 def note(what, ok=None, **more):
@@ -297,6 +298,8 @@ def install():
         run("xattr", "-r", "-w", "com.apple.quarantine", mark, "/Applications/SimpleMD.app")
         said = run("spctl", "-a", "-vv", "-t", "exec", "/Applications/SimpleMD.app", check=False)
         note("Apple has checked the app", "accepted" in said and "Notarized" in said, said=said)
+        if "accepted" not in said:
+            run("xattr", "-r", "-d", "com.apple.quarantine", APP, check=False)  # a rehearsal with the file before signing
         size = sum(f.stat().st_size for f in Path("/Applications/SimpleMD.app").rglob("*") if f.is_file() and not f.is_symlink())
         note("installed size is 5.8 MB", size == 5812306, bytes=size)
     elif win:
@@ -339,7 +342,7 @@ def install():
     note("the default editor is the same after installing", default_app() == before["default"], was=before["default"], now=default_app())
 
 
-def old_app():
+def old_app(rename=True):
     """The real 0.5.0 beside it, opened once so that it has its own settings."""
     if mac:
         place = Path(os.environ["RUNNER_TEMP"])/"old-volume"
@@ -347,7 +350,7 @@ def old_app():
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", place, FILES/"SimpleMD-0.5.0-mac-arm64.dmg", limit=120)
         run("ditto", place/"SimpleMD.app", "/Applications/SimpleMD.app", limit=120)
         run("hdiutil", "detach", place)
-        run("open", "-a", "/Applications/SimpleMD.app", NOTES/"Tour.md")
+        run("open", "-a", APP, NOTES/"Tour.md")
     else:
         run(FILES/"SimpleMD-0.5.0-win-x64.exe", "/S", limit=180)
         places = [Path(os.environ["LOCALAPPDATA"])/"Programs", Path("C:/Program Files")]
@@ -363,13 +366,15 @@ def old_app():
         if not place.exists():
             place.parent.mkdir(parents=True, exist_ok=True)
             place.write_text("# made by the check, must stay\n")
+    if mac and rename:
+        APP.rename(OLD)
 
 
 def quit_old():
     if mac:
-        run("osascript", "-e", 'quit app "SimpleMD"', check=False, limit=20)
+        run("osascript", "-e", f'quit app id "{OLD_ID}"', check=False, limit=20)
         time.sleep(2)
-        run("pkill", "-f", "/Applications/SimpleMD.app/", check=False)
+        run("pkill", "-x", "SimpleMD", check=False)
     else:
         run("taskkill", "/F", "/IM", "SimpleMD.exe", check=False)
     time.sleep(1)
@@ -814,14 +819,14 @@ def beside():
     note("the default editor is still the same after using it", default_app() == before["default"], was=before["default"], now=default_app())
     if not linux:
         if mac:
-            run("open", "-a", "/Applications/SimpleMD.app", NOTES/"Tour export.md")
+            run("open", "-a", OLD, NOTES/"Tour export.md")
         else:
             sp.Popen([before["old-exe"], str(NOTES/"Tour export.md")])
         start(NOTES/"Tour export.md")
         time.sleep(9)
         look("both-apps")
         note("both apps run at the same time", alive() and bool(
-            run("pgrep", "-f", "/Applications/SimpleMD.app/Contents/MacOS", check=False) if mac else "SimpleMD.exe" in run("tasklist", check=False)))
+            run("pgrep", "-x", "SimpleMD", check=False) if mac else "SimpleMD.exe" in run("tasklist", check=False)))
         quit_old()
         leave()
     if mac:
@@ -880,6 +885,9 @@ def dialogs():
         time.sleep(1.2)
         place = target or path
         ok = place.exists() and "zqk" in place.read_text(encoding="utf-8")
+        if not ok and "Compare" in what:
+            # Save asks for a version first. The words are in the recovery copy then.
+            ok = any(b"zqk" in f.read_bytes() for d in (SETTINGS, NOTES/".drafts") if d.exists() for f in d.rglob("*.smd"))
         more = {}
         if not ok:
             look(what.replace(" ", "-").replace(",", "")+"-missing")
@@ -932,11 +940,19 @@ def dialogs():
     attempt("Save As, Cancel", lambda: keys("cmd", "shift", "s"), cancel)
     attempt("Save As, OK", lambda: keys("cmd", "shift", "s"), lambda: (keys("cmd", "a"), write(f"Dialogs as {serial}"), enter(), time.sleep(1.5)),
             target=lambda: max(NOTES.glob(f"Dialogs as {serial}*"), key=lambda p: p.stat().st_mtime, default=path))
-    attempt("Export as PDF, Escape", palette("Export as PDF"), escape)
-    attempt("Export as PDF, OK", palette("Export as PDF"), lambda: (enter(), time.sleep(3), win and front()))
-    attempt("Print, Escape", lambda: keys("cmd", "p"), lambda: (time.sleep(2), escape()))
+    # Print and Export belong to the page: to Read with Escape, and back to writing after the dialog.
+    def page(show):
+        return lambda: (keys("Escape"), time.sleep(.6), show())
+
+    def back_to(close):
+        return lambda: (close(), time.sleep(1), keys("cmd", "alt", "1"))
+    attempt("Export as PDF, Escape", page(palette("Export as PDF")), back_to(escape))
+    attempt("Export as PDF, OK", page(palette("Export as PDF")), back_to(lambda: (enter(), time.sleep(4), win and front())))
+    attempt("Print, Escape", page(lambda: keys("cmd", "p")), back_to(lambda: (time.sleep(3), look("print"), escape())))
     attempt("Find, closed with Escape after a search", lambda: (keys("cmd", "f"), time.sleep(.5), write("Line 4")), escape)
     attempt("Settings, closed", lambda: keys("cmd", "," if mac else "comma"), lambda: keys("cmd", "w") if mac else escape())
+
+    attempt("a second window, closed", lambda: (command("New Window"), time.sleep(1)), lambda: keys("cmd", "w"))
 
     def conflict():
         write("mine")
@@ -974,14 +990,187 @@ def dialogs():
     config("")
 
 
+def bundle(place):
+    return run("defaults", "read", place/"Contents/Info", "CFBundleIdentifier", check=False)
+
+
+def finder_copy(app):
+    """Copies an app into Applications the way a person does it, with Finder in front."""
+    run("open", "-R", app)
+    time.sleep(3)
+    keys("cmd", "c")
+    time.sleep(1)
+    run("open", "/Applications")
+    time.sleep(3)
+    keys("cmd", "v")
+    time.sleep(4)
+
+
+def volume(image):
+    return Path(run("hdiutil", "attach", "-readonly", image, limit=120).splitlines()[-1].split("\t")[-1].strip())
+
+
+def menu_entries():
+    return sorted(p.stem for p in (Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs").rglob("*.lnk") if "simplemd" in p.stem.lower())
+
+
+def listed():
+    ask = ("Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | "
+           "Where-Object DisplayName -like 'SimpleMD*' | ForEach-Object { $_.DisplayName+' | '+$_.DisplayVersion+' | '+$_.UninstallString }")
+    return run("powershell", "-NoProfile", "-Command", ask).splitlines()
+
+
+def replace_windows():
+    note("the Start menu tells both apart", menu_entries() == ["SimpleMD", "SimpleMD 0.6"], shown=menu_entries())
+    both = listed()
+    note("the list of installed apps tells both apart", len(both) == 2 and len({b.rsplit(" | ", 1)[0] for b in both}) == 2, shown=both)
+    keys("ctrl", "Escape")
+    time.sleep(2)
+    write("SimpleMD")
+    time.sleep(4)
+    look("start-menu")
+    keys("Escape")
+    place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
+    run(place/"Uninstall.exe", "/S", check=False)
+    for _ in range(60):
+        if not place.exists():
+            break
+        time.sleep(.5)
+    note("removing 0.6 leaves 0.5 alone", Path(before["old-exe"]).exists() and menu_entries() == ["SimpleMD"]
+         and fingerprint(*OLD_PLACES) == before["old"], shown=menu_entries())
+    run(next(FILES.glob("*Setup.exe")), "/S", limit=120)
+    time.sleep(2)
+    old = [b.rsplit(" | ", 1)[1] for b in listed() if "0.5.0" in b][0]
+    found = re.match(r'"([^"]+)"', old)
+    run(found[1] if found else old, "/S", check=False, limit=120)
+    time.sleep(12)
+    note("removing 0.5 leaves 0.6 alone", (place/"SimpleMD Blood.exe").exists() and menu_entries() == ["SimpleMD 0.6"], shown=menu_entries())
+    start(NOTES/"Tour.md")
+    note("0.6 still opens a note", see("North Pier", 20))
+    leave()
+
+
+def replaced():
+    """Applications already has SimpleMD.app. What Finder asks, what stays, and how to go back."""
+    if win:
+        return replace_windows()
+    support = [HOME/"Library/Application Support/SimpleMD", HOME/".config/simplemd"]
+    APP.exists() and shutil.rmtree(APP)
+    OLD.exists() and OLD.rename(APP)
+    run(str(Path("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")), "-f", APP, check=False)
+    tour = NOTES/"Kept.md"
+    tour.write_text("# Kept\n\nThis note is on the disk.\n")
+    # Words in the old app that were never saved.
+    run("open", "-a", APP, tour)
+    time.sleep(8)
+    look("old-open")
+    keys("cmd", "e")
+    time.sleep(1.5)
+    press("This note")
+    keys("cmd", "Down")
+    write("Unsaved words of the old app.")
+    time.sleep(4)
+    look("old-unsaved")
+    new = volume(next(FILES.glob("*macOS-arm64.dmg")))
+    finder_copy(new/"SimpleMD.app")
+    look("finder-while-0.5-runs")
+    note("what Finder says while 0.5 runs", None, shown=words()[:600])
+    keys("Escape")
+    time.sleep(1)
+    note("Escape changes nothing", bundle(APP) == OLD_ID)
+    run("pkill", "-9", "-x", "SimpleMD", check=False)
+    time.sleep(2)
+    kept, notes = fingerprint(*support), fingerprint(NOTES)
+    before["previews"] = run("pluginkit", "-m", "-A", "-D", "-v", check=False)
+    note("Finder previews of 0.5 are there", None, shown=[l for l in before["previews"].splitlines() if "simplemd" in l.lower()])
+    was = default_app()
+    finder_copy(new/"SimpleMD.app")
+    shown = words(look("finder-asks"))
+    note("Finder asks before it replaces", "replace" in shown.lower(), shown=shown[:600])
+    press("Replace")
+    for _ in range(30):
+        time.sleep(1)
+        if bundle(APP) == NEW_ID:
+            break
+    time.sleep(3)
+    look("finder-after")
+    note("0.6 is in its place", bundle(APP) == NEW_ID)
+    note("the notes are unchanged", fingerprint(NOTES) == notes)
+    note("settings and drafts of 0.5 are still on the disk, unchanged", fingerprint(*support) == kept and len(kept) > 3, files=len(kept))
+    start(tour)
+    note("0.6 opens the note", see("on the disk", 25))
+    look("new-open")
+    leave()
+    note("settings and drafts of 0.5 are still unchanged after using 0.6", fingerprint(*support) == kept)
+    time.sleep(5)
+    left = run("pluginkit", "-m", "-A", "-D", "-v", check=False)
+    note("Finder previews after replacing", None, shown=[l for l in left.splitlines() if "simplemd" in l.lower()])
+    note("the command of 0.5 after replacing", None, there=(APP/"Contents/Resources/native/simplemd").exists())
+    note("what opens a note with a double click after replacing", None, was=was, now=default_app())
+    # Ours is the choice now, so a double click on the note is the normal way in.
+    note("choosing 0.6 for Markdown", None, said=run(os.environ["HAND"], "choose", APP, tour, check=False))
+    time.sleep(2)
+    words_now = words(look("choosing"))
+    if "use" in words_now.lower() and default_app() != str(APP):
+        press("Use")
+    config("autosave = false\n")
+    run("open", "-R", tour)
+    time.sleep(3)
+    keys("cmd", "Down")
+    note("a double click opens the note in 0.6", see("on the disk", 20) and alive(), now=default_app())
+    keys("cmd", "alt", "1")
+    time.sleep(1)
+    command("Go to Line")
+    write("3")
+    keys("Return")
+    time.sleep(1)
+    write("zqk")
+    time.sleep(.6)
+    keys("cmd", "s")
+    time.sleep(1.5)
+    look("double-click")
+    note("typing goes on after a dialog when the note was opened with a double click", "zqk" in tour.read_text())
+    config("")
+    leave()
+    # And back.
+    old = volume(FILES/"SimpleMD-0.5.0-mac-arm64.dmg")
+    finder_copy(old/"SimpleMD.app")
+    look("finder-asks-back")
+    press("Replace")
+    for _ in range(60):
+        time.sleep(1)
+        if bundle(APP) == OLD_ID:
+            break
+    time.sleep(5)
+    note("0.5 is back", bundle(APP) == OLD_ID)
+    run("open", "-a", APP)
+    time.sleep(10)
+    shown = squeeze(words(look("old-again")))
+    note("0.5 has its unsaved words again", "unsavedwords" in shown or None, shown=shown[:300])
+    quit_old()
+    # Somebody who wants both renames 0.5 first. Then Finder has nothing to ask.
+    APP.rename(OLD)
+    finder_copy(new/"SimpleMD.app")
+    time.sleep(4)
+    shown = words(look("both-in-applications"))
+    note("after renaming 0.5, Finder asks nothing and both are there", bundle(APP) == NEW_ID and bundle(OLD) == OLD_ID and "replace" not in shown.lower())
+    run("open", "-a", OLD, tour)
+    start(tour)
+    time.sleep(8)
+    look("both-open")
+    note("both run at the same time", alive() and bool(run("pgrep", "-x", "SimpleMD", check=False)))
+    quit_old()
+    leave()
+
+
 CASES = [("install", install), ("first", first), ("typing", typing), ("writing", writing), ("mdx", mdx), ("export", export), ("paper", paper),
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
-         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs)]
+         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
-             dialogs="install dialogs")
+             dialogs="install dialogs", replace="install replaced")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue

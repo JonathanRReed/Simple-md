@@ -1,4 +1,4 @@
-// hand size | click X Y | key CODE,MODS... | handler FILE: the mouse, the screen and the default app on GitHub's Mac. Used by walk.py only.
+// hand size | click X Y | key CODE,MODS... | handler FILE | choose APP FILE: the mouse, the screen and the default app on GitHub's Mac. Used by walk.py only.
 #import <Cocoa/Cocoa.h>
 int main(int n, char **v) { @autoreleasepool {
     if (!getenv("GITHUB_ACTIONS")) return 1;
@@ -8,6 +8,16 @@ int main(int n, char **v) { @autoreleasepool {
     else if ([what isEqual:@"handler"]) {
         NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL fileURLWithPath:@(v[2])]];
         printf("%s\n", app ? app.path.UTF8String : "none");
+    } else if ([what isEqual:@"choose"]) {
+        // choose APP FILE: the app becomes the one that opens files of this kind.
+        NSURL *file = [NSURL fileURLWithPath:@(v[3])];
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:[NSURL fileURLWithPath:@(v[2])]
+            toOpenContentTypeOfFileAtURL:file completionHandler:^(NSError *error) {
+                printf("%s\n", error ? error.description.UTF8String : "chosen");
+                dispatch_semaphore_signal(done);
+            }];
+        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
     } else if ([what isEqual:@"key"]) {
         // MODS: 1 Command, 2 Shift, 4 Option, pressed and let go like the keys on a keyboard.
         // Arrows and Page keys carry the flags a keyboard gives them.
