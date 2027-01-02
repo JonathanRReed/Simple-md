@@ -65,12 +65,15 @@ int main(int argc,const char **argv) {
         [bar applyInk:ink accent:accent];
         bar.inset=82;
         bar.folder.hidden=NO;
-        if (getenv("FRAME_SIDEBAR")) bar.folder.contentTintColor=accent;
+        NSColor *paper=rgb(dark?"181614":"f9f6f0");
+        ((SmModeCell *)bar.modes.cell).paper=paper;
+        if (getenv("FRAME_SIDEBAR")) { bar.folder.contentTintColor=accent; bar.folder.paper=paper; }
         bar.modes.selectedSegment=mode;
         [bar showName:@(argv[8])];
         [bar place:width];
         assert(!root.window && !bar.window && !NSApp.windows.count);
-        assert(NSMidX(bar.filename.frame)==width/2 && NSMaxX(bar.filename.frame)<NSMinX(bar.frame));
+        assert(NSMidX(bar.filename.frame)==width/2 && NSMaxX(bar.filename.frame)+24<=NSMinX(bar.frame));
+        assert(NSMaxX(bar.folder.frame)+24<=NSMinX(bar.filename.frame));
         root.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
         NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:width*2
             pixelsHigh:height*2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO

@@ -1441,17 +1441,18 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].tab_focus=0
             Mac.tab_focus(host,0)
         }
-        if tag==TAB_LIST {
+        if tag==TAB_LIST || tag==SIDEBAR_BUTTON {
             if !d.panes[k].ready { return }
             let hide=d.office.settings.prefs.tab_side && !d.office.settings.prefs.tab_collapsed
             if !d.office.settings.prefs.tab_side { d.office.settings.prefs.return_tabs=true }
             d.office.settings.prefs.tab_side=true
             d.office.settings.prefs.tab_collapsed=hide
             if hide { d.panes[k].dismiss_picker() }
-            else { d.pick(k,tag,papers) }
+            else { d.pick(k,TAB_LIST,papers,"",tag!=SIDEBAR_BUTTON) }
             return d.panes[k].fit(papers)
         }
         if tag==FOCUS_TABS && d.panes[k].picker.kind==TAB_LIST {
+            d.panes[k].picker.filter_open=true
             d.panes[k].picker.edge_focus=false
             d.panes[k].picker.focus=true
             d.panes[k].dirty=true

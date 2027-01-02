@@ -1051,7 +1051,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         }
         "grab-tab" | "over-tab" | "release-tab" => {
             if d.panes[k].picker.kind!=TAB_LIST || !d.office.headless { return false }
-            let y=d.panes[k].top+SIDE_HEAD+n.to_f32()*ROW+if b=="after" { 24.0 } else { 8.0 }
+            let y=d.panes[k].top+d.panes[k].picker.head()+n.to_f32()*ROW+if b=="after" { 24.0 } else { 8.0 }
             let kind=if what=="grab-tab" { 4u32 } else if what=="over-tab" { 3u32 } else { 5u32 }
             d.event(mut papers,host,event(kind,0,50.0,y),jobs)
         }

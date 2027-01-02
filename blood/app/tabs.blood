@@ -472,9 +472,7 @@ fn Desk.restore_sidebar(mut d: Desk,papers: Vec<Paper>) needs { Mac } {
         let p: view Pane=d.panes[k]
         if !p.selected { continue }
         if p.ready && p.picker.kind==0 && !p.outline.open && !p.find.open && !p.zen {
-            d.pick(k,TAB_LIST,papers)
-            d.panes[k].picker.focus=false
-            Mac.picker(d.panes[k].host,0)
+            d.pick(k,TAB_LIST,papers,"",false)
         }
     }
 }

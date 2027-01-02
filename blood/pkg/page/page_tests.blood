@@ -668,6 +668,7 @@ test "configured marks keep readable colors and adjust low contrast without losi
         for family in 0..4u32 {
             for dark in [false,true] {
                 let t=Theme.styled(dark,1.0,Appearance {family})
+                assert wcag_contrast(t.sidebar_ink(),t.sidebar)>=4.5
                 let style=ChangeStyle {added:t.back, removed:t.ink, size:2}
                 t.changes=t.mark_style(style)
                 assert t.changes.size==2 && t.deleted_ink()==t.ink

@@ -29,6 +29,7 @@ struct Picker {
     navigation: Outline = Outline {}
     navigation_id:u64=0
     files:bool=false
+    filter_open:bool=false
     pan_x:f32 = 0.0
     pan_y:f32 = 0.0
     chart_request:u64 = 0
@@ -296,7 +297,7 @@ fn Pane.browse(mut p: Pane, file: str, direction: i32) needs { Mac } {
     Mac.siblings(p.id, p.choice, direction, file)
 }
 
-fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = "") needs { Mac } {
+fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = "",take_focus:bool=true) needs { Mac } {
     if kind == SIBLINGS && !d.menu_for(k).folders { return }
     let picker = Picker { kind, home:d.office.home.clone(), everywhere:d.office.scopes.get(d.panes[k].host) ?? d.office.settings.prefs.everywhere }
     if kind==TAB_LIST {
@@ -395,9 +396,10 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
         picker.filter()
         if query!="" { d.scan_picker(k,papers,mut picker) }
     }
+    picker.focus=take_focus
     d.panes[k].picker = picker
     d.panes[k].dirty = true
-    Mac.picker(d.panes[k].host, 1)
+    Mac.picker(d.panes[k].host,if take_focus { 1 } else { 0 })
 }
 
 fn Pane.dismiss_picker(mut p: Pane) needs { Mac } {
@@ -420,7 +422,7 @@ fn Picker.frame(p: Picker, w: f32, h: f32, top: f32) -> page.Rect {
     box((w-width)*0.5,y,width,height)
 }
 
-fn Picker.head(p: Picker) -> f32 { if p.single_tab() { 0.0 } else if p.docked { SIDE_HEAD } else { SEARCH_HEAD } }
+fn Picker.head(p: Picker) -> f32 { if p.single_tab() { 0.0 } else if p.kind==TAB_LIST && !p.filter_open && p.query=="" { 44.0 } else if p.docked { SIDE_HEAD } else { SEARCH_HEAD } }
 
 fn Picker.first(p: Picker, rect: page.Rect) -> u64 {
     if p.single_tab() { return 0 }
@@ -529,6 +531,10 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
                 return d.command(papers,NEW_TAB,host,jobs)
             }
             if picker.has_headings() {
+                if x>=r.w-38.0 && y>=picker.section_y(r) && y<picker.section_y(r)+ROW {
+                    d.panes[k].picker=move picker
+                    return d.command(papers,OUTLINE,host,jobs)
+                }
                 for files in [false,true] {
                     if picker.section_button(r,files).holds(x,y) && (!files || picker.section.path!="") {
                         picker.files=files
@@ -547,7 +553,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
                     }
                 }
             }
-            if !picker.single_tab() && y>=r.y+40.0 && y<r.y+72.0 {
+            if picker.head()==SIDE_HEAD && y>=r.y+40.0 && y<r.y+72.0 {
                 let end=picker.query.len()
                 picker.field.select(end,end)
                 d.panes[k].picker=move picker
@@ -631,7 +637,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
                     }
                 } else { d.choose_tab(j) }
                 let owner=d.pane_of(0,host) ?? { return }
-                d.pick(owner,TAB_LIST,papers)
+                d.pick(owner,TAB_LIST,papers,"",ev.kind!=4)
                 if ev.kind==4 && (ev.mods>>16)&3==0 && picker.query=="" {
                     d.panes[owner].picker.tab_drag=TabDrag { source:item.host,y:ev.b.to_f32()/16.0 }
                 }
@@ -717,7 +723,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
     let ink = page.solid(t.ink,255)
     let muted = page.solid(t.muted,255)
     if p.single_tab() { s.quad(plain(r,r,page.solid(t.sidebar,255),0,0.0),true) }
-    else if p.docked { s.side_head(t,r,p.kind,p.focus,p.query,!p.field.selection.is_empty()) } else {
+    else if p.docked { s.side_head(t,r,p.kind,p.focus,p.query,!p.field.selection.is_empty(),p.head()==SIDE_HEAD) } else {
         s.quad(plain(all,all,if t.dark { 0x00000032 } else { 0x1c191514 },0,0.0),true)
         s.quad(plain(r,all,page.solid(t.back,255),page.solid(t.rule,255),PANEL),true)
         let label = if p.kind == CHECK_LINKS {
@@ -796,7 +802,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
             s.symbol(if item.pinned { "pin" } else { "doc.text" },r.x+16.0,y+9.0,14.0,if active { page.solid(t.accent,255) } else { muted },row,ICON,true)
         }
         let x = r.x+if grouped { 102.0 } else if marked || p.kind==TAB_LIST { 42.0 } else { 18.0 }
-        let weight = if active || (!p.docked && i==p.selected) { 500u32 } else { 400u32 }
+        let weight = if active && p.kind==TAB_LIST { 600u32 } else if active || (!p.docked && i==p.selected) { 500u32 } else { 400u32 }
         // A short folder name should not take a third of a tab row.
         // Reserve the gap too, so adjacent names never touch.
         if p.kind==TAB_LIST && hint>0.0 {

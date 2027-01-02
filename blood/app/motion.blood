@@ -60,7 +60,7 @@ fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
         let r=p.picker.frame(p.w,p.h,p.top)
         let first=p.picker.first(r)
         if p.picker.selected>=first {
-            p.motion.tab.aim(r.y+SIDE_HEAD+(p.picker.selected-first).to_f32()*ROW,time,MOVE_MS,enabled)
+            p.motion.tab.aim(r.y+p.picker.head()+(p.picker.selected-first).to_f32()*ROW,time,MOVE_MS,enabled)
         }
         p.motion.arrow.aim(if p.picker.section.closed { 0.0 } else { 1.0 },time,TURN_MS,enabled)
     }

@@ -148,13 +148,13 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
         }
         let filter = if tabs { "Filter tabs ${p.picker.query}" } else if p.picker.docked { "Filter files ${p.picker.query}" } else { "Filter headings ${p.outline.query}" }
         if !p.picker.single_tab() {
-            out.push(Control { label:filter,role:.TextField,at:box(x+INSET,y+40.0,w*2.0,ROW) })
+            if !tabs || p.picker.head()==SIDE_HEAD { out.push(Control { label:filter,role:.TextField,at:box(x+INSET,y+40.0,w*2.0,ROW) }) }
             if tabs { out.push(Control { label:"New Tab",role:.Button,at:box(p.left()-40.0,y,36.0,36.0) }) }
         }
         if p.picker.docked {
             let g: view Picker = p.picker
             let r = g.frame(p.w,p.h,p.top)
-            let top = r.y+SIDE_HEAD
+            let top = r.y+g.head()
             for i in g.first(r)..g.last(r) {
                 if top+ROW>p.h-INSET { break }
                 let item: view Choice = g.items[g.rows[i]]
@@ -166,6 +166,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 top+=ROW
             }
             if g.has_headings() {
+                out.push(Control {label:"Search Headings",role:.Button,at:box(r.w-38.0,g.section_y(r),30.0,ROW)})
                 out.push(Control { label:"Headings",role:.Button,at:g.section_button(r,false),selected:!g.show_files() })
                 if g.section.path!="" { out.push(Control { label:"Files",role:.Button,at:g.section_button(r,true),selected:g.show_files() }) }
                 if !g.show_files() {

@@ -98,7 +98,6 @@ test "GitHub reader keeps local references, punctuated URLs and repeated note ta
 }
 
 test "portable wrapped inline code keeps both insets and linked hit positions on continuation lines" {
-    if std.os.target_os()==1u8 { return }
     let state=std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { Even(state) } {
@@ -184,5 +183,36 @@ test "Closed metadata shows the entire title across a slice boundary" {
             summaries.push(closed_title(raw)?)
         }
         assert summaries==["Ferry Times","Ferry Times"]
+    }
+}
+
+test "a short code box moves to the next line in prose lists quotes and table cells" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let line="Samples go in `tests fixtures` today"
+        for raw in [line,"- ${line}","> ${line}","| Path |\n| --- |\n| ${line} |"] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.room.width=200.0
+            while !p.settle(tree,doc.text()) {}
+            let found=false
+            for block in p.blocks {
+                let l:view Laid=block.laid
+                for row in l.rows {
+                    let value=l.shown.plain(row.from,row.to)
+                    if value.contains("tests") {
+                        assert value.contains("tests fixtures")
+                        assert !value.contains("Samples")
+                        found=true
+                    }
+                }
+            }
+            assert found
+        }
     }
 }

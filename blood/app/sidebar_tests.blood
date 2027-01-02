@@ -26,3 +26,11 @@ test "sidebar does not repeat a single document as a tab" {
     assert g.section_y(r)==INSET
     assert g.heading_count(r)>0 && r.w<=404.0*0.44
 }
+
+test "sidebar button is separate from menu shortcuts and release commands" {
+    assert SIDEBAR_BUTTON!=TAB_LIST && SIDEBAR_BUTTON!=LATEST_VERSION
+    let g=Picker {kind:TAB_LIST,docked:true,items:[Choice {title:"A",hint:""},Choice {title:"B",hint:""}]}
+    assert g.head()==44.0
+    g.query="A"
+    assert g.head()==SIDE_HEAD
+}

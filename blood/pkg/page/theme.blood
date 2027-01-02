@@ -121,12 +121,14 @@ pub fn Theme.styled(dark: bool, zoom: f32, a: Appearance) -> Theme needs { Shape
     colors.family=family
     colors.dark=dark
     let accent=colors.resolve_accent(a.system_accent)
-    let frame=if dark { mix(0,colors.back,28) } else { mix(colors.ink,colors.back,9) }
+    let frame=if family==0 { if dark { 0x100e0cu32 } else { 0xe8e0d5 } }
+        else if dark { mix(0,colors.back,28) } else { mix(colors.ink,colors.back,9) }
+    let sidebar=mix(frame,colors.back,50)
     let zero = Shaper.font(READING, size, 400, 0).zero
     let code_zero = Shaper.font("mono", code_size, 400, CODE_FONT).zero
     Theme {
         dark, zoom, github, family, reading_size: px
-        frame,sidebar:frame,accent,select:mix(accent,colors.back,12)
+        frame,sidebar,accent,select:mix(accent,colors.back,12)
         added:default_added(family,dark),removed:default_removed(family,dark)
         diagram_line:colors.muted,diagram_fill:colors.code_back,diagram_text:colors.ink
         link:if family==0 { colors.ink } else { colors.link }
@@ -287,6 +289,10 @@ priv fn readable_ink(ink:u32,back:u32,least:f64) -> u32 {
         if candidate>=least*paper || paper>=least*candidate { high=mid } else { low=mid }
     }
     mix(end,ink,high)
+}
+
+pub fn Theme.sidebar_ink(t:Theme) -> u32 {
+    readable_ink(t.accent,t.sidebar,4.5)
 }
 
 pub fn Theme.underline_ink(t:Theme) -> u32 {

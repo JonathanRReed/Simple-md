@@ -4,7 +4,7 @@
 __attribute__((visibility("hidden")))
 @interface SmModeCell : NSSegmentedCell
 @property BOOL highContrast;
-@property NSColor *accent, *ink;
+@property NSColor *accent, *ink, *paper;
 @end
 @implementation SmModeCell
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
@@ -30,7 +30,7 @@ __attribute__((visibility("hidden")))
     if (!enabled) ink=NSColor.disabledControlTextColor;
     if (selected) {
         NSBezierPath *path=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,1,1) xRadius:7 yRadius:7];
-        [[accent colorWithAlphaComponent:0.15] setFill];
+        [(self.paper ?: NSColor.controlBackgroundColor) setFill];
         [path fill];
         if (self.highContrast) {
             [ink setStroke];
@@ -40,6 +40,11 @@ __attribute__((visibility("hidden")))
     }
     BOOL named=selected && NSWidth(frame)>34;
     NSImage *image=[self imageForSegment:index];
+    if (selected && enabled) {
+        ink=accent;
+        if (@available(macOS 12.0,*)) image=[image imageWithSymbolConfiguration:
+            [NSImageSymbolConfiguration configurationWithPaletteColors:@[accent]]];
+    }
     NSPoint center=NSMakePoint(NSMinX(frame)+16,NSMidY(frame));
     NSRect icon=NSMakeRect(center.x-image.size.width/2,center.y-image.size.height/2,image.size.width,image.size.height);
     [image drawInRect:icon fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
@@ -97,6 +102,20 @@ static void set_frame(NSView *view, NSRect frame) {
 }
 
 __attribute__((visibility("hidden")))
+@interface SmSidebarButton : NSButton
+@property NSColor *paper;
+@end
+@implementation SmSidebarButton
+- (void)drawRect:(NSRect)dirty {
+    if (_paper) {
+        [_paper setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:7 yRadius:7] fill];
+    }
+    [super drawRect:dirty];
+}
+@end
+
+__attribute__((visibility("hidden")))
 @interface SmToolbar : NSView {
 @public
     ToolbarState last;
@@ -104,7 +123,7 @@ __attribute__((visibility("hidden")))
     CGFloat widths[4];
 }
 @property SmModes *modes;
-@property NSButton *folder;
+@property SmSidebarButton *folder;
 @property NSPopUpButton *compact,*gear;
 @property NSTextField *filename;
 @property NSArray<NSNumber *> *commands;
@@ -174,8 +193,11 @@ __attribute__((visibility("hidden")))
     _filename.font=[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
     _filename.lineBreakMode=NSLineBreakByTruncatingMiddle;
     _filename.usesSingleLineMode=YES;
-    _folder=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"sidebar.left" accessibilityDescription:nil]
-        target:self action:@selector(choose:)];
+    _folder=[[SmSidebarButton alloc] initWithFrame:NSZeroRect];
+    _folder.image=[NSImage imageWithSystemSymbolName:@"sidebar.left" accessibilityDescription:nil];
+    _folder.imagePosition=NSImageOnly;
+    _folder.target=self;
+    _folder.action=@selector(choose:);
     _folder.bordered=NO;
     _folder.tag=37;
     _folder.toolTip=_folder.accessibilityLabel=@"Files in This Folder";
@@ -236,7 +258,7 @@ __attribute__((visibility("hidden")))
     CGFloat w=NSMaxX(_gear.frame);
     set_frame(self,NSMakeRect(width-w-12,y,w,28));
     // Reserve equal room on both sides even with right-aligned controls.
-    CGFloat side=MAX(_inset+44,w+24);
+    CGFloat side=MAX(_inset+56,w+36);
     set_frame(_filename,NSMakeRect(side,y+5,MAX(0,width-2*side),18));
 }
 @end
@@ -268,7 +290,7 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
         NSButton *zoom=[window standardWindowButton:NSWindowZoomButton];
         bar.inset=NSMaxX([parent convertRect:zoom.bounds fromView:zoom])+12;
         set_hidden(bar.folder,bar.empty);
-        bar.folder.tag=(ready&64)?194:(ready&32)?34:37;
+        bar.folder.tag=(ready&64)?334:(ready&32)?34:37;
         bar.folder.toolTip=bar.folder.accessibilityLabel=(ready&16)?@"Hide Sidebar":@"Show Sidebar";
         SmModeCell *cell=(SmModeCell *)bar.modes.cell;
         if (bar->last.ready>>8 != ready>>8 || ![bar.filename.textColor isEqual:tabs.ink]) {
@@ -276,12 +298,19 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
                 blue:((ready>>8)&255)/255. alpha:1];
             [bar applyInk:tabs.ink ?: NSColor.labelColor accent:accent];
         }
+        if (!cell.paper || bar->last.writable>>8!=writable>>8) {
+            cell.paper=[NSColor colorWithSRGBRed:((writable>>24)&255)/255. green:((writable>>16)&255)/255.
+                blue:((writable>>8)&255)/255. alpha:1];
+            bar.modes.needsDisplay=YES;
+        }
+        bar.folder.paper=(ready&16)?cell.paper:nil;
         bar.folder.contentTintColor=(ready&16)?cell.accent:cell.ink;
+        bar.folder.needsDisplay=YES;
         cell.highContrast=!!(ready&2);
         if (bar.modes.selectedSegment!=mode) bar.modes.selectedSegment=mode;
         [bar place:width];
         for (NSInteger i=0;i<4;i++) {
-            BOOL enabled=writable || !i;
+            BOOL enabled=(writable&1) || !i;
             if ([bar.modes isEnabledForSegment:i]!=enabled) [bar.modes setEnabled:enabled forSegment:i];
             NSMenuItem *item=[bar.compact itemAtIndex:i+1];
             if (item.enabled!=enabled) item.enabled=enabled;

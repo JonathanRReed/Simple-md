@@ -261,7 +261,16 @@ test "a document carries its frame, sidebar, change marks and diagram colors" {
             for dark in [false,true] {
                 let t=Theme.styled(dark,1.0,Appearance {family})
                 let frame=if dark { mix(0,t.back,28) } else { mix(t.ink,t.back,9) }
-                assert t.frame==frame && t.sidebar==frame
+                if family==0 {
+                    assert t.frame==if dark { 0x100e0c } else { 0xe8e0d5 }
+                } else { assert t.frame==frame }
+                assert t.sidebar==mix(t.frame,t.back,50)
+                for shift in [0u32,8u32,16u32] {
+                    let a=(t.frame>>shift)&255
+                    let b=(t.back>>shift)&255
+                    let c=(t.sidebar>>shift)&255
+                    assert c>=std.num.min(a,b) && c<=std.num.max(a,b)
+                }
                 let focus=Theme.styled(dark,1.0,Appearance {family,system_accent:0xc04012})
                 assert focus.accent==focus.resolve_accent(0xc04012)
                 if family==3 { assert focus.accent==if dark { 0xd57f60 } else { 0x9f350f } }
@@ -270,7 +279,7 @@ test "a document carries its frame, sidebar, change marks and diagram colors" {
                 t.added=0x187541
                 t.removed=0xa51628
                 let w=t.for_writing()
-                assert w.frame==frame && w.added_ink()==0x187541 && w.deleted_ink()==0xa51628
+                assert w.frame==t.frame && w.sidebar==t.sidebar && w.added_ink()==0x187541 && w.deleted_ink()==0xa51628
             }
         }
     }
