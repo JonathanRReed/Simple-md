@@ -7,6 +7,7 @@ pub struct ChangesOnDisk {
     pub marks: Vec<Match> = []
     pub word_marks: Vec<Match> = []
     pub removals: Vec<Removal> = []
+    pub items: Vec<Change> = []
     pub span: Option<(u64,u64)> = .None
 }
 
@@ -22,6 +23,7 @@ pub fn ChangesOnDisk.accept_trees(mut c: ChangesOnDisk, old: text.Content, now: 
         c.marks = move diff.marks
         c.word_marks = move diff.word_marks
         c.removals = move diff.removals
+        c.items = move diff.items
         c.span = diff.span
     }
     if c.span is .None { c.baseline = .None }
@@ -34,6 +36,7 @@ pub fn ChangesOnDisk.compare_baseline(mut c: ChangesOnDisk, before: [u8], now: t
     c.marks = move diff.marks
     c.word_marks = move diff.word_marks
     c.removals = move diff.removals
+    c.items = move diff.items
     c.span = diff.span
 }
 
@@ -153,6 +156,49 @@ pub fn ChangesOnDisk.recompare(mut c:ChangesOnDisk,now:text.Content,tree:markdow
         c.marks=move diff.marks
         c.word_marks=move diff.word_marks
         c.removals=move diff.removals
+        c.items=move diff.items
         c.span=diff.span
     }
+}
+
+/// What Restore puts back for one change of the list, read from the kept old text.
+/// An addition has no old text: its Restore takes the added text out again.
+pub fn ChangesOnDisk.restore_of(c: ChangesOnDisk, i: u64, now: text.Content) -> Option<Removal> {
+    if i >= c.items.len() { return .None }
+    let q = c.items[i].piece
+    let .Some(before) = c.baseline else { return .None }
+    if q.old_from > q.old_to || q.old_to > before.len() || q.new_from > q.new_to || q.new_to > now.len() { return .None }
+    let .Some(old) = std.text.from_utf8_slice(before[q.old_from..q.old_to]) else { return .None }
+    let added = now.bytes(q.new_from, q.new_to)
+    let .Some(new) = std.text.from_utf8_slice(added.view_of()) else { return .None }
+    if old == new { return .None }
+    .Some(Removal { at: q.new_from, text: old.clone(), inline: "", replace_from: q.new_from, replace_to: q.new_to,
+        restore_text: old.clone(), expected_text: new.clone() })
+}
+
+/// The old and the new text of one change in short, for a line of the list.
+pub fn ChangesOnDisk.sides(c: ChangesOnDisk, i: u64, now: text.Content) -> (str, str) {
+    if i >= c.items.len() { return ("", "") }
+    let q = c.items[i].piece
+    let .Some(before) = c.baseline else { return ("", "") }
+    if q.old_to > before.len() || q.new_to > now.len() { return ("", "") }
+    let new = now.bytes(q.new_from, std.num.min(q.new_to, q.new_from + SIDE_BYTES))
+    (side_text(before[q.old_from..std.num.min(q.old_to, q.old_from + SIDE_BYTES)], q.old_to - q.old_from > SIDE_BYTES),
+     side_text(new.view_of(), q.new_to - q.new_from > SIDE_BYTES))
+}
+
+priv const SIDE_BYTES: u64 = 1024
+
+priv fn side_text(d: [u8], cut: bool) -> str {
+    if d.is_empty() { return "" }
+    let end = d.len()
+    if cut {
+        // Don't end inside a sign.
+        while end > 0 && (d[end - 1] & 0xC0) == 0x80 { end -= 1 }
+        if end > 0 && d[end - 1] >= 0xC0 { end -= 1 }
+    }
+    let out = inline_deletion_excerpt(std.text.from_utf8_lossy(d[0..end]))
+    if out.is_empty() { return "␠" }
+    if cut && !out.ends_with("…") { out.push("…") }
+    out
 }

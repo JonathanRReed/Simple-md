@@ -32,6 +32,16 @@ fn Pane.restore_change(mut p:Pane,o:Office) -> bool {
     true
 }
 
+/// Restore for a line of the list. It goes the same checked way as Restore beside the old text.
+fn Pane.restore_listed(mut p:Pane,o:Office,i:u64,now:text.Content) -> bool {
+    if p.pending_restore.is_some() || p.git_compare || p.changes_len!=now.len() || p.changes_hash!=content_hash(now) { return false }
+    let .Some(r)=p.changes.restore_of(i,now) else { return false }
+    p.removal_popup=.Some(r)
+    if p.restore_change(o) { return true }
+    p.removal_popup=.None
+    false
+}
+
 fn Pane.clear_review(mut p:Pane) needs { page.Shaper,ui.WindowHost } {
     if !p.page.changed.is_some() || p.pending_restore.is_some() { return }
     let saved=std.mem.replace(mut p.changes,page.ChangesOnDisk {})

@@ -48,6 +48,16 @@ pub struct Removal {
     pub expected_text: str = ""
 }
 
+/// One change a person can see: its piece of the comparison, the place of its mark,
+/// and its entry in `removals` when the page shows a tab for it.
+@derive(Copy, Eq, Show)
+pub struct Change {
+    pub piece: DiffPiece
+    pub from: u64
+    pub to: u64
+    pub removal: Option<u64> = .None
+}
+
 pub struct WordBudget {
     pub remaining: u64 = WORD_WORK_BUDGET
     pub marks: u64 = 0
@@ -59,6 +69,7 @@ pub struct DocumentChanges {
     pub marks: Vec<Match> = []
     pub word_marks: Vec<Match> = []
     pub removals: Vec<Removal> = []
+    pub items: Vec<Change> = []
     pub span: Option<(u64, u64)> = .None
 }
 
@@ -1532,6 +1543,7 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
                 if p.same { continue }
                 if is_invisible_ws_piece(before, after, p, old_tree, now_tree, [], []) { continue }
                 out.marks.push(Match { from: p.new_from, to: p.new_to })
+                out.items.push(Change { piece: p, from: p.new_from, to: p.new_to })
             }
             if !out.marks.is_empty() {
                 out.span = .Some((out.marks[0].from, out.marks[out.marks.len() - 1].to))
@@ -1548,6 +1560,7 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
                 if p.same { continue }
                 if is_invisible_ws_piece(before, after, p, old_tree, now_tree, [], []) { continue }
                 out.marks.push(Match { from: p.new_from, to: p.new_to })
+                out.items.push(Change { piece: p, from: p.new_from, to: p.new_to })
             }
             if !out.marks.is_empty() {
                 out.span = .Some((out.marks[0].from, out.marks[out.marks.len() - 1].to))
@@ -1724,6 +1737,8 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
         let old_raw = std.text.from_utf8_lossy(old_raw_bytes)
         let new_raw = std.text.from_utf8_lossy(new_raw_bytes)
         let kind = meta_map.get(pi) ?? PieceKind.Block
+        let first_mark = out.marks.len()
+        let tab = out.removals.len()
 
         match kind {
             .Inline { cb_from, cb_to } => {
@@ -1792,6 +1807,12 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
                 }
             }
         }
+        out.items.push(Change {
+            piece: p
+            from: out.marks[first_mark].from
+            to: out.marks[out.marks.len() - 1].to
+            removal: if out.removals.len() > tab { .Some(tab) } else { .None }
+        })
     }
 
     // Add marks for any links whose target changed via a reference definition.

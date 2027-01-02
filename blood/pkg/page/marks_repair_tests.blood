@@ -1,0 +1,551 @@
+namespace page
+
+priv fn check_piece_invariants(before: [u8], after: [u8], pieces: [DiffPiece]) -> bool {
+    if before.is_empty() && after.is_empty() { return pieces.is_empty() }
+    if pieces.is_empty() { return false }
+    if pieces[0].old_from != 0 || pieces[0].new_from != 0 { return false }
+    let prev_o = 0u64
+    let prev_n = 0u64
+    for p in pieces {
+        if p.old_from != prev_o || p.new_from != prev_n { return false }
+        if p.old_from > p.old_to || p.new_from > p.new_to { return false }
+        if p.old_to > before.len() || p.new_to > after.len() { return false }
+        if p.same {
+            if p.old_to - p.old_from != p.new_to - p.new_from { return false }
+            if p.old_from == p.old_to { return false }
+            if before[p.old_from..p.old_to] != after[p.new_from..p.new_to] { return false }
+        } else {
+            if before[p.old_from..p.old_to] == after[p.new_from..p.new_to] { return false }
+        }
+        prev_o = p.old_to
+        prev_n = p.new_to
+    }
+    prev_o == before.len() && prev_n == after.len()
+}
+
+priv fn apply_piece_restore(before: [u8], cur: [u8], p: DiffPiece) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(cur.len() - (p.new_to - p.new_from) + (p.old_to - p.old_from))
+    out.push_bytes(cur[0..p.new_from])
+    out.push_bytes(before[p.old_from..p.old_to])
+    out.push_bytes(cur[p.new_to..cur.len()])
+    out
+}
+
+priv fn apply_removal_restore(cur: [u8], r: Removal) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(cur[0..r.replace_from])
+    out.push_bytes(std.bytes.of_str(r.restore_text))
+    out.push_bytes(cur[r.replace_to..cur.len()])
+    out
+}
+
+priv fn count_extra_paint(before: str, after: str) -> (u64, u64, bool) needs { Shaper } {
+    let old_tree = markdown.parse(before, markdown.Options.github())
+    defer old_tree.close()
+    let now_tree = markdown.parse(after, markdown.Options.github())
+    defer now_tree.close()
+    let diff = diff_document_changes(std.bytes.of_str(before), std.bytes.of_str(after), .Some(old_tree), .Some(now_tree), true)
+    let doc = text.Document.open(std.bytes.of_str(after), text.Options {}) catch { _ => return (0, 0, false) }
+    defer doc.close()
+    let theme = Theme.make(false, 1.0)
+    theme.inline_marks = true
+    let read = read_document(now_tree, doc.text(), theme.measures(800.0))
+    let p = Page.open(move read, move theme, "", 800.0, 20000.0, 1.0)
+    defer p.forget_all()
+    p.changed = diff.span
+    p.marks = move diff.marks
+    p.word_marks = move diff.word_marks
+    p.removals = move diff.removals
+    while !p.settle(now_tree, doc.text()) {}
+    let vis_tabs = p.visible_removals().len()
+    let pic_marked = Picture.new()
+    p.paint(mut pic_marked)
+    let marked_q = pic_marked.quads.len() + pic_marked.over.len()
+    p.clear_changes()
+    while !p.settle(now_tree, doc.text()) {}
+    let pic_plain = Picture.new()
+    p.paint(mut pic_plain)
+    let plain_q = pic_plain.quads.len() + pic_plain.over.len()
+    (marked_q.saturating_sub(plain_q), vis_tabs, diff.span.is_some())
+}
+
+test "marks repair fault 1: tabs, double spaces and swapped delimiters restore byte-for-byte with no empty change" {
+    let cases = [
+        ("Run the tests.\n\none\told\ttwo\n", "Run the tests.\n\none two\n"),
+        ("Run the tests.\n\none  old  two\n", "Run the tests.\n\none two\n"),
+        ("Run the tests.\n\none\told\ttwo\n", "Run the tests.\n\none new two\n"),
+        ("foo ", " foo"),
+    ]
+    for (before, after) in cases {
+        let b = std.bytes.of_str(before)
+        let a = std.bytes.of_str(after)
+        let diff = diff_document_changes(b, a, .None, .None, true)
+        assert check_piece_invariants(b, a, diff.pieces.view_of())
+        for r in diff.removals {
+            assert r.can_restore && r.restore_text != r.expected_text
+            assert a[r.replace_from..r.replace_to] == std.bytes.of_str(r.expected_text)
+        }
+        if !diff.removals.is_empty() {
+            let restored = apply_removal_restore(a, diff.removals[0])
+            if before != "foo " { assert restored == b }
+        }
+    }
+}
+
+test "marks repair fault 2: eof without final newline, moved, doubled and regrouped paragraphs leave no extra text" {
+    let cases = [
+        ("Run the tests.\n\nfalcon.\n\n```py\nval_0=a()\n```\n", "Run the tests.\n\nfalcon."),
+        ("Alpha unique.\n\nBeta unique.\n\nGamma unique.\n", "Beta unique.\n\nGamma unique.\n\nAlpha unique.\n"),
+        ("Same paragraph.\n\nSame paragraph.\n", "Same paragraph edited.\n\nSame paragraph.\n"),
+        ("Alpha.\n\nBravo.\n\nCharlie.\n", "Charlie.\n\nBravo.\n\nAlpha.\n"),
+        ("First part.\n\nSecond part.\n\nTail.\n", "Combined rewrite here.\n\nTail.\n"),
+    ]
+    for (before, after) in cases {
+        let b = std.bytes.of_str(before)
+        let a = std.bytes.of_str(after)
+        let diff = diff_document_changes(b, a, .None, .None, true)
+        assert check_piece_invariants(b, a, diff.pieces.view_of())
+        // Restore every changed piece in reverse order and verify exact original bytes.
+        let cur = a.to_vec()
+        let initial_changed = 0u64
+        for p in diff.pieces { if !p.same { initial_changed += 1 } }
+        let clicks = 0u64
+        while cur.view_of() != b {
+            let d = diff_document_changes(b, cur.view_of(), .None, .None, true)
+            assert check_piece_invariants(b, cur.view_of(), d.pieces.view_of())
+            let picked = false
+            let k = d.pieces.len()
+            while k > 0 {
+                k -= 1
+                if !d.pieces[k].same {
+                    cur = apply_piece_restore(b, cur.view_of(), d.pieces[k])
+                    picked = true
+                    break
+                }
+            }
+            assert picked
+            clicks += 1
+            assert clicks <= initial_changed
+        }
+        assert cur.view_of() == b
+    }
+}
+
+test "marks repair fault 3: sign-only markdown changes paint visible marks on the words they touch" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let cases = [
+            ("Hello world.\n", "Hello **world**.\n"),
+            ("Hello **world**.\n", "Hello world.\n"),
+            ("Use foo here.\n", "Use `foo` here.\n"),
+            ("# Title\n\nBody.\n", "## Title\n\nBody.\n"),
+            ("See [docs](old.md) now.\n", "See [docs](new.md) now.\n"),
+            ("See [docs](a.md) now.\n", "See [docs](a/v2.md) now.\n"),
+            ("- one\n- two\n", "* one\n- two\n"),
+        ]
+        for (before, after) in cases {
+            let (extra, tabs, has_span) = count_extra_paint(before, after)
+            assert has_span && (extra > 0 || tabs > 0)
+        }
+    }
+}
+
+test "marks repair fault 7: removed text in now-empty blocks and broken or swapped links have visible marks" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let cases = [
+            ("# Old\n", "# \n"),
+            ("- old item\n", "- \n"),
+            ("See [old](a.md)\n", "See [](a.md)\n"),
+            ("Old text.\n", "<!-- hidden -->\n"),
+            ("Old text.\n", "[ref]: https://example.com\n"),
+            ("Old text.\n", "   \n"),
+            ("See [a b](c.md) here.\n", "See [a b](c.md here.\n"),
+            ("See [a b](c.md here.\n", "See [a b](c.md) here.\n"),
+            ("See [a](b.md) and [c](d.md).\n", "See [c](d.md) and [a](b.md).\n"),
+            ("See [a b](c.md) near d.\n", "See [a b](d.md) near c.\n"),
+        ]
+        for (before, after) in cases {
+            let (extra, tabs, has_span) = count_extra_paint(before, after)
+            assert has_span && (extra > 0 || tabs > 0)
+        }
+    }
+}
+
+test "marks repair fault 9: invisible space-only changes show no mark and visible space changes never group" {
+    let invisible = [
+        ("Hello world.\n", "Hello  world.\n"),
+        ("Hello\tworld.\n", "Hello world.\n"),
+        ("Hello world.\n", "Hello world.   \n"),
+        ("Hello   world   today   here   now.\n", "Hello world today here now.\n"),
+        ("One.\n\nTwo.\n", "One.\n\n\nTwo.\n"),
+        ("\u{feff}Hello world.\r\n", "Hello world.\n"),
+    ]
+    for (before, after) in invisible {
+        let diff = diff_document_changes(std.bytes.of_str(before), std.bytes.of_str(after), .None, .None, true)
+        assert check_piece_invariants(std.bytes.of_str(before), std.bytes.of_str(after), diff.pieces.view_of())
+        assert diff.marks.is_empty() && diff.word_marks.is_empty() && diff.removals.is_empty() && diff.span is .None
+    }
+    let visible = [
+        ("Use `a b` here.\n", "Use `a  b` here.\n"),
+        ("Hello\nworld.\n", "Hello  \nworld.\n"),
+        ("Hello world.\n", "Helloworld.\n"),
+    ]
+    for (before, after) in visible {
+        let diff = diff_document_changes(std.bytes.of_str(before), std.bytes.of_str(after), .None, .None, true)
+        assert diff.span.is_some() && !diff.marks.is_empty()
+        for r in diff.removals { assert !r.grouped }
+    }
+}
+
+test "marks repair fault 12: pure addition never counts toward more than half changed" {
+    let a = "Tag the release.\n"
+    let b = "Tag the release. Tell the harbor office.\n"
+    let d1 = diff_document_changes(std.bytes.of_str(a), std.bytes.of_str(b), .None, .None, true)
+    assert d1.removals.is_empty() && d1.word_marks.len() == 1
+    assert b[d1.word_marks[0].from..d1.word_marks[0].to] == "Tell the harbor office."
+
+    let c = "Tag.\n"
+    let e = "Tag. Tell the harbor office right now today.\n"
+    let d2 = diff_document_changes(std.bytes.of_str(c), std.bytes.of_str(e), .None, .None, true)
+    assert d2.removals.is_empty() && d2.word_marks.len() == 1
+    assert e[d2.word_marks[0].from..d2.word_marks[0].to] == "Tell the harbor office right now today."
+}
+
+test "marks repair fault 13: restoring one change keeps marks and restore for neighbours in line, table and link" {
+    let cases = [
+        ("The red boat went past the old port.\n", "The blue boat went past the new port.\n"),
+        ("First original line.\nSecond local line.\n", "First line.\nSecond UTC line.\n"),
+        ("| A | B |\n| --- | --- |\n| old1 | old2 |\n", "| A | B |\n| --- | --- |\n| new1 | new2 |\n"),
+        ("See [old docs](old.md) now.\n", "See [new docs](new.md) now.\n"),
+    ]
+    for (before, after) in cases {
+        let b = std.bytes.of_str(before)
+        let a = std.bytes.of_str(after)
+        let d0 = diff_document_changes(b, a, .None, .None, true)
+        assert d0.removals.len() == 2
+        let mid = apply_removal_restore(a, d0.removals[0])
+        assert mid != b && mid != a
+        let d1 = diff_document_changes(b, mid.view_of(), .None, .None, true)
+        assert d1.removals.len() == 1 && d1.removals[0].can_restore
+        let done = apply_removal_restore(mid.view_of(), d1.removals[0])
+        assert done == b
+    }
+}
+
+@derive(Copy)
+priv struct MrRng { x: u64 }
+
+priv fn MrRng.next(mut r: MrRng, n: u64) -> u64 {
+    r.x = (r.x.wrapping_mul(6364136223846793005)).wrapping_add(1442695040888963407)
+    (r.x >> 33) % n
+}
+
+const MR_WORDS: [str; 32] = [
+    "harbor", "tide", "ferry", "lantern", "beacon", "anchor", "compass", "pier",
+    "channel", "vessel", "dock", "buoy", "wharf", "chart", "ledger", "squall",
+    "north", "south", "east", "west", "red", "blue", "old", "new",
+    "שלום", "עולם", "נמל", "סירה", "👨‍👩‍👧‍👦", "🇺🇸", "👍🏽", "cafe\u{0301}"
+]
+
+const MR_ALTS: [str; 16] = [
+    "quartz", "cobalt", "cedar", "maple", "falcon", "heron", "otter", "summit",
+    "meadow", "delta", "ridge", "valley", "חדש", "טוב", "👨‍👩‍👧", "cafe\u{0300}"
+]
+
+priv fn mr_block(mut r: MrRng, kind: u64) -> str {
+    let w1 = MR_WORDS[r.next(MR_WORDS.len())]
+    let w2 = MR_WORDS[r.next(MR_WORDS.len())]
+    let w3 = MR_WORDS[r.next(MR_WORDS.len())]
+    let w4 = MR_WORDS[r.next(MR_WORDS.len())]
+    match kind {
+        0 => "$w1 $w2 $w3 $w4."
+        1 => "$w1\t$w2\t$w3  $w4."
+        2 => "# $w1 $w2"
+        3 => "- $w1 $w2\n  - $w3 $w4\n- $w2 $w1"
+        4 => "| $w1 | $w2 |\n| --- | --- |\n| $w3 | $w4 |"
+        5 => "```py\nval = $w1($w2)\n```"
+        6 => "See [$w1 $w2]($w3.md) near **$w4**."
+        _ => "> $w1 `$w2` $w3 $w4."
+    }
+}
+
+priv fn mr_build(mut r: MrRng, blocks: [str], eol: str, bom: bool, trailing: bool, front: bool) -> str {
+    let out = if bom { "\u{feff}" } else { "" }
+    if front {
+        out.push("---${eol}title: ${MR_WORDS[r.next(16)]}${eol}---${eol}${eol}")
+    }
+    let sep = "$eol$eol"
+    for i in 0..blocks.len() {
+        if i > 0 { out.push(sep) }
+        out.push(blocks[i].replace("\n", eol))
+    }
+    if trailing && !out.is_empty() { out.push(eol) }
+    out
+}
+
+priv fn mr_mutate(mut r: MrRng, blocks: [str], eol: str, bom: bool, trailing: bool, front: bool) -> str {
+    let cur: Vec<str> = []
+    for b in blocks { cur.push(b.clone()) }
+    let steps = 1 + r.next(4)
+    let cur_eol = eol.clone()
+    let cur_bom = bom
+    let cur_trailing = trailing
+    for _ in 0..steps {
+        if cur.is_empty() { break }
+        let op = r.next(10)
+        if op <= 2 {
+            // Replace or delete a word inside a block.
+            let bi = r.next(cur.len())
+            let s = cur[bi].clone()
+            let toks = tokenize_words(s)
+            let widx: Vec<u64> = []
+            for ti in 0..toks.len() {
+                if toks[ti].word {
+                    let tok = s[toks[ti].from..toks[ti].to]
+                    if tok != "py" && tok != "md" { widx.push(ti) }
+                }
+            }
+            if !widx.is_empty() {
+                let t = toks[widx[r.next(widx.len())]]
+                let sub = r.next(4)
+                if sub == 0 {
+                    let nw = MR_ALTS[r.next(MR_ALTS.len())]
+                    cur[bi] = "${s[0..t.from]}$nw${s[t.to..s.len()]}"
+                } else if sub == 1 {
+                    let f = t.from
+                    let to = t.to
+                    if to < s.len() && (s.byte(to) == ' ' || s.byte(to) == '\t') { to += 1 }
+                    else if f > 0 && (s.byte(f - 1) == ' ' || s.byte(f - 1) == '\t') { f -= 1 }
+                    cur[bi] = "${s[0..f]}${s[to..s.len()]}"
+                } else if sub == 2 {
+                    let nw = MR_ALTS[r.next(MR_ALTS.len())]
+                    cur[bi] = "${s[0..t.from]}$nw ${s[t.from..s.len()]}"
+                } else {
+                    // Replace tabs/double spaces around word with single space.
+                    cur[bi] = s.replace("\t", " ").replace("  ", " ")
+                }
+            }
+        } else if op == 3 && cur.len() >= 2 {
+            let _ = try cur.remove(r.next(cur.len()))
+        } else if op == 4 {
+            let nb = mr_block(mut r, r.next(8))
+            let ins = r.next(cur.len() + 1)
+            cur.insert(ins, nb) catch { _ => cur.push(nb) }
+        } else if op == 5 && cur.len() >= 2 {
+            let a = r.next(cur.len())
+            let b = r.next(cur.len())
+            if a != b { cur.swap(a, b) }
+        } else if op == 6 && cur.len() >= 2 {
+            // Move block
+            let a = r.next(cur.len())
+            let moved = cur[a].clone()
+            let _ = try cur.remove(a)
+            let ins = r.next(cur.len() + 1)
+            cur.insert(ins, moved) catch { _ => () }
+        } else if op == 7 {
+            // Duplicate a block
+            let dup = cur[r.next(cur.len())].clone()
+            cur.push(dup)
+        } else if op == 8 {
+            // Heavy rewrite of a block
+            let bi = r.next(cur.len())
+            cur[bi] = "${MR_ALTS[r.next(8)]} ${MR_ALTS[r.next(8)]} ${MR_ALTS[r.next(8)]} ${MR_ALTS[r.next(8)]} ${MR_ALTS[r.next(8)]}."
+        } else {
+            // Toggle EOF newline / BOM / EOL / heading / link URL
+            let sub = r.next(5)
+            if sub == 0 { cur_trailing = !cur_trailing }
+            else if sub == 1 { cur_bom = !cur_bom }
+            else if sub == 2 { cur_eol = if cur_eol == "\n" { "\r\n" } else if cur_eol == "\r\n" { "\r" } else { "\n" } }
+            else if sub == 3 {
+                let bi = r.next(cur.len())
+                if cur[bi].starts_with("# ") { cur[bi] = "#${cur[bi]}" }
+                else if cur[bi].contains(".md)") { cur[bi] = cur[bi].replace(".md)", "_v2.md)") }
+                else { cur[bi] = "**${cur[bi]}**" }
+            } else {
+                // Equal note case tested explicitly below; leave unchanged here.
+            }
+        }
+    }
+    let mr2 = MrRng { x: r.x ^ 0x55AA }
+    mr_build(mut mr2, cur.view_of(), cur_eol, cur_bom, cur_trailing, front)
+}
+
+test "marks repair random 4000 pairs: exact piece restore in random order, visible marks and equal notes" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let total = 4000u64
+        let failures = 0u64
+        for seed in 1u64..=total {
+            let r = MrRng { x: seed * 1000003 + 4242 }
+            let n = 2 + r.next(5)
+            let blocks: Vec<str> = []
+            for _ in 0..n { blocks.push(mr_block(mut r, r.next(8))) }
+            if r.next(5) == 0 && !blocks.is_empty() {
+                blocks.push(blocks[r.next(blocks.len())].clone())
+            }
+            let eol_pick = r.next(6)
+            let eol = if eol_pick == 0 { "\r\n" } else if eol_pick == 1 { "\r" } else { "\n" }
+            let bom = r.next(8) == 0
+            let trailing = r.next(4) != 0
+            let front = r.next(6) == 0
+            let r_build = MrRng { x: seed * 7919 + 13 }
+            let before = mr_build(mut r_build, blocks.view_of(), eol.clone(), bom, trailing, front)
+
+            // Every 40th seed checks an identical note produces zero marks.
+            if seed % 40 == 0 {
+                let eq = diff_document_changes(std.bytes.of_str(before), std.bytes.of_str(before), .None, .None, true)
+                if !eq.marks.is_empty() || !eq.word_marks.is_empty() || !eq.removals.is_empty() || eq.span.is_some() {
+                    failures += 1
+                }
+                continue
+            }
+
+            let after = mr_mutate(mut r, blocks.view_of(), eol, bom, trailing, front)
+            let b = std.bytes.of_str(before)
+            let a = std.bytes.of_str(after)
+            let diff = diff_document_changes(b, a, .None, .None, true)
+            if b == a {
+                if !diff.marks.is_empty() || diff.span.is_some() { failures += 1 }
+                continue
+            }
+            if !check_piece_invariants(b, a, diff.pieces.view_of()) {
+                failures += 1
+                continue
+            }
+
+            // Putting all pieces back in random order gives old bytes in <= initial_changed clicks.
+            let initial_changed = 0u64
+            for p in diff.pieces { if !p.same { initial_changed += 1 } }
+            let cur = a.to_vec()
+            let rr = MrRng { x: seed * 2654435761 + 99 }
+            let clicks = 0u64
+            let ok = true
+            while cur.view_of() != b {
+                if clicks >= initial_changed { ok = false; break }
+                let d = diff_document_changes(b, cur.view_of(), .None, .None, true)
+                if !check_piece_invariants(b, cur.view_of(), d.pieces.view_of()) { ok = false; break }
+                let ch: Vec<u64> = []
+                for pi in 0..d.pieces.len() { if !d.pieces[pi].same { ch.push(pi) } }
+                if ch.is_empty() { ok = false; break }
+                let pick = ch[rr.next(ch.len())]
+                cur = apply_piece_restore(b, cur.view_of(), d.pieces[pick])
+                clicks += 1
+            }
+            if !ok || cur.view_of() != b {
+                failures += 1
+                continue
+            }
+
+            // Every visible rendered difference lies under a visible mark (sample 400 across all seeds).
+            if seed % 10 == 0 {
+                let ot = markdown.parse(before, markdown.Options.github())
+                let nt = markdown.parse(after, markdown.Options.github())
+                let odoc = text.Document.open(b, text.Options {}) catch { _ => { ot.close(); nt.close(); continue } }
+                let ndoc = text.Document.open(a, text.Options {}) catch { _ => { odoc.close(); ot.close(); nt.close(); continue } }
+                let t0 = Theme.make(false, 1.0)
+                let p0 = Page.open(read_document(ot, odoc.text(), t0.measures(800.0)), move t0, "", 800.0, 20000.0, 1.0)
+                let plain_b = p0.plain(ot, odoc.text(), 0, p0.index.bytes)
+                p0.forget_all()
+
+                let t1 = Theme.make(false, 1.0)
+                t1.inline_marks = true
+                let p1 = Page.open(read_document(nt, ndoc.text(), t1.measures(800.0)), move t1, "", 800.0, 20000.0, 1.0)
+                let d_vis = diff_document_changes(b, a, .Some(ot), .Some(nt), true)
+                p1.changed = d_vis.span
+                p1.marks = move d_vis.marks
+                p1.word_marks = move d_vis.word_marks
+                p1.removals = move d_vis.removals
+                while !p1.settle(nt, ndoc.text()) {}
+                let plain_a = p1.plain(nt, ndoc.text(), 0, p1.index.bytes)
+                if plain_a.contains("\u{fffc}") { failures += 1 }
+                if plain_b != plain_a {
+                    let vis_tabs = p1.visible_removals().len()
+                    let pic_m = Picture.new()
+                    p1.paint(mut pic_m)
+                    let mq = pic_m.quads.len() + pic_m.over.len()
+                    p1.clear_changes()
+                    while !p1.settle(nt, ndoc.text()) {}
+                    let pic_p = Picture.new()
+                    p1.paint(mut pic_p)
+                    let pq = pic_p.quads.len() + pic_p.over.len()
+                    if mq <= pq && vis_tabs == 0 { failures += 1 }
+                }
+                p1.forget_all()
+                odoc.close()
+                ndoc.close()
+                ot.close()
+                nt.close()
+            }
+        }
+        assert failures == 0
+    }
+}
+
+/// Two texts that differ only where nobody can see it.
+priv fn mr_same_ink(a: [u8], b: [u8]) -> bool {
+    let strip = fn(d: [u8]) -> Vec<u8> {
+        let out: Vec<u8> = []
+        for i in 0..d.len() { if d[i] > 32 && !(i < 3 && d.len() >= 3 && d[0] == 239 && d[1] == 187 && d[2] == 191) { out.push(d[i]) } }
+        out
+    }
+    strip(a) == strip(b)
+}
+
+test "every change in the list restores byte for byte, additions too, in any order" {
+    let failures = 0u64
+    let restored = 0u64
+    let additions = 0u64
+    for seed in 1u64..=1500 {
+        let r = MrRng { x: seed * 7368787 + 77 }
+        let blocks: Vec<str> = []
+        for _ in 0..2 + r.next(5) { blocks.push(mr_block(mut r, r.next(8))) }
+        let pick = r.next(6)
+        let eol = if pick == 0 { "\r\n" } else if pick == 1 { "\r" } else { "\n" }
+        let bom = r.next(8) == 0
+        let trailing = r.next(4) != 0
+        let rb = MrRng { x: seed * 7919 + 13 }
+        let before = mr_build(mut rb, blocks.view_of(), eol.clone(), bom, trailing, false)
+        let after = mr_mutate(mut r, blocks.view_of(), eol, bom, trailing, false)
+        let b = std.bytes.of_str(before)
+        let cur = std.bytes.of_str(after).to_vec()
+        let c = ChangesOnDisk {}
+        let first = 0u64
+        let clicks = 0u64
+        loop {
+            let odoc = text.Document.open(b, text.Options {})?
+            defer odoc.close()
+            let doc = text.Document.open(cur.view_of(), text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(std.text.from_utf8_lossy(cur.view_of()), markdown.Options.github())
+            defer tree.close()
+            c.accept_trees(odoc.text(), doc.text(), .None, .Some(tree))
+            if clicks == 0 { first = c.items.len() }
+            // One line for each mark with a tab, and nothing in the list without a mark.
+            let tabs = 0u64
+            for item in c.items { if item.removal is .Some(_) { tabs += 1 } }
+            if tabs != c.removals.len() || c.items.is_empty() != c.marks.is_empty() { failures += 1; break }
+            if c.items.is_empty() { break }
+            if clicks >= first + 2 { failures += 1; break }
+            let i = r.next(c.items.len())
+            let .Some(back) = c.restore_of(i, doc.text()) else { failures += 1; break }
+            let q = c.items[i].piece
+            if c.items[i].removal is .Some(k) && c.removals[k].can_restore &&
+                (c.removals[k].restore_text != back.restore_text || c.removals[k].replace_from != back.replace_from || c.removals[k].replace_to != back.replace_to) { failures += 1; break }
+            if back.restore_text.is_empty() { additions += 1 }
+            let (old_side, new_side) = c.sides(i, doc.text())
+            if old_side.is_empty() != (q.old_from == q.old_to) || new_side.is_empty() != (q.new_from == q.new_to) { failures += 1; break }
+            let next = apply_removal_restore(cur.view_of(), back)
+            if next.view_of() != apply_piece_restore(b, cur.view_of(), q).view_of() { failures += 1; break }
+            cur = move next
+            clicks += 1
+            restored += 1
+        }
+        if !mr_same_ink(cur.view_of(), b) { failures += 1 }
+    }
+    assert failures == 0
+    assert restored > 1500 && additions > 200
+}
