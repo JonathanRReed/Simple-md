@@ -852,13 +852,136 @@ def remove():
     note("the default editor is the same after removing", default_app() == before["default"], now=default_app())
 
 
+def dialogs():
+    """After every dialog the next letters belong to the note again, without a click."""
+    config("autosave = false\n")
+    top = ["ctrl", "g"] if mac else ["cmd", "g"]
+    serial = 0
+    path = put("Dialogs 0.md", "")
+
+    def fresh(extra=""):
+        """A note of its own per try, so nothing from one try can help the next."""
+        nonlocal path, serial
+        serial += 1
+        path = put(f"Dialogs {serial}.md", "".join(f"Line {i}.\n\n" for i in range(1, 12))+extra)
+        start(path)
+        seen = see("Line 3", 20)
+        keys("cmd", "alt", "1")
+        time.sleep(.8)
+        return seen
+
+    def typed(what, target=None):
+        """Letters, Save, and a look in the file. If they are missing, the same again after a click."""
+        time.sleep(1)
+        look(what.replace(" ", "-").replace(",", "")+"-closed")
+        write("zqk")
+        time.sleep(.6)
+        keys("cmd", "s")
+        time.sleep(1.2)
+        place = target or path
+        ok = place.exists() and "zqk" in place.read_text(encoding="utf-8")
+        more = {}
+        if not ok:
+            look(what.replace(" ", "-").replace(",", "")+"-missing")
+            press("Line 3") or press("Line 2")
+            write("wvx")
+            time.sleep(.6)
+            keys("cmd", "s")
+            time.sleep(1.2)
+            more["after a click"] = place.exists() and "wvx" in place.read_text(encoding="utf-8")
+        note("typing goes on after: "+what, ok, **more)
+        kill()
+        shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+        for left in NOTES.glob(".drafts"):
+            shutil.rmtree(left, ignore_errors=True)
+
+    def opened(what, before):
+        """The dialog has to be there, or the try says nothing."""
+        time.sleep(1.5)
+        image = look(what.replace(" ", "-").replace(",", "")+"-open")
+        import numpy
+        change = float((abs(numpy.array(image).astype(int)-numpy.array(before).astype(int)).max(axis=2) > 24).mean())
+        if change < .004:
+            note("the dialog opens: "+what, False, change=change)
+
+    def attempt(what, show, close, extra="", target=None):
+        try:
+            fresh(extra)
+            before = screen()
+            show()
+            opened(what, before)
+            close()
+            typed(what, target() if target else None)
+        except Exception as error:
+            note("the try ran to its end: "+what, False, error=repr(error)[:300])
+            kill()
+
+    escape = lambda: keys("Escape")
+    cancel = lambda: press("Cancel") or note("a Cancel button is there", False)
+    enter = lambda: keys("Return")
+    palette = lambda name: lambda: command(name)
+
+    attempt("nothing", lambda: keys("cmd", "f"), escape)
+    attempt("Go to Line, OK", lambda: keys(*top), lambda: (write("5"), enter()))
+    attempt("Go to Line, Escape", lambda: keys(*top), escape)
+    attempt("Go to Line, Cancel", lambda: keys(*top), cancel)
+    attempt("Go to Line from the palette, OK", palette("Go to Line"), lambda: (write("5"), enter()))
+    attempt("Open, Escape", lambda: keys("cmd", "o"), escape)
+    attempt("Open, Cancel", lambda: keys("cmd", "o"), cancel)
+    attempt("Save As, Escape", lambda: keys("cmd", "shift", "s"), escape)
+    attempt("Save As, Cancel", lambda: keys("cmd", "shift", "s"), cancel)
+    attempt("Save As, OK", lambda: keys("cmd", "shift", "s"), lambda: (keys("cmd", "a"), write(f"Dialogs as {serial}"), enter(), time.sleep(1.5)),
+            target=lambda: max(NOTES.glob(f"Dialogs as {serial}*"), key=lambda p: p.stat().st_mtime, default=path))
+    attempt("Export as PDF, Escape", palette("Export as PDF"), escape)
+    attempt("Export as PDF, OK", palette("Export as PDF"), lambda: (enter(), time.sleep(3), win and front()))
+    attempt("Print, Escape", lambda: keys("cmd", "p"), lambda: (time.sleep(2), escape()))
+    attempt("Find, closed with Escape after a search", lambda: (keys("cmd", "f"), time.sleep(.5), write("Line 4")), escape)
+    attempt("Settings, closed", lambda: keys("cmd", "," if not linux else "comma"), lambda: keys("cmd", "w") if mac else escape())
+
+    def conflict():
+        write("mine")
+        replace(path, path.read_text(encoding="utf-8").replace("Line 1.", "theirs Line 1."))
+        time.sleep(2.5)
+        command("Compare Versions")
+    attempt("Compare Versions, Escape", conflict, lambda: (escape(), time.sleep(.5), keys("cmd", "shift", "p"), time.sleep(.7), escape()))
+    attempt("Compare Versions, Save My Version", conflict, lambda: press("Save My Version"))
+
+    def unsaved():
+        write("new words")
+        time.sleep(.5)
+        keys("cmd", "w")
+    attempt("the question about unsaved words, Escape", unsaved, escape)
+    attempt("the question about unsaved words, Cancel", unsaved, cancel)
+
+    def elsewhere():
+        if mac:
+            run("open", "-a", "TextEdit" if Path("/System/Applications/TextEdit.app").exists() else "Finder")
+        elif win:
+            sp.Popen(["notepad.exe"])
+        else:
+            sp.Popen(["xterm"])
+        time.sleep(2)
+
+    def back():
+        if mac:
+            run("open", "-a", "/Applications/SimpleMD Blood.app")
+        elif win:
+            keys("alt", "Tab")
+        else:
+            run("xdotool", "search", "--name", path.stem, "windowactivate", "--sync", check=False)
+        time.sleep(1)
+    attempt("another app and back", elsewhere, back)
+    config("")
+
+
 CASES = [("install", install), ("first", first), ("typing", typing), ("writing", writing), ("mdx", mdx), ("export", export), ("paper", paper),
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
-         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen)]
+         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
-             changes="install agent both both-manual commit crash crash-manual stale dark latest")
+             changes="install agent both both-manual commit crash crash-manual stale dark latest",
+             dialogs="install dialogs")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue
