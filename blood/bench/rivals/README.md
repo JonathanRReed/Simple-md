@@ -49,7 +49,7 @@ Download size is the number of bytes in the official disk image for Apple silico
 
 We run app copies one at a time. Each view keeps a data folder per note from warm-up onward, so it can reuse what it saved. Before each start we write the same [note](lib.py) and leave the Mac's file cache alone.
 
-Opening and memory come first, against VS Code, Zettlr, Obsidian and MarkEdit in one set and MacDown in another. Next, both versions of SimpleMD open a separate 5,000,000-byte diary headed "Today" in reading view.
+Opening and memory come first, against VS Code, Zettlr, Obsidian and MarkEdit in one set and MacDown 3000 in another. Next, both versions of SimpleMD open a separate 5,000,000-byte diary headed "Today" in reading view.
 
 Each set has one warm-up and then the counted rounds. We planned ten for each. A time set beforehand could end a set early, and then only its whole rounds count, the same number for every app. VS Code, Obsidian, Zettlr, MarkEdit and the diary have ten. MacDown 3000 has seven. After warm-up we [save the order](local.py) for each note and measurement. Each view that passed takes each position equally often, as far as the number of rounds allows. With seven views, for example, each goes first once or twice. The log shows the actual counts if a view drops out.
 
@@ -83,14 +83,16 @@ On January 2 we started the two files in turns, 12 times each with each note, on
 | --- | ---: | ---: |
 | Opening the small note | 428 ms | 429 ms |
 | Opening the 5,000,000-byte note | 413 ms | 426 ms |
-| Memory 3 s after the window, small note | 51.4 MB | 51.1 MB |
-| Memory once settled, small note | 51.0 MB | 51.0 MB |
-| Memory 3 s after the window, 5,000,000-byte note | 77.2 MB | 77.0 MB |
-| Memory once settled, 5,000,000-byte note | 76.9 MB | 76.7 MB |
+| Memory 3 s after the window, small note | 53.8 MB | 53.6 MB |
+| Memory once settled, small note | 53.5 MB | 53.5 MB |
+| Memory 3 s after the window, 5,000,000-byte note | 81.0 MB | 80.8 MB |
+| Memory once settled, 5,000,000-byte note | 80.7 MB | 80.4 MB |
+
+One MB here is 1,000,000 bytes. The raw files count in MiB, which is 1,048,576 bytes.
 
 All six pairs were within the rule, so the published numbers stay those of the file we measured. Both files opened more slowly here than in the published run. macOS was busy with iCloud in the background at the time, which may be why, so compare these times only with each other. The installed size went from 5,812,306 to 5,812,406 bytes and the download from 2,458,381 to 2,459,794 bytes.
 
-We had made the same comparison on January 1 with a version in between that was never published. It opened the small note in 374 ms and the measured file took 388 ms, which was outside the rule. We don't know why, and we didn't use that result anywhere. Every start of both comparisons is in [download.json](results/download.json).
+We had made the same comparison on January 1 with a version in between that was never published. It opened the small note in 373 ms and the measured file took 388 ms, which was outside the rule. We don't know why, and we didn't use that result anywhere. Every start of both comparisons is in [download.json](results/download.json).
 
 ## Typing
 

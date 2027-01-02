@@ -1,4 +1,4 @@
-# SimpleMD 0.6
+# SimpleMD 0.6.0
 
 SimpleMD is a Markdown editor for [Mac](#mac), [Windows](#windows) and [Linux](#linux). You can edit a note in Live Preview or put the source and the formatted page side by side. You can also open MDX files without running the code in them. This version is a rewrite in a language called Blood, with the code name SimpleMD Blood.
 
@@ -10,7 +10,7 @@ SimpleMD is a Markdown editor for [Mac](#mac), [Windows](#windows) and [Linux](#
 
 On the [releases page](https://github.com/JonathanRReed/Simple-md/releases), open SimpleMD 0.6.0. Download the `.dmg` for Mac, the installer ending in `Setup.exe` for Windows or the `.deb` for Ubuntu.
 
-You can keep an older SimpleMD installed. On a Mac, [rename it first](#mac). The two apps have separate settings and commands. If you've picked an app for your Markdown files, they keep opening there. If you never have, your computer may start opening them with this one.
+You can keep SimpleMD 0.5.0 installed on a Mac if you [rename it first](#mac). On Windows, use this version. SimpleMD 0.5.0 wouldn't start properly on any of the three Windows versions I tried. The two apps have separate settings and commands. If you've picked an app for your Markdown files, they keep opening there. If you never have, your computer may start opening them with this one.
 
 The Mac app is signed and Apple has checked it. The Windows installer is unsigned, so Windows shows a warning the first time. If you got the file from the releases page, choose Run, or More info and then Run anyway.
 
