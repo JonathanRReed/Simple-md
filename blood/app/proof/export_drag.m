@@ -8,6 +8,7 @@
 static BOOL privateFind = YES;
 static NSPasteboard *testBoard;
 static NSWindow *current(void) { return nil; }
+static NSModalResponse keepKeys(NSModalResponse (^dialog)(void)) { return dialog(); }
 static NSModalResponse showSheet(NSAlert *a, NSWindow *w, id b) { (void)a; (void)w; (void)b; return NSAlertFirstButtonReturn; }
 static uint64_t savePanel(const uint8_t *r, size_t n, NSString *name, uint8_t *out, size_t cap) {
     (void)r; (void)n; (void)name; (void)out; (void)cap; return 0;
