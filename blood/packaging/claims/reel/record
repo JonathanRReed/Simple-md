@@ -268,6 +268,19 @@ class SessionDriver:
         self.p.stdin.write(line + "\n")
         self.p.stdin.flush()
 
+    def wait_ready(self, timeout: float = 15.0) -> None:
+        expect_line(self.p, "READY", timeout=timeout)
+
+    def find_button(self, title: str, timeout: float = 10.0) -> tuple[float, float] | None:
+        self.send(f"button {title}")
+        if not select.select([self.p.stdout], [], [], timeout)[0]:
+            raise RuntimeError(f"Timed out locating button {title!r}")
+        got = self.p.stdout.readline().strip()
+        if got.startswith("POS "):
+            parts = got.split()
+            return (float(parts[1]), float(parts[2]))
+        return None
+
     def sync(self, timeout: float = 60.0) -> None:
         self.send("ping")
         expect_line(self.p, "OK", timeout=timeout)
@@ -328,11 +341,11 @@ class SessionDriver:
 def open_palette_command(drv: SessionDriver, query: str) -> None:
     """Open Command Palette (Cmd+Shift+P), type command name, press Return."""
     drv.key(KEY_P, FLAG_CMD | FLAG_SHIFT)
-    drv.wait(320)
-    drv.send(f"type 28 {query}")
-    drv.wait(280)
+    drv.wait(220)
+    drv.send(f"type 18 {query}")
+    drv.wait(200)
     drv.key(KEY_RETURN)
-    drv.wait(260)
+    drv.wait(220)
 
 
 def record_normal_window(
@@ -364,6 +377,8 @@ def record_normal_window(
         print(run.p.pid, file=movie.stdin, flush=True)
         expect_line(movie, "FIRST")
         drv = SessionDriver(run.p.pid)
+        drv.wait_ready()
+        drive_ready_ns = clock_ns()
         extra = drive_fn(run, drv)
         drv.sync()
         if movie.poll() is None:
@@ -373,7 +388,7 @@ def record_normal_window(
             rc = movie.returncode
         if rc != 0:
             raise RuntimeError(f"Window recorder did not finish cleanly (exit {rc})")
-        info = {"launch_ns": launch_ns}
+        info = {"launch_ns": launch_ns, "drive_ready_ns": drive_ready_ns}
         if extra:
             info.update(extra)
         return info
@@ -519,12 +534,12 @@ def record_take(
         if take == "f":
             # Part 1: type mid-sentence, wait for non-empty .drafts/draft-*.smd, SIGKILL
             def drive_f1(run, drv: SessionDriver):
-                drv.wait(800)
-                drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
                 drv.wait(350)
+                drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
+                drv.wait(220)
                 drv.key(KEY_DOWN, FLAG_CMD)  # Bottom of PLAN.md
-                drv.wait(200)
-                drv.send("type 52 Drain active jobs before restarting the work")
+                drv.wait(120)
+                drv.send("type 40 Drain active jobs before restarting the work")
                 drv.sync()
                 drafts = []
                 end = time.time() + 4.0
@@ -545,11 +560,17 @@ def record_take(
             time.sleep(0.4)
 
             def drive_f2(run, drv: SessionDriver):
-                drv.wait(2600)
+                drv.wait(900)
+                drv.sync()
+                if is_github_hosted():
+                    sp.run(["screencapture", "-x", str(folder / "part2-screen.png")], check=False)
+                drv.wait(1300)
                 return {}
 
+            # Launch without the file argument (--new-window skips CLI usage exit) so
+            # reopen_draft() opens ONLY the recovered draft window by itself.
             info2 = record_normal_window(
-                [exe, str(note)], env, folder / "part2", limit_sec=meta["limit_sec"], drive_fn=drive_f2
+                [exe, "--new-window"], env, folder / "part2", limit_sec=meta["limit_sec"], drive_fn=drive_f2
             )
             events.update(part1=info1, part2=info2)
         else:
@@ -557,95 +578,96 @@ def record_take(
                 if take == "a":
                     dx, dy = coords["a"]["dot_headless"]
                     rx, ry = coords["a"]["restore_headless"]
-                    drv.wait(1100)
+                    drv.wait(500)
                     drv.sync()
                     after_text = (NOTES / "AGENTS-after.md").read_text(encoding="utf-8")
                     staged = docs / ".incoming"
                     staged.write_text(after_text, encoding="utf-8")
                     staged.replace(note)
                     changed_ns = clock_ns()
-                    drv.wait(1700)
-                    drv.glide(dx, dy + TITLE, ms=650, arc=-24.0)
-                    drv.wait(180)
+                    drv.wait(1350)
+                    drv.glide(dx, dy + TITLE, ms=500, arc=-24.0)
+                    drv.wait(140)
                     drv.click(dx, dy + TITLE)
-                    drv.wait(1400)
-                    drv.glide(rx, ry + TITLE, ms=420, arc=12.0)
-                    drv.wait(180)
+                    drv.wait(1450)
+                    drv.glide(rx, ry + TITLE, ms=380, arc=12.0)
+                    drv.wait(140)
                     drv.click(rx, ry + TITLE)
-                    drv.wait(1800)
+                    drv.wait(1350)
                     return {"file_changed_ns": changed_ns}
 
                 if take == "b":
-                    drv.wait(700)
+                    drv.wait(350)
                     drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
-                    drv.wait(450)
-                    # Click line "Run npm test and require 90% coverage before tagging." -> edit 90% to 95%
-                    drv.glide(350.0, 260.0 + TITLE, ms=420, arc=-14.0)
+                    drv.wait(280)
+                    # Click directly between `90` and `%` (`90|%`), backspace `0`, type `5` -> `95%`
+                    drv.glide(350.0, 260.0 + TITLE, ms=380, arc=-12.0)
                     drv.click(350.0, 260.0 + TITLE)
-                    drv.wait(150)
-                    # Use Go to Line (Ctrl+G) to jump straight to line 8 (`Run \`npm test\`...`)
-                    drv.key(KEY_G, FLAG_CTRL)
-                    drv.wait(300)
-                    drv.send("type 35 8")
-                    drv.key(KEY_RETURN)
-                    drv.wait(250)
-                    # Select & replace line 8 cleanly
-                    drv.key(KEY_RIGHT, FLAG_CMD | FLAG_SHIFT)
+                    drv.wait(140)
                     drv.key(KEY_DELETE)
-                    drv.send("type 36 Run `npm test` and require 95% coverage before tagging.")
+                    drv.wait(100)
+                    drv.send("type 45 5")
+                    drv.wait(300)
                     drv.sync()
                     disk_text = (NOTES / "SKILL-disk.md").read_text(encoding="utf-8")
                     staged = docs / ".incoming"
                     staged.write_text(disk_text, encoding="utf-8")
                     staged.replace(note)
                     changed_ns = clock_ns()
-                    drv.wait(1100)
+                    drv.wait(650)
                     # Open the REAL Compare Versions modal sheet!
                     open_palette_command(drv, "Compare Versions")
+                    drv.sync()
                     sheet_open_ns = clock_ns()
-                    drv.wait(2400)
-                    # Click "Save My Version" button (rightmost primary button on SmSheet)
-                    w, h = meta["window"]
-                    drv.glide(w - 110.0, h - 74.0, ms=520, arc=14.0)
-                    drv.wait(180)
-                    drv.click(w - 110.0, h - 74.0)
-                    drv.wait(1300)
-                    return {"file_changed_ns": changed_ns, "compare_sheet_ns": sheet_open_ns}
+                    drv.wait(1800)
+                    drv.sync()
+                    btn = drv.find_button("Save My Version")
+                    bx, by = btn if btn else (421.0, 375.0)
+                    print(f"  [take b] Save My Version button: {btn} -> click ({bx:.1f}, {by:.1f})", flush=True)
+                    drv.glide(bx, by, ms=420, arc=12.0)
+                    drv.wait(150)
+                    drv.click(bx, by)
+                    drv.wait(1200)
+                    return {
+                        "file_changed_ns": changed_ns,
+                        "compare_sheet_ns": sheet_open_ns,
+                        "save_btn": [bx, by],
+                    }
 
                 if take == "c":
                     mid_line = coords["c"]["middle_line"]
-                    drv.wait(1100)
+                    drv.wait(600)
                     drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
-                    drv.wait(450)
+                    drv.wait(260)
                     drv.key(KEY_G, FLAG_CTRL)  # Go to Line
-                    drv.wait(320)
-                    drv.send(f"type 35 {mid_line}")
-                    drv.wait(220)
+                    drv.wait(260)
+                    drv.send(f"type 28 {mid_line}")
+                    drv.wait(180)
                     drv.key(KEY_RETURN)
-                    drv.wait(700)
+                    drv.wait(650)
                     drv.key(KEY_RIGHT, FLAG_CMD)
-                    drv.wait(200)
-                    drv.send("type 52  Backoff check passed.")
-                    drv.wait(1400)
+                    drv.wait(160)
+                    drv.send("type 40  Backoff check passed.")
+                    drv.wait(1300)
                     return {}
 
                 if take == "d":
-                    drv.wait(700)
-                    drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
                     drv.wait(350)
+                    drv.key(KEY_1, FLAG_CMD | FLAG_OPT)  # Live Preview
+                    drv.wait(240)
                     drv.key(KEY_DOWN, FLAG_CMD)  # Bottom of retries.mdx
                     drv.key(KEY_RETURN)
                     drv.type_lines(
                         [
                             "| Command | Purpose |",
                             "| :--- | :--- |",
-                            "| `npm test` | Run unit suite |",
-                            "| `npm run build` | Compile CLI |",
+                            "| `npm test` | Run tests |",
+                            "| `npm run build` | Build CLI |",
                             "",
                             r"$$t_n = t_0 \cdot 2^{n-1}$$",
                             "",
                             "```ts",
-                            "export function retryMs(n: number): number {",
+                            "export function retryMs(n: number) {",
                             "  return 200 * 2 ** (n - 1);",
                             "}",
                             "```",
@@ -654,13 +676,13 @@ def record_take(
                         delay_ms=22,
                         between_ms=40,
                     )
-                    drv.wait(1300)
+                    drv.wait(1100)
                     return {}
 
                 if take == "e":
-                    drv.wait(700)
+                    drv.wait(350)
                     drv.key(KEY_2, FLAG_CMD | FLAG_OPT)  # Side by Side
-                    drv.wait(450)
+                    drv.wait(280)
                     drv.key(KEY_DOWN, FLAG_CMD)
                     drv.key(KEY_RETURN)
                     drv.type_lines(
@@ -672,45 +694,48 @@ def record_take(
                             "  Build --> Ship",
                             "```",
                         ],
-                        delay_ms=42,
-                        between_ms=320,
+                        delay_ms=36,
+                        between_ms=220,
                     )
-                    drv.wait(1500)
+                    drv.wait(1350)
                     return {}
 
                 if take == "g":
                     dx, dy = coords["g"]["dot_headless"]
-                    drv.wait(1000)
+                    drv.wait(600)
                     open_palette_command(drv, "Compare with Last Commit")
-                    drv.wait(1000)
-                    drv.glide(dx, dy + TITLE, ms=580, arc=-20.0)
-                    drv.wait(180)
+                    drv.wait(850)
+                    drv.glide(dx, dy + TITLE, ms=480, arc=-20.0)
+                    drv.wait(150)
                     drv.click(dx, dy + TITLE)
-                    drv.wait(2100)
+                    drv.wait(1850)
                     return {}
 
                 if take == "h":
-                    pdf_dir = folder / "pdf-out"
+                    # Save inside docs so SIMPLEMD_BLOOD_EDIT_ONLY authorizes the PDF destination.
+                    pdf_dir = docs / "pdf-out"
                     pdf_dir.mkdir(exist_ok=True)
-                    drv.wait(1200)
+                    drv.wait(850)
                     open_palette_command(drv, "Dark")
+                    drv.sync()
                     dark_ns = clock_ns()
-                    drv.wait(1500)
-                    # Open REAL Export as PDF dialog, navigate via Cmd+Shift+G straight into temp folder!
-                    # Record open/close timestamps so `cut` slices cleanly around any Finder sidebar.
+                    drv.wait(1150)
+                    drv.sync()
+                    # Open REAL Export as PDF dialog, navigate via Cmd+Shift+G into docs/pdf-out.
                     dialog_open_ns = clock_ns()
                     open_palette_command(drv, "Export as PDF")
-                    drv.wait(700)
+                    drv.wait(650)
                     drv.key(KEY_G, FLAG_CMD | FLAG_SHIFT)  # Go to Folder inside NSSavePanel
                     drv.wait(350)
-                    drv.send(f"type 18 {pdf_dir}")
-                    drv.wait(250)
+                    drv.send(f"type 14 {pdf_dir}")
+                    drv.wait(220)
                     drv.key(KEY_RETURN)
                     drv.wait(350)
-                    drv.key(KEY_RETURN)  # Confirm Save into pdf_dir/RUNBOOK.pdf
-                    drv.wait(1400)
+                    drv.key(KEY_RETURN)  # Confirm Save into docs/pdf-out/RUNBOOK.pdf
+                    drv.wait(1200)
+                    drv.sync()
                     dialog_done_ns = clock_ns()
-                    drv.wait(2800)
+                    drv.wait(3300)
                     return {
                         "dark_ns": dark_ns,
                         "export_dialog_open_ns": dialog_open_ns,
@@ -723,11 +748,21 @@ def record_take(
                 [exe, str(note)], env, folder, limit_sec=meta["limit_sec"], drive_fn=drive_main
             )
             events.update(info)
+            if take == "b":
+                disk_after = note.read_text(encoding="utf-8")
+                events["saved_95"] = "95%" in disk_after
+                print(f"  [take b] disk after Save My Version has 95%: {events['saved_95']}", flush=True)
             if take == "h":
-                pdfs = list((folder / "pdf-out").glob("*.pdf"))
+                pdf_src = Path(info["pdf_dir"]) if info.get("pdf_dir") else (docs / "pdf-out")
+                pdfs = list(pdf_src.glob("*.pdf"))
+                print(f"  [take h] exported PDFs: {[p.name for p in pdfs]}", flush=True)
                 if pdfs:
+                    out_pdf_dir = folder / "pdf-out"
+                    out_pdf_dir.mkdir(exist_ok=True)
+                    copied = out_pdf_dir / pdfs[0].name
+                    shutil.copyfile(pdfs[0], copied)
                     sp.run(
-                        ["pdftoppm", "-png", "-r", "180", "-f", "1", "-l", "1", str(pdfs[0]), str(folder / "pdf-page")],
+                        ["pdftoppm", "-png", "-r", "180", "-f", "1", "-l", "1", str(copied), str(folder / "pdf-page")],
                         check=True,
                     )
                     pages = sorted(folder.glob("pdf-page-*.png"))

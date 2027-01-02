@@ -7,6 +7,7 @@
 //      kCGSessionEventTap (never kCGHIDEventTap).
 //   5. Original cursor location is saved at start and restored on exit/signal.
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <mach/mach_time.h>
 #include <math.h>
@@ -78,15 +79,26 @@ static BOOL frontmost_ok(pid_t pid) {
     return ok;
 }
 
-static void invalidate_front_cache(void) { g_last_front_ms = 0; }
+static CGRect g_cached_wins[16];
+static int g_cached_win_count = 0;
+static CGRect g_cached_main = {{0,0},{0,0}};
+static BOOL g_have_cached_main = NO;
+static uint64_t g_last_win_ms = 0;
 
-static BOOL window_frame_for_pid(pid_t pid, CGRect *mainOut, BOOL checkPoint, CGPoint pt) {
+static void invalidate_caches(void) {
+    g_last_front_ms = 0;
+    g_last_win_ms = 0;
+}
+
+static void refresh_windows(pid_t pid, BOOL force) {
+    uint64_t t = now_ms();
+    if (!force && g_last_win_ms && t - g_last_win_ms < 100 && g_cached_win_count > 0) return;
     CFArrayRef list = CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
         kCGNullWindowID);
-    if (!list) return NO;
-    BOOL foundMain = NO;
-    BOOL insideAny = NO;
+    if (!list) return;
+    g_cached_win_count = 0;
+    g_have_cached_main = NO;
     CFIndex n = CFArrayGetCount(list);
     for (CFIndex i = 0; i < n; i++) {
         NSDictionary *info = (__bridge NSDictionary *)CFArrayGetValueAtIndex(list, i);
@@ -96,16 +108,86 @@ static BOOL window_frame_for_pid(pid_t pid, CGRect *mainOut, BOOL checkPoint, CG
         CGRect r = CGRectZero;
         if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &r)) continue;
         if (r.size.width < 100 || r.size.height < 60) continue;
-        if (!foundMain && layer == 0 && r.size.width > 350 && r.size.height > 230) {
-            if (mainOut) *mainOut = r;
-            foundMain = YES;
-        }
-        if (checkPoint && CGRectContainsPoint(CGRectInset(r, 1.0, 1.0), pt)) {
-            insideAny = YES;
+        if (g_cached_win_count < 16) g_cached_wins[g_cached_win_count++] = r;
+        if (!g_have_cached_main && layer == 0 && r.size.width > 350 && r.size.height > 230) {
+            g_cached_main = r;
+            g_have_cached_main = YES;
         }
     }
     CFRelease(list);
-    return checkPoint ? insideAny : foundMain;
+    if (g_cached_win_count > 0) g_last_win_ms = t;
+}
+
+static BOOL window_frame_for_pid(pid_t pid, CGRect *mainOut, BOOL checkPoint, CGPoint pt) {
+    refresh_windows(pid, !checkPoint);
+    if (checkPoint) {
+        for (int i = 0; i < g_cached_win_count; i++) {
+            if (CGRectContainsPoint(CGRectInset(g_cached_wins[i], 1.0, 1.0), pt)) return YES;
+        }
+        // Retry once fresh in case a sheet/panel just opened.
+        refresh_windows(pid, YES);
+        for (int i = 0; i < g_cached_win_count; i++) {
+            if (CGRectContainsPoint(CGRectInset(g_cached_wins[i], 1.0, 1.0), pt)) return YES;
+        }
+        return NO;
+    }
+    if (g_have_cached_main) {
+        if (mainOut) *mainOut = g_cached_main;
+        return YES;
+    }
+    return NO;
+}
+
+static BOOL find_ax_button(AXUIElementRef el, NSString *want, int depth, CGPoint *centerOut) {
+    if (!el || depth > 12) return NO;
+    CFTypeRef roleVal = NULL;
+    if (AXUIElementCopyAttributeValue(el, kAXRoleAttribute, &roleVal) == kAXErrorSuccess && roleVal) {
+        BOOL isBtn = [(__bridge id)roleVal isKindOfClass:NSString.class] && [(__bridge NSString *)roleVal isEqualToString:(NSString *)kAXButtonRole];
+        CFRelease(roleVal);
+        if (isBtn) {
+            CFTypeRef titleVal = NULL;
+            if (AXUIElementCopyAttributeValue(el, kAXTitleAttribute, &titleVal) == kAXErrorSuccess && titleVal) {
+                BOOL match = [(__bridge id)titleVal isKindOfClass:NSString.class] && [(__bridge NSString *)titleVal isEqualToString:want];
+                CFRelease(titleVal);
+                if (match) {
+                    CFTypeRef posVal = NULL, sizeVal = NULL;
+                    CGPoint pos = CGPointZero; CGSize sz = CGSizeZero;
+                    if (AXUIElementCopyAttributeValue(el, kAXPositionAttribute, &posVal) == kAXErrorSuccess &&
+                        AXUIElementCopyAttributeValue(el, kAXSizeAttribute, &sizeVal) == kAXErrorSuccess &&
+                        posVal && sizeVal) {
+                        AXValueGetValue((AXValueRef)posVal, kAXValueCGPointType, &pos);
+                        AXValueGetValue((AXValueRef)sizeVal, kAXValueCGSizeType, &sz);
+                        CFRelease(posVal); CFRelease(sizeVal);
+                        if (sz.width > 10 && sz.height > 10) {
+                            *centerOut = CGPointMake(pos.x + sz.width * 0.5, pos.y + sz.height * 0.5);
+                            return YES;
+                        }
+                    } else {
+                        if (posVal) CFRelease(posVal);
+                        if (sizeVal) CFRelease(sizeVal);
+                    }
+                }
+            }
+        }
+    }
+    CFStringRef attrs[] = {kAXChildrenAttribute, kAXWindowsAttribute, (CFStringRef)@"AXSheets"};
+    for (int a = 0; a < 3; a++) {
+        CFTypeRef arr = NULL;
+        if (AXUIElementCopyAttributeValue(el, attrs[a], &arr) == kAXErrorSuccess && arr) {
+            if (CFGetTypeID(arr) == CFArrayGetTypeID()) {
+                CFIndex n = CFArrayGetCount(arr);
+                for (CFIndex i = 0; i < n; i++) {
+                    AXUIElementRef child = (AXUIElementRef)CFArrayGetValueAtIndex(arr, i);
+                    if (find_ax_button(child, want, depth + 1, centerOut)) {
+                        CFRelease(arr);
+                        return YES;
+                    }
+                }
+            }
+            CFRelease(arr);
+        }
+    }
+    return NO;
 }
 
 static void check_guards(BOOL checkPt, CGPoint pt) {
@@ -132,16 +214,17 @@ static void post_session(CGEventRef ev, BOOL checkPt, CGPoint pt) {
 }
 
 static void sleep_checked_ms(int ms) {
-    int left = ms;
-    while (left > 0) {
-        int slice = left > 25 ? 25 : left;
+    uint64_t end = now_ms() + (uint64_t)(ms > 0 ? ms : 0);
+    for (;;) {
         if (!idle_ok()) {
             fprintf(stderr, "drive: stopped during wait (person touched Mac)\n");
             restore_cursor();
             exit(75);
         }
-        usleep((useconds_t)slice * 1000);
-        left -= slice;
+        uint64_t cur = now_ms();
+        if (cur >= end) break;
+        uint64_t rem = end - cur;
+        usleep((useconds_t)((rem > 25 ? 25 : rem) * 1000));
     }
 }
 
@@ -164,7 +247,7 @@ static void do_move(CGPoint pt) {
 }
 
 static void do_glide(double wx, double wy, int ms, double arc) {
-    invalidate_front_cache();
+    invalidate_caches();
     CGPoint p0 = g_cur;
     CGPoint p1 = to_screen(wx, wy);
     double dx = p1.x - p0.x, dy = p1.y - p0.y;
@@ -188,7 +271,7 @@ static void do_glide(double wx, double wy, int ms, double arc) {
 }
 
 static void do_click(double wx, double wy) {
-    invalidate_front_cache();
+    invalidate_caches();
     CGPoint pt = to_screen(wx, wy);
     do_move(pt);
     sleep_checked_ms(40);
@@ -204,7 +287,7 @@ static void do_click(double wx, double wy) {
 }
 
 static void do_key(CGKeyCode code, CGEventFlags flags) {
-    invalidate_front_cache();
+    invalidate_caches();
     // Command, Shift and the others go down and up around the key, as on a keyboard. Without that, some shortcuts are ignored.
     const struct { CGKeyCode code; CGEventFlags flag; CGEventFlags dev; } held[] = {
         {55, kCGEventFlagMaskCommand, kCGEventFlagMaskCommand | 0x8},
@@ -227,7 +310,7 @@ static void do_key(CGKeyCode code, CGEventFlags flags) {
 }
 
 static void do_type(const char *utf8, int delay_ms) {
-    invalidate_front_cache();
+    invalidate_caches();
     NSString *s = [NSString stringWithUTF8String:utf8];
     if (!s) return;
     for (NSUInteger i = 0; i < s.length; i++) {
@@ -335,6 +418,7 @@ int main(int argc, char **argv) {
         if (!window_frame_for_pid(g_pid, &frame, NO, CGPointZero)) return 4;
         g_cur = CGPointMake(frame.origin.x + frame.size.width * 0.72, frame.origin.y + frame.size.height * 0.72);
         do_move(g_cur);
+        puts("READY"); fflush(stdout);
 
         char line[4096];
         while (fgets(line, sizeof(line), stdin)) {
@@ -356,6 +440,16 @@ int main(int argc, char **argv) {
                 int ms = 48;
                 char *sp = strchr(line + 5, ' ');
                 if (sp) { *sp = '\0'; ms = atoi(line + 5); do_type(sp + 1, ms); }
+            } else if (!strncmp(line, "button ", 7)) {
+                CGRect mf = CGRectZero;
+                CGPoint center = CGPointZero;
+                AXUIElementRef axApp = AXUIElementCreateApplication(g_pid);
+                BOOL ok = axApp && window_frame_for_pid(g_pid, &mf, NO, CGPointZero) &&
+                          find_ax_button(axApp, [NSString stringWithUTF8String:line + 7], 0, &center);
+                if (axApp) CFRelease(axApp);
+                if (ok) printf("POS %.1f %.1f\n", center.x - mf.origin.x, center.y - mf.origin.y);
+                else puts("NONE");
+                fflush(stdout);
             } else if (!strcmp(line, "ping")) {
                 puts("OK"); fflush(stdout);
             }

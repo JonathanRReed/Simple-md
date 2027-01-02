@@ -125,6 +125,14 @@ def first_display_ns(take_dir: Path) -> int | None:
         return int(row["display_ns"]) if row else None
 
 
+def trim_start_sec(take_dir: Path, ready_ns: int | None, lead_sec: float = 0.45) -> float:
+    """Trim dead app-activation wait before drive became ready, keeping `lead_sec` of opening hold."""
+    t0 = first_display_ns(take_dir)
+    if not t0 or not ready_ns or ready_ns <= t0:
+        return 0.0
+    return max(0.0, (ready_ns - t0) / 1e9 - lead_sec)
+
+
 def cut_recorded_take(take_dir: Path, out_mp4: Path, tmp: Path, *, no_captions: bool = False) -> float:
     """Cut one recorded take into a silent 1920x1080 60fps MP4."""
     events = json.loads((take_dir / "events.json").read_text(encoding="utf-8"))
@@ -147,10 +155,14 @@ def cut_recorded_take(take_dir: Path, out_mp4: Path, tmp: Path, *, no_captions: 
         nh = int(round(wmeta["height"] * scale / 2)) * 2
         ox = (OUT_W - nw) // 2
         oy = top_margin + (avail_h - nh) // 2
+        s1 = trim_start_sec(take_dir / "part1", events.get("part1", {}).get("drive_ready_ns"), lead_sec=0.4)
+        s2 = trim_start_sec(take_dir / "part2", events.get("part2", {}).get("drive_ready_ns"), lead_sec=0.35)
+        t1_f = f"trim=start={s1:.3f},setpts=PTS-STARTPTS," if s1 > 0.05 else ""
+        t2_f = f"trim=start={s2:.3f},setpts=PTS-STARTPTS," if s2 > 0.05 else ""
         fc = (
             f"color=c=#141517:s={OUT_W}x{OUT_H}:r={FPS}:d=0.7[gap];"
-            f"[0:v]fps={FPS},scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[v1];"
-            f"[1:v]fps={FPS},scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[v2];"
+            f"[0:v]fps={FPS},{t1_f}scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[v1];"
+            f"[1:v]fps={FPS},{t2_f}scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[v2];"
             f"[v1][gap][v2]concat=n=3:v=1:a=0[cat];"
             f"[cat][2:v]overlay=0:0:format=auto,format=yuv420p[out]"
         )
@@ -194,12 +206,13 @@ def cut_recorded_take(take_dir: Path, out_mp4: Path, tmp: Path, *, no_captions: 
             x2 = x1 + w1 + gap
             oy2 = top_margin + (avail_h - h_t) // 2
 
+            s0 = trim_start_sec(take_dir, events.get("drive_ready_ns"), lead_sec=0.45)
             if t0 and d_open and d_done and d_done > d_open > t0:
-                cut_a = max(0.2, (d_open - t0) / 1e9 - 0.15)
+                cut_a = max(s0 + 0.3, (d_open - t0) / 1e9 - 0.15)
                 cut_b = max(cut_a + 0.1, (d_done - t0) / 1e9 + 0.15)
                 fc = (
                     f"[0:v]fps={FPS},split=2[s1][s2];"
-                    f"[s1]trim=0:{cut_a:.3f},setpts=PTS-STARTPTS,"
+                    f"[s1]trim=start={s0:.3f}:end={cut_a:.3f},setpts=PTS-STARTPTS,"
                     f"scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[pre];"
                     f"[s2]trim=start={cut_b:.3f},setpts=PTS-STARTPTS,"
                     f"scale={w1}:{h_t}:flags=lanczos,pad={OUT_W}:{OUT_H}:{x1}:{oy2}:color=#141517[postbase];"
@@ -209,8 +222,9 @@ def cut_recorded_take(take_dir: Path, out_mp4: Path, tmp: Path, *, no_captions: 
                     f"[cat][2:v]overlay=0:0:format=auto,format=yuv420p[out]"
                 )
             else:
+                ts_f = f"trim=start={s0:.3f},setpts=PTS-STARTPTS," if s0 > 0.05 else ""
                 fc = (
-                    f"[0:v]fps={FPS},scale={w1}:{h_t}:flags=lanczos,pad={OUT_W}:{OUT_H}:{x1}:{oy2}:color=#141517[base];"
+                    f"[0:v]fps={FPS},{ts_f}scale={w1}:{h_t}:flags=lanczos,pad={OUT_W}:{OUT_H}:{x1}:{oy2}:color=#141517[base];"
                     f"[1:v]scale={w2}:{h_t}:flags=lanczos[pdf];"
                     f"[base][pdf]overlay={x2}:{oy2}:enable='gte(t,3.0)'[both];"
                     f"[both][2:v]overlay=0:0:format=auto,format=yuv420p[out]"
@@ -226,8 +240,10 @@ def cut_recorded_take(take_dir: Path, out_mp4: Path, tmp: Path, *, no_captions: 
                 check=True,
             )
         else:
+            s0 = trim_start_sec(take_dir, events.get("drive_ready_ns"), lead_sec=0.45)
+            ts_f = f"trim=start={s0:.3f},setpts=PTS-STARTPTS," if s0 > 0.05 else ""
             fc = (
-                f"[0:v]fps={FPS},scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[base];"
+                f"[0:v]fps={FPS},{ts_f}scale={nw}:{nh}:flags=lanczos,pad={OUT_W}:{OUT_H}:{ox}:{oy}:color=#141517[base];"
                 f"[base][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
             )
             sp.run(
