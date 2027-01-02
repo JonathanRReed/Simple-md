@@ -1578,6 +1578,46 @@ def last_time():
     config("")
 
 
+def last_wait():
+    """How long it takes until the windows of last time are on the screen, without a key or a click."""
+    if not mac:
+        return
+    target = ["last", "nothing", "first", "another"][int(os.environ["TURN"])-1]
+    config("open-in = window\n")
+    for count_of in (1, 2, 3, 5, 3, 3):
+        for probe in (False, True):
+            kill()
+            (SETTINGS/"tabs").unlink(missing_ok=True)
+            shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+            notes = [put(f"Page {i}.md", f"# Page {i}\n\nNorth Pier\n") for i in range(count_of+1)]
+            for path in notes[:count_of]:
+                again(path)
+                time.sleep(2)
+            opened = [x.split('"')[1] for x in windows().split("|")[0].split(";") if x.strip().startswith("shown")]
+            leave()
+            time.sleep(1.5)
+            kept = (SETTINGS/"tabs").read_text() if (SETTINGS/"tabs").exists() else ""
+            begun = time.monotonic()
+            again(*{"last": [notes[count_of-1]], "nothing": [], "first": [notes[0]], "another": [notes[count_of]]}[target])
+            if probe:
+                pid = run("pgrep", "-x", "simplemd-blood", check=False).split()
+                if pid:
+                    run("sudo", "sample", pid[0], "3", "10", "-file", OUT/f"busy-{target}-{count_of}-{count}.txt", check=False)
+            seen, rounds = {}, 0
+            while time.monotonic()-begun < 14:
+                listed = windows()
+                rounds += 1
+                for x in listed.split("|")[0].split(";"):
+                    if x.strip().startswith("shown"):
+                        seen.setdefault(x.split('"')[1], round(time.monotonic()-begun, 2))
+                time.sleep(.15)
+            look(f"{target}-{count_of}")
+            note(f"{count_of} notes open last time, then {target}: all windows show by themselves within two seconds",
+                 None if probe else len(seen) >= count_of and max(seen.values()) < 2, probe=probe, seen=seen, rounds=rounds, opened=opened, kept=kept.count("\n"))
+    kill()
+    config("")
+
+
 def settings_remove():
     """Installed apps, Uninstall: Windows runs the line the installer registered."""
     if not win:
@@ -1609,14 +1649,14 @@ CASES = [("install", install), ("first", first), ("typing", typing), ("writing",
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
          ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced),
-         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("fronts", fronts), ("settings-front", settings_front), ("last-time", last_time), ("button", button),
+         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("fronts", fronts), ("settings-front", settings_front), ("last-time", last_time), ("last-wait", last_wait), ("button", button),
          ("settings-remove", settings_remove)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
              dialogs="install dialogs", replace="install replaced",
              rest="install picked full button settings-remove",
-             fronts="install first fronts", settings="install first settings-front", last="install first last-time")
+             fronts="install first fronts", settings="install first settings-front", last="install first last-time", wait="install first last-wait")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue
