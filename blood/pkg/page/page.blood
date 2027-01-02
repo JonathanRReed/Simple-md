@@ -58,6 +58,7 @@ pub struct Page {
     pub word_marks: Vec<Match> = []
     pub removals: Vec<Removal> = []
     pub show_deleted: bool = false
+    priv mounted_tabs:bool=false
     pub mark_index: Option<u64> = .None
     pub changed: Option<(u64,u64)> = .None
     pub collapsed: Vec<text.Span> = []
@@ -115,7 +116,7 @@ pub fn Page.source_of(p: Page, place: u64) -> u64 {
 fn Page.gone(p: Page, f: Found) -> bool {
     // An empty note still has a zero-byte START entry. Use it as a layout
     // container for removed paragraphs without adding a selectable row.
-    if p.len==0 && f.entry.kind==START && p.show_deleted && !p.room.printing && !p.removals.is_empty() { return false }
+    if p.len==0 && f.entry.kind==START && (p.show_deleted || p.mark_tabs()) && !p.room.printing && !p.removals.is_empty() { return false }
     if !p.collapsed.is_empty() && p.in_section(f.from) { return true }
     if !p.facts.components.frames.is_empty() && p.facts.components.hidden_by(p.source_of(f.from),p.facts.flipped) is .Some(_) { return true }
     p.omitted(f) || (f.entry.kind.to_u32() != markdown.HTML && !p.facts.regions.shut.is_empty() && p.facts.regions.hides(p.source_of(f.from)))
@@ -246,11 +247,11 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     if a.me.leaf.kind==markdown.TABLE && f.from==a.me.leaf.from && f.entry.flags & COUNTS!=0 {
         shown.join_table = p.table_end(f,a.me.leaf.value)>f.i+1
     }
-    if p.len==0 && f.entry.kind==START && p.show_deleted && !p.room.printing {
+    if p.len==0 && f.entry.kind==START && (p.show_deleted || p.mark_tabs()) && !p.room.printing {
         for i in 0..p.removals.len() {
-            shown.block_deleted.push(BlockDeletion { index:i, text:p.removals[i].text.clone(), after:false })
+            shown.block_deleted.push(BlockDeletion { index:i, text:p.removals[i].text.clone(),tab:p.mark_tabs(), after:false })
         }
-    } else if p.show_deleted && !p.room.printing && !p.removals.is_empty() && f.from < p.len {
+    } else if (p.show_deleted || p.mark_tabs()) && !p.room.printing && !p.removals.is_empty() && f.from < p.len {
         let end = from + f.entry.len
         let prev_end = if f.i > 0 {
             if p.shown_from(f.i, true) is .Some(pb) { p.source_of(pb.from) + pb.entry.len } else { 0u64 }
@@ -264,6 +265,14 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     Block { i: f.i, place: f.from, from, laid, around: a, knows }
 }
 
+// A marker and the full deleted text are alternative renderings of one
+// synthetic span. Neither belongs to the editable document.
+pub fn Page.mark_tabs(p:Page) -> bool {
+    p.theme.inline_marks && p.theme.changes.visible && !p.show_deleted && !p.room.printing
+}
+
+fn Page.has_deletions(p:Page) -> bool { (p.show_deleted || p.mark_tabs()) && !p.removals.is_empty() }
+
 /// Switches Show Deleted on or off while keeping the reader's current line at the same y offset.
 pub fn Page.set_show_deleted(mut p: Page, tree: markdown.Tree, now: text.Content, show: bool) needs { Shaper } {
     if p.show_deleted == show { return }
@@ -276,7 +285,7 @@ pub fn Page.set_show_deleted(mut p: Page, tree: markdown.Tree, now: text.Content
 
 /// A new comparison can change the layout even when the toggle stays on.
 pub fn Page.replace_removals(mut p: Page, tree: markdown.Tree, now: text.Content, move list: Vec<Removal>, show: bool) needs { Shaper } {
-    let reflow = (p.show_deleted && !p.removals.is_empty()) || (show && !list.is_empty())
+    let reflow = p.has_deletions() || ((show || p.mark_tabs()) && !list.is_empty())
     p.removals = move list
     p.show_deleted = show
     if !reflow { return }
@@ -287,7 +296,8 @@ pub fn Page.replace_removals(mut p: Page, tree: markdown.Tree, now: text.Content
 
 /// Clears change marks and removals, invalidating laid-out blocks if Show Deleted had injected text.
 pub fn Page.clear_changes(mut p: Page) needs { Shaper } {
-    let had_shown_deleted = p.show_deleted && !p.removals.is_empty()
+    let had_shown_deleted = p.has_deletions() || p.mounted_tabs
+    p.mounted_tabs=false
     p.changed = .None
     p.marks.clear()
     p.word_marks.clear()
@@ -305,7 +315,7 @@ priv fn Page.reset_empty_layout(mut p: Page) needs { Shaper } {
     p.jump_to_end = false
 }
 
-/// Splices inline deleted text into `shown` (ONLY for Show Deleted layout) and collects block-level
+/// Splices deleted text or an inline tab into `shown` and collects block-level
 /// deleted paragraphs belonging before or after this block.
 priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, from: u64, end: u64, is_last_body: bool) {
     let inline_list: Vec<(u32, u64, str)> = []
@@ -313,9 +323,9 @@ priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, fro
         let r: view Removal = p.removals[idx]
         if r.block {
             if r.at < p.len && r.at >= prev_end && r.at < end {
-                shown.block_deleted.push(BlockDeletion { index: idx, text: r.text.clone(), after: false })
+                shown.block_deleted.push(BlockDeletion { index: idx, text:r.text.clone(),tab:p.mark_tabs(), after: false })
             } else if is_last_body && r.at >= end {
-                shown.block_deleted.push(BlockDeletion { index: idx, text: r.text.clone(), after: true })
+                shown.block_deleted.push(BlockDeletion { index: idx, text:r.text.clone(),tab:p.mark_tabs(), after: true })
             }
         } else {
             let mine = (r.at >= prev_end && r.at < end) || (is_last_body && r.at >= end)
@@ -323,11 +333,12 @@ priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, fro
             if p.revealed is .Some(link) && r.at>=link.from && r.at<link.to { continue }
             let del_txt = if !r.inline.is_empty() { r.inline.clone() } else { inline_deletion_excerpt(r.text) }
             if del_txt.is_empty() { continue }
-            let target_pos = shown.place_of(std.num.clamp(r.at, from, end))
+            let position=if p.mark_tabs() && !r.expected_text.is_empty() { r.replace_to } else { r.at }
+            let target_pos = if p.mark_tabs() && r.grouped { shown.here() } else { shown.place_of(std.num.clamp(position, from, end)) }
             if find_text_span_for(shown, target_pos) is .Some(_) {
                 inline_list.push((target_pos, idx, del_txt))
             } else {
-                shown.block_deleted.push(BlockDeletion { index: idx, text: del_txt, after: is_last_body && r.at >= end })
+                shown.block_deleted.push(BlockDeletion { index: idx, text:del_txt,tab:p.mark_tabs(), after: is_last_body && r.at >= end })
             }
         }
     }
@@ -342,7 +353,7 @@ priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, fro
         }
         inline_list[j] = cur
     }
-    inject_inline_removals(mut shown, inline_list, p.removals, p.theme.deleted_ink())
+    inject_inline_removals(mut shown, inline_list, p.removals, p.theme.deleted_ink(),p.mark_tabs())
 }
 
 /// Finds the enclosing text-bearing span `[span_from, span_to]` (a piece or table/front cell) for `pos`.
@@ -455,17 +466,18 @@ priv fn shift_del_incl(planned: [PlannedIns], old_p: u32) -> u32 {
     old_p + add
 }
 
-priv fn inject_inline_removals(mut shown: Shown, list: Vec<(u32, u64, str)>, removals: [Removal], del_ink: u32) {
+priv fn inject_inline_removals(mut shown: Shown, list: Vec<(u32, u64, str)>, removals: [Removal], del_ink: u32,tabs:bool) {
     let old_text = shown.text.view_of().to_vec()
     let planned: Vec<PlannedIns> = []
     for k in 0..list.len() {
         let (pos, ridx, body) = (list[k].0, list[k].1, list[k].2.clone())
         let (sfrom, sto) = find_text_span_for(shown, pos) ?? (0u32, old_text.len().to_u32())
-        let (lead, trail) = deleted_spacing(old_text.view_of(), sfrom, sto, pos, body)
+        let (lead, trail) = deleted_spacing(old_text.view_of(), sfrom, sto, pos, if tabs { "x" } else { body })
+        if tabs { body="\u{fffc}" }
         if k > 0 && list[k - 1].0 == pos && lead.is_empty() { lead = " " }
         if k + 1 < list.len() && list[k + 1].0 == pos { trail = "" }
         let delta = (lead.len() + body.len() + trail.len()).to_u32()
-        planned.push(PlannedIns { old_pos: pos, removal_index: ridx, source_at: removals[ridx].at, lead, body, trail, delta })
+        planned.push(PlannedIns { old_pos: pos, removal_index: ridx, source_at: if tabs { removals[ridx].replace_to } else { removals[ridx].at }, lead, body, trail, delta })
     }
     let old_looks = std.mem.take(mut shown.looks)
     let old_map = std.mem.take(mut shown.map)
@@ -494,7 +506,10 @@ priv fn inject_inline_removals(mut shown: Shown, list: Vec<(u32, u64, str)>, rem
         let body_from = new_text.len().to_u32()
         new_text.push_str(ins.body)
         let body_to = new_text.len().to_u32()
-        append_del_look(mut new_looks, DELETED | STRIKE, del_ink, 0, 0, body_to)
+        if tabs {
+            let removal:view Removal=removals[ins.removal_index]
+            append_del_look(mut new_looks, DELETED | removal.tab_kind(),0,0,0,body_to)
+        } else { append_del_look(mut new_looks, DELETED | STRIKE, del_ink, 0, 0, body_to) }
         new_inline.push(InlineDeleted { index: ins.removal_index, from: body_from, to: body_to })
         if !ins.trail.is_empty() {
             new_text.push_str(ins.trail)
@@ -580,6 +595,11 @@ priv fn Page.cached_height(mut p: Page, tree: markdown.Tree, now: text.Content, 
 /// Makes the view complete: everything in it is laid out, and nothing lies beyond the ends. Says false
 /// when there was too much to do for one frame and it should be called again.
 pub fn Page.settle(mut p: Page, tree: markdown.Tree, now: text.Content) -> bool needs { Shaper } {
+    let tabs=p.mark_tabs() && !p.removals.is_empty()
+    if tabs!=p.mounted_tabs {
+        p.mounted_tabs=tabs
+        p.forget_all()
+    }
     let from = p.made
     if p.shown_from(0, false) is .None { return true }
     // A table or picture can be much taller than its estimate. For an
@@ -788,7 +808,13 @@ priv fn Page.shown_hits(p: Page, b: Block, y: f32, clip: Rect, mut out: Vec<Visi
     for dh in b.laid.deleted_hits {
         let rect = meet(p.deleted_rect(b,y,dh),clip)
         if rect.w > 0.0 && rect.h > 0.0 {
-            out.push(VisibleRemoval { index:dh.index, mark:rect, anchor:rect, hit:rect, block:dh.block })
+            let hit=rect
+            if p.mark_tabs() {
+                let w=std.num.max(rect.w+6.0,p.theme.changes.target())
+                let h=std.num.max(rect.h,p.theme.changes.target())
+                hit=Rect { x:rect.x+(rect.w-w)*0.5,y:rect.y+(rect.h-h)*0.5,w,h }
+            }
+            out.push(VisibleRemoval { index:dh.index, mark:rect, anchor:rect, hit, block:dh.block })
         }
     }
 }
@@ -816,7 +842,7 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
         return out
     }
     let clip = Rect { x:0.0, y:0.0, w:p.width, h:p.height }
-    if p.show_deleted && p.pinned_header() is .Some(header) {
+    if p.has_deletions() && p.pinned_header() is .Some(header) {
         p.shown_hits(p.blocks[header.slot],header.top,Rect { h:header.height, ..clip },mut out)
         clip.y = header.height
         clip.h -= header.height
@@ -828,7 +854,7 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
         let b: view Block = p.blocks[k]
         let bottom = y + b.laid.height
         if bottom > 0.0 && y < p.height {
-            if p.show_deleted {
+            if p.has_deletions() {
                 p.shown_hits(b,y,clip,mut out)
             } else {
                 let size = p.block_len(b)
@@ -968,7 +994,7 @@ pub fn Page.go(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, 
 pub fn Page.change(mut p: Page, tree: markdown.Tree, now: text.Content, move theme: Theme, width: f32, height: f32) needs { Shaper } {
     let (place, down) = p.reading()
     if !theme.writing { p.room.editing=.None; p.revealed=.None }
-    let same_metrics = theme.writing == p.theme.writing && theme.zoom == p.theme.zoom && theme.github == p.theme.github && theme.size == p.theme.size &&
+    let same_metrics = (p.removals.is_empty() || (theme.changes.size==p.theme.changes.size && theme.changes.visible==p.theme.changes.visible)) && theme.writing == p.theme.writing && theme.zoom == p.theme.zoom && theme.github == p.theme.github && theme.size == p.theme.size &&
         theme.custom==p.theme.custom && theme.custom_code==p.theme.custom_code && theme.code_face==p.theme.code_face && theme.code_size==p.theme.code_size &&
         theme.code_line==p.theme.code_line && theme.code_measure==p.theme.code_measure &&
         theme.line == p.theme.line && theme.reading_face == p.theme.reading_face

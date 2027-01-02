@@ -1505,7 +1505,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             return true
         }
         "removal-restore" => {
-            return d.panes[k].restore_removal(d.office)
+            return d.panes[k].restore_change(d.office)
         }
         "removal-state" => {
             let open = d.panes[k].removal_popup is .Some(_)

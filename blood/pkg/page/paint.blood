@@ -113,7 +113,7 @@ fn Page.paint_text(p: Page, spelling: [text.Span], mut out: Picture) needs { Sha
     if p.theme.changes.visible && p.blocks.is_empty() && !p.marks.is_empty() && p.removals.is_empty() {
         deletion(mut out,view_,p.left,16.0,p.theme)
     }
-    if p.theme.changes.visible && !p.show_deleted && !p.removals.is_empty() {
+    if p.theme.changes.visible && !p.mark_tabs() && !p.show_deleted && !p.removals.is_empty() {
         let del_rgb = p.theme.deleted_ink()
         for vr in p.visible_removals() {
             let hovered = if p.mouse is .Some(m) { vr.hit.holds(m.0, m.1) } else { false }
@@ -266,11 +266,12 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
         } else if m.to > b.from && m.from < b.from+size {
             let a = b.place + m.from.saturating_sub(b.from)
             let z = b.place + std.num.min(size,m.to-b.from)
-            // Mapped word changes get ONLY the thin underline (no background box);
-            // unmapped block changes get ONLY the light tint (no underline).
-            if !has_word_mark_overlap(p.word_marks, m.from, m.to) {
+            // The inline underline already identifies the changed word.
+            let mapped=has_word_mark_overlap(p.word_marks,m.from,m.to)
+            if !mapped {
                 p.paint_range(b,y,clips,shifts,a,z,solid(p.theme.added_fill(),OPAQUE),false,mut out)
             }
+            if p.mark_tabs() && mapped { continue }
             let top = b.top_of(a)
             let real_bottom = if !b.laid.rows.is_empty() {
                 let last = b.laid.rows[b.laid.rows.len() - 1]
@@ -281,14 +282,15 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
             out.quads.push(Quad { at, clip: clips[0], fill: solid(p.theme.added_ink(),OPAQUE), edge: 0, line: 0.0, radii: [at.w*0.5;4] })
         }
     }
-    // Thin underline for mapped word-level changes (no background box).
+    // A tint behind the word and an underline below the descenders.
     for wm in p.word_marks {
         if !p.theme.changes.visible || wm.from >= b.from + size { break }
         if p.revealed is .Some(link) && wm.from<link.to && wm.to>link.from { continue }
         if wm.to > b.from && wm.from < b.from + size {
             let a = b.place + wm.from.saturating_sub(b.from)
             let z = b.place + std.num.min(size, wm.to - b.from)
-            p.paint_underline(b, y, clips, shifts, a, z, solid(p.theme.added_ink(), 210), mut out)
+            if p.mark_tabs() { p.paint_range(b,y,clips,shifts,a,z,solid(p.theme.added_fill(),OPAQUE),false,mut out) }
+            p.paint_underline(b, y, clips, shifts, a, z, solid(p.theme.added_ink(), if p.mark_tabs() { OPAQUE } else { 210 }), mut out)
         }
     }
     for k in p.matches_in(b.place, b.place + size) {
@@ -340,7 +342,8 @@ fn Page.paint_underline(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32],
         let seg_a = std.num.max(a, r.from)
         let seg_z = std.num.min(z, r.to)
         let thickness=if color==SPELL_INK { 1.5f32 } else { p.theme.changes.line() }
-        let under_y = std.num.min(p.snap(y + r.base + std.num.max(p.theme.size * 0.16, 3.0)), p.snap(y + r.top + r.height) - thickness)
+        let drop=if p.mark_tabs() && color!=SPELL_INK { 0.29f32 } else { 0.16f32 }
+        let under_y = std.num.min(p.snap(y + r.base + std.num.max(p.theme.size * drop, 3.0)), p.snap(y + r.top + r.height) - thickness)
         each_real_span(b.laid.shown, seg_a, seg_z) { sa, sz =>
             let spans: Vec<f32> = []
             Shaper.spans(r.text, r.line, sa - r.origin, sz - r.origin, mut spans)

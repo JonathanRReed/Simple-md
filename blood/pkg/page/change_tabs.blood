@@ -1,0 +1,22 @@
+namespace page
+
+// Flags on a synthetic object replacement character. The shaper sees a
+// single box, not the label, so a mark cannot break across lines.
+const WORD_TAB:u32=8192
+const REPLACEMENT_TAB:u32=16384
+const GROUP_TAB:u32=32768
+const PARAGRAPH_TAB:u32=65536
+const TAB_BITS:u32=WORD_TAB | REPLACEMENT_TAB | GROUP_TAB | PARAGRAPH_TAB
+
+fn Removal.tab_kind(r:Removal) -> u32 {
+    if r.grouped { GROUP_TAB }
+    else if r.block { PARAGRAPH_TAB }
+    else if r.expected_text.trim()!="" { REPLACEMENT_TAB }
+    else { WORD_TAB }
+}
+
+fn ChangeStyle.tab_width(s:ChangeStyle,kind:u32) -> f32 {
+    let width=if kind==REPLACEMENT_TAB { 28.0f32 } else if kind==PARAGRAPH_TAB { 100.0 }
+        else if kind==GROUP_TAB { 80.0 } else { 68.0 }
+    std.num.max(28.0,width+(s.size.to_f32()-1.0)*6.0)
+}

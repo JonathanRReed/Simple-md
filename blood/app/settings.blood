@@ -367,6 +367,7 @@ priv fn config_path(entry: str) -> str needs { Mac } {
 
 fn Preferences.reading(p: Preferences, move t: page.Theme) -> page.Theme needs { page.Shaper } {
     t.changes=t.mark_style(p.changes)
+    t.inline_marks=true
     t.top = ROW
     if !t.github { t.custom=p.reading_font.name() }
     t.custom_writing=p.writing_font.name()

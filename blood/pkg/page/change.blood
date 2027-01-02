@@ -18,7 +18,7 @@ pub fn ChangesOnDisk.accept_trees(mut c: ChangesOnDisk, old: text.Content, now: 
     if c.baseline is .None { c.baseline = .Some(old.bytes(0,old.len())) }
     if c.baseline is .Some(before) {
         let after = now.bytes(0,now.len())
-        let diff = diff_document_changes(before, after, old_tree, now_tree)
+        let diff = diff_document_changes(before, after, old_tree, now_tree,true)
         c.marks = move diff.marks
         c.word_marks = move diff.word_marks
         c.removals = move diff.removals
@@ -142,4 +142,17 @@ pub fn change_marks(old: [u8], now: [u8]) -> Vec<Match> {
         marks.push(Match { from: start, to: j })
     }
     marks
+}
+
+/// Retain the baseline even when Restore removes its last difference.
+/// Undo can make that difference visible again.
+pub fn ChangesOnDisk.recompare(mut c:ChangesOnDisk,now:text.Content,tree:markdown.Tree) {
+    if c.baseline is .Some(before) {
+        let after=now.bytes(0,now.len())
+        let diff=diff_document_changes(before,after,.None,.Some(tree),true)
+        c.marks=move diff.marks
+        c.word_marks=move diff.word_marks
+        c.removals=move diff.removals
+        c.span=diff.span
+    }
 }

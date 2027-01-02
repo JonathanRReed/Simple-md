@@ -141,6 +141,7 @@ pub struct Pane {
     removed: RemovalBody = RemovalBody {}
     removal_anchor: Option<page.Rect> = .None
     pending_restore: Option<page.Removal> = .None
+    review:Review=Review {}
     changes_hash: u64 = 0
     changes_len: u64 = 0
     git_compare: bool = false
@@ -202,7 +203,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern, OpenRemoval { index:u64, mark:page.Rect, source:bool }, CopyRemoval, RestoreRemoval, JumpChange { above:bool, right:bool }, Undo }
+pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern, OpenRemoval { index:u64, mark:page.Rect, source:bool }, CopyRemoval, RestoreRemoval, JumpChange { above:bool, right:bool }, MarkSeen, Undo }
 
 const WORDS_TAKEN: str = "Another program removed words you typed."
 const BUTTON_OVER:u64 = 1_000_000_000_000
@@ -390,7 +391,9 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
             if hit.y+hit.h>down && hit.y<down+p.room() {
                 let mark=box(offset+vr.mark.x,down+vr.mark.y,vr.mark.w,vr.mark.h)
                 p.buttons.push(Press { at:hit, act:.OpenRemoval { index:vr.index,mark,source:j>=preview_count } })
-                if p.removal_anchor is .Some(active) && active.x==hit.x && active.y==hit.y && p.removal_popup.is_some() && !p.page.show_deleted {
+                if j<preview_count && p.page.mark_tabs() {
+                    p.draw_change_tab(vr,mark,hit,all)
+                } else if p.removal_anchor is .Some(active) && active.x==hit.x && active.y==hit.y && p.removal_popup.is_some() && !p.page.show_deleted {
                     let halo=box(p.left()+mark.x-2.0,mark.y-2.0,mark.w+4.0,mark.h+4.0)
                     p.stage.quad(plain(halo,all,0,page.solid(p.theme.deleted_ink(),255),halo.h*0.5),true)
                 }
@@ -428,7 +431,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
     let chip = if p.toast!="" { p.toast.clone() } else if p.hover!="" { p.hover.clone() }
         else if p.editor.client==0 { destination(p.page.room.folder,p.note.url) }
         else if p.editor.live { destination(p.page.room.folder,p.editor.preview.destination) } else { "" }
-    let end = p.draw_chip(chip,muted,all)
+    let end = if p.review_undo_available() {
+        p.draw_review_undo(all)
+        (0.0f32,0.0f32)
+    } else { p.draw_chip(chip,muted,all) }
     if chip == WORDS_TAKEN && p.editor.words_taken {
         let link = page.solid(p.theme.accent,255)
         let r = box(end.0+8.0,end.1,p.stage.measure("Undo",12.0,500,link)+18.0,24.0)
@@ -484,7 +490,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
                     px += tw + 8.0
                 }
             }
-            if p.page.changed is .Some(_) {
+            if p.git_compare && p.page.changed is .Some(_) {
                 let tw = p.stage.measure("Changed",12.0,500,link) + 18.0
                 if px + tw < max_r {
                     let pill = box(px,py,tw,24.0)
@@ -493,6 +499,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
                 }
             }
         }
+    }
+    if chip=="" && !status_shown && p.ready && p.page.changed.is_some() && p.theme.changes.visible &&
+        !p.git_compare && !p.locked && !p.following && !p.paused_tail && !p.zen && p.source_view.is_none() {
+        p.draw_seen(all)
     }
     p.stage.opacity=if p.picker.docked { p.motion.side.opacity } else { p.motion.panel.opacity }
     if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.focused_id()) }
@@ -679,7 +689,12 @@ fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, ca
     if lines.is_empty() { page.Shaper.drop(id); return box(0.0,0.0,0.0,0.0) }
     let count=std.num.min(lines.len(),std.num.max(1.0,(win_h-top_y)*0.36/18.0).to_u64())
     let text_w=if lines.len()==1 { std.num.min(max_text_w,lines[0].width) } else { max_text_w }
-    let width=std.f32.ceil(chrome_w+text_w)
+    let next=if !rem.block && !rem.grouped && lines.len()==1 && rem.expected_text.len()<120 {
+        rem.expected_text.trim()
+    } else { "" }
+    let pair=if next!="" { stage.measure(next,12.5,500,ink)+25.0 } else { 0.0f32 }
+    if text_w+pair>max_text_w { pair=0.0 }
+    let width=std.f32.ceil(chrome_w+text_w+pair)
     let height=12.0+count.to_f32()*18.0
     removed.limit=(lines.len()-count).to_f32()*18.0
     removed.offset=std.num.clamp(removed.offset,0.0,removed.limit)
@@ -711,17 +726,22 @@ fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, ca
         let y=panel.y+4.0+(height-8.0-thumb)*removed.offset/removed.limit
         stage.quad(plain(box(panel.x+pad_l+text_w+2.0,y,3.0,thumb),panel,muted,0,1.5),true)
     }
-    let sep_x = panel.x + pad_l + text_w + sep_gap
+    if pair>0.0 {
+        let x=panel.x+pad_l
+        stage.quad(plain(box(x,base_y-4.0,text_w,1.0),panel,page.solid(theme.deleted_ink(),255),0,0.0),true)
+        let _=stage.say("→",x+text_w+6.0,base_y,12.5,500,muted,panel,true)
+        let _=stage.say(next,x+text_w+23.0,base_y,12.5,500,page.solid(theme.added_ink(),255),panel,true)
+    }
+    let sep_x = panel.x + pad_l + text_w + pair + sep_gap
     stage.quad(plain(box(sep_x, panel.y + 8.0, 1.0, height - 16.0), panel, page.solid(theme.rule, 190), 0, 0.0), true)
     let ax = sep_x + 1.0 + sep_gap
-    let btn_y = panel.y + 4.0
-    let btn_h = 22.0f32
+    let btn_y = panel.y + 1.0
+    let btn_h = 28.0f32
     if can_restore {
         let rr = box(ax, btn_y, restore_w, btn_h)
         let local_rr = box(rr.x - pane_left, rr.y, rr.w, rr.h)
-        if local_rr.holds(mouse.0, mouse.1) {
-            stage.quad(plain(rr, panel, page.solid(theme.accent, 24), 0, 4.0), true)
-        }
+        let fill=if local_rr.holds(mouse.0, mouse.1) { 36u32 } else { 18u32 }
+        stage.quad(plain(box(rr.x,rr.y+2.0,rr.w,rr.h-4.0),panel,page.solid(theme.accent,fill),0,5.0),true)
         let _ = stage.say("Restore", rr.x + 6.0, base_y, 12.5, 500, link, rr, true)
         buttons.push(Press { at: local_rr, act: .RestoreRemoval })
         ax += restore_w + 4.0

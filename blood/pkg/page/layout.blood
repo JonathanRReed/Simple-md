@@ -316,6 +316,13 @@ priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Bo
         let look = if i < shown.looks.len() { shown.looks[i] } else { Look { to, bits: 0 } }
         let end = std.num.min(look.to, to)
         while b < boxes.len() && boxes[b].at < at { b += 1 }
+        if look.bits & TAB_BITS!=0 {
+            runs.push(Run { to:end-from,font:named_face(s,0,t.custom,t.custom_code).id,rgba:0,
+                box_w:t.changes.tab_width(look.bits & TAB_BITS),box_up:1.0 })
+            at=end
+            i+=1
+            continue
+        }
         let ink = if look.link > 0 || look.bits & NOTE_LABEL!=0 { solid(t.link, OPAQUE) } else if look.role != 0 { solid(t.role_color(look.role), OPAQUE) } else if look.ink != 0 { solid(look.ink, OPAQUE) } else if look.bits & MUTED != 0 { solid(t.muted, OPAQUE) } else { s.ink }
         if b < boxes.len() && boxes[b].at < end {
             if boxes[b].at > at { end = boxes[b].at } else {

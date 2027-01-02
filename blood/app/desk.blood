@@ -292,6 +292,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.changes = page.ChangesOnDisk {}
     p.dismiss_removal()
     p.pending_restore = .None
+    p.review=Review {}
     p.changes_hash = 0
     p.changes_len = 0
     p.git_compare = false
@@ -1374,28 +1375,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         let returning = visible && p.suspended
         p.suspended = !visible
         wait = std.num.min(wait, p.look(visible || halves.contains(p.id), focused, now))
-        if returning {
-            if p.git_compare { p.git_poll_at = 1 }
-            if !p.git_compare && p.changes_seen_ready && p.page.changed is .Some(_) {
-                p.changes = page.ChangesOnDisk {}
-                p.page.clear_changes()
-                p.dismiss_removal()
-                p.changes_hash = 0
-                p.changes_len = 0
-                p.dirty = true
-            }
-            p.changes_seen_ready = false
-            p.changes_seen_since = 0
-        }
-        if focused && !p.git_compare && p.page.changed is .Some(_) {
-            if p.changes_seen_since == 0 { p.changes_seen_since = now }
-            else if now.saturating_sub(p.changes_seen_since) >= 1_000_000_000 { p.changes_seen_ready = true }
-        } else {
-            if !p.git_compare && p.changes_seen_since != 0 && p.page.changed is .Some(_) && now.saturating_sub(p.changes_seen_since) >= 1_000_000_000 {
-                p.changes_seen_ready = true
-            }
-            p.changes_seen_since = 0
-        }
+        if returning && p.git_compare { p.git_poll_at = 1 }
+        p.finish_review(papers)
         if p.hold_loading && (!p.checking || p.ready || p.words.0 != "" || p.picker.kind != 0 || p.toast != "" || p.outline.open || (p.opening_since != 0 && now.saturating_sub(p.opening_since) >= 32_000_000)) {
             p.hold_loading = false
         }
@@ -1574,7 +1555,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         }
         out.previous_selection = !active.previous_ranges.is_empty()
         out.later_selection = !active.later_ranges.is_empty()
-        out.words_taken = d.panes[k].editor.words_taken
+        out.words_taken = d.panes[k].editor.words_taken || d.panes[k].review_undo_available()
         if active.editor.client!=0 { out.table=active.editor.source.in_table }
         if d.panes[k].editor.client != 0 { out.editing = true; out.picked = true; out.found = d.panes[k].editor.search; return out }
         let reader: view page.Page = if d.panes[k].split.focused { d.panes[k].split.right[0] } else { d.panes[k].page }
