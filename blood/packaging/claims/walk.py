@@ -594,8 +594,68 @@ def crash(label, settings):
     config("")
 
 
+def stale():
+    """An agent read the note, thought for a while and writes its older copy back over new words."""
+    old = "# Plan\n\nFirst we row to the island.\n"
+    path = put("Plan.md", old)
+    start(path)
+    see("row to the island", 20)
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    keys("cmd", "Down") if mac else keys("ctrl", "End")
+    write("Then we look for the lantern.")
+    keys("cmd", "s")
+    time.sleep(2)
+    note("the typed words were saved", "lantern" in path.read_text(encoding="utf-8"))
+    replace(path, old.replace("row", "sail"))
+    time.sleep(3)
+    image = look("older-copy-came-back")
+    note("the app tells that words were removed", None, shown=words(image)[:500])
+    keys("cmd", "z")
+    time.sleep(1.5)
+    look("after-undo")
+    text = whole()
+    note("Undo brings the words back", "lantern" in text, text=text[:200])
+    kill()
+    shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+
+
+def big():
+    """A 5 MB note: open, jump to the middle, type."""
+    lines, size, i = ["# Plant diary\n"], 0, 0
+    while size < 5_000_000:
+        i += 1
+        lines.append(f"## Plant, day {i}\n\nNo change. It is still looking at me.\n")
+        size += len(lines[-1])+1
+    text = "\n".join(lines)
+    path = put("Plant diary.md", text)
+    start(path)
+    note("a 5 MB note opens", see("Plant diary", 20), bytes=len(text))
+    look("open")
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    keys("cmd", "f")
+    time.sleep(.5)
+    write(f"Plant, day {i//2}")
+    time.sleep(1.5)
+    keys("Return")
+    time.sleep(1)
+    keys("Escape")
+    time.sleep(.5)
+    keys("cmd", "Right") if mac else keys("End")
+    write(" It moved.")
+    time.sleep(1)
+    look("typed-in-the-middle")
+    keys("cmd", "s")
+    time.sleep(3)
+    now = path.read_text(encoding="utf-8")
+    at = now.find("It moved.")
+    note("typing in the middle changes only that place", now.replace(" It moved.", "", 1) == text and at > len(text)//4, at=at)
+    leave()
+
+
 def dark():
-    start(NOTES/"Tour export.md")
+    start(put("Night.md", TOUR))
     see("North Pier", 20)
     command("Dark")
     time.sleep(1)
@@ -611,7 +671,7 @@ def dark():
 
 
 def latest():
-    start(NOTES/"Tour export.md")
+    start(put("Night.md", TOUR))
     see("North Pier", 20)
     if mac:
         note("there is a Help menu", press("Help", last=False))
@@ -676,8 +736,13 @@ def remove():
 CASES = [("install", install), ("first", first), ("typing", typing), ("writing", writing), ("mdx", mdx), ("export", export),
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
-         ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove)]
+         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove)]
+# Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
+PARTS = dict(writing="install first typing writing mdx export big beside remove",
+             changes="install agent both both-manual commit crash crash-manual stale dark latest")
 for case_name, job in CASES:
+    if case_name not in PARTS[os.environ["PART"]].split():
+        continue
     print("==", case_name, flush=True)
     try:
         job()

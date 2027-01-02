@@ -9,15 +9,17 @@ permissions:
   actions: read
 concurrency:
   group: blood-claims
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   walk:
-    name: Use the ${{ matrix.system }} download
+    name: Use the ${{ matrix.system }} download ${{ matrix.part }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
+        system: [Mac, Windows, Linux]
+        part: [writing, changes]
         include:
           - {system: Mac, runner: macos-26, artifact: signed-mac-image, run: 53140320663, old: SimpleMD-0.5.0-mac-arm64.dmg}
           - {system: Windows, runner: windows-latest, artifact: simplemd-blood-windows-x64, run: 53133357261, old: SimpleMD-0.5.0-win-x64.exe}
@@ -27,6 +29,7 @@ jobs:
         shell: bash
     env:
       PYTHONUTF8: '1'
+      PART: ${{ matrix.part }}
       DOWNLOADS: ${{ github.workspace }}/downloads
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -53,7 +56,9 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             python -m pip install --quiet pillow pywin32 rapidocr-onnxruntime pymupdf
           else
-            python3 -m venv "$RUNNER_TEMP/venv"
+            # The text reader has no build for the newest Python yet.
+            python=$(ls -d "$RUNNER_TOOL_CACHE"/Python/3.12*/*/bin/python3 | head -1)
+            "$python" -m venv "$RUNNER_TEMP/venv"
             "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow rapidocr-onnxruntime pymupdf
             echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           fi
@@ -73,6 +78,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: walk-${{ matrix.system }}
+          name: walk-${{ matrix.system }}-${{ matrix.part }}
           path: pictures
           retention-days: 14
