@@ -135,15 +135,22 @@ def command(app, kind, typing=False):
             '--use-mock-keychain', lib.note(app, kind)]
 
 
-def launch(*args, **kwargs):
+def launch(*args, word=WORD, **kwargs):
     # This process runs one launch at a time. Keep the hosted recipe and the
     # scorecard reader unchanged, including when an interruption unwinds it.
     previous = rounds.WORD, rounds.env, rounds.command
     try:
-        rounds.WORD, rounds.env, rounds.command = WORD, env, command
+        rounds.WORD, rounds.env, rounds.command = word, env, command
         return rounds.launch(*args, **kwargs)
     finally:
         rounds.WORD, rounds.env, rounds.command = previous
+
+
+def compare_copy(directory, saved):
+    old = checked(directory/'compare'/NAME)
+    if old != saved['apps']['compare']:
+        raise ValueError('The comparison copy changed')
+    return old
 
 
 def selected(directory, saved, blood):
@@ -155,10 +162,7 @@ def selected(directory, saved, blood):
                     or info != prepare.check_bundle(app, Path(lib.bundle(app)), '1')):
                 raise ValueError('Wrong stand-in')
         return saved['apps']
-    old = checked(directory/'compare'/NAME)
-    if old != saved['apps']['compare']:
-        raise ValueError('The comparison copy changed')
-    return dict(compare=old, ours=blood)
+    return dict(compare=compare_copy(directory, saved), ours=blood)
 
 
 def plan(seed, count, rehearsal=False):

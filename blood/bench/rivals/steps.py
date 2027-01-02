@@ -57,6 +57,10 @@ def receipt(directory, name, count=None, *, announce=False, raw=None, omitted=No
             raw = read(directory/(name+'.json'))
         data = json.loads(raw)
         count = data['rounds'] if count is None else count
+        if (name == 'open-1' and not ready.get('diary', {}).get('rehearsal')
+                and 'compare' in ready.get('diary', {}).get('apps', {})
+                and 'compare' not in data.get('apps', {})):
+            raise ValueError('Missing SimpleMD 0.5.0 in open-1')
         validate(data, name, count, announce=announce)
         marker.update(rounds=count, sha256=hashlib.sha256(raw).hexdigest())
     elif name == 'windows':
@@ -184,6 +188,8 @@ def validate(data, name, count, *, announce=True):
     if name != 'open-1':
         apps.add('macdown')
     scroll = name == 'scroll'
+    if not scroll and 'compare' in data.get('apps', {}):
+        apps.add('compare')
     rows = data['runs']
     if scroll and not data['scroll']:
         if (data.get('calibrated') or not outcomes.recorder_failed(data.get('calibrations', [])) or
@@ -200,7 +206,7 @@ def validate(data, name, count, *, announce=True):
         raise ValueError('Scrolling failed')
     cells = {}
     for app in sorted(apps):
-        for kind in (('five',) if scroll else ('small','five')):
+        for kind in (('five',) if scroll or app == 'compare' else ('small','five')):
             why = data['left_out'].get(app) or data['missing'][kind].get(app)
             if why and why!='measured in another group':
                 if announce:

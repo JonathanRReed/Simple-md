@@ -69,6 +69,7 @@ for row in d['runs']:
         assert row['memory_anchor_ms'] == row['window_ms']
         assert row['memory_readable'] and row['memory_check_ms'] >= row['memory_ms']
         assert row['settled'] and row['memory_ms'] >= row['memory_3s_ms']+1999 and 'pictures' not in row
+        assert isinstance(row.get('memory_3s_mb'), (int, float)) and row['memory_3s_mb'] > 0
 PYTHON
 for step in open-1 open-2 diary windows; do [ -f "$D/steps/$step" ]; done
 if grep FAIL "$D/night.log"; then exit 1; fi

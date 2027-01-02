@@ -548,6 +548,116 @@ if __name__ == '__main__':
                 path.rename(path.with_name('changed'))
                 self.assertNotEqual(before, homes.simplemd_trees(home))
 
+    def test_compare_in_open_run(self):
+        def mock(obj, name, **kw):
+            item = patch.object(obj, name, **kw)
+            self.addCleanup(item.stop)
+            return item.start()
+        for obj in (lib, rounds, local.prepare):
+            mock(obj, 'RUN')
+        mock(rounds, 'machine', return_value=dict(boot='session'))
+        mock(local, 'running', return_value=[])
+        mock(local, 'quiet', return_value=99999)
+        mock(homes, 'protected', return_value=[])
+        mock(homes, 'state', return_value=dict(private={}))
+        trees = mock(homes, 'simplemd_trees', return_value={})
+        kept = mock(homes, 'Kept')
+        mock(local.time, 'sleep')
+        mock(local.signal, 'signal')
+        mock(subprocess, 'check_output', return_value='picture')
+        mock(subprocess, 'run', side_effect=AssertionError)
+        start = mock(subprocess, 'Popen')
+        withdraw = mock(homes, 'withdraw')
+        old = mock(diary, 'checked')
+        check = mock(local.prepare, 'check_bundle')
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(lib.SOURCE), patch.dict(homes.IDS), \
+                patch.dict(lib.COPIES), patch.dict(lib.PROGRAM), patch.object(rounds, 'ROUNDS', 1), \
+                patch.object(report, 'ROUNDS', 1):
+            root = Path(tmp).resolve()
+            local.configure(root)
+            path = root/'compare/SimpleMD Compare.app'
+            (path/'Contents/MacOS').mkdir(parents=True)
+            (path/'Contents/MacOS/Electron').touch()
+            (path/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
+                CFBundleIdentifier=diary.IDENT, CFBundleExecutable='Electron', CFBundleShortVersionString='0.5.0')))
+            old.return_value = dict(identifier=diary.IDENT, executable='Electron', version='0.5.0', name='SimpleMD')
+            blood = Path(lib.bundle('ours'))
+            (blood/'Contents/MacOS').mkdir(parents=True)
+            (blood/'Contents/MacOS/simplemd-blood').touch()
+            vscode = Path(lib.bundle('vscode'))
+            (vscode/'Contents/MacOS').mkdir(parents=True)
+            (vscode/'Contents/MacOS/Code').touch()
+            def bundle_info(app, p, version):
+                if app == 'ours':
+                    return dict(identifier=homes.IDS['ours'], executable='simplemd-blood', version='0.6.0', name='SimpleMD Blood')
+                return dict(identifier=homes.IDS[app], executable='Code', version='1.151.1', name='Visual Studio Code')
+            check.side_effect = bundle_info
+            apps = {a: dict(name=a, error='not in test') for a in lib.APPS}
+            apps['ours'] = dict(version='0.6.0', identifier=homes.IDS['ours'], executable='simplemd-blood', name='SimpleMD Blood')
+            apps['ours-source'] = dict(apps['ours'], name='SimpleMD Blood (source)')
+            apps['vscode'] = dict(version='1.151.1', identifier=homes.IDS['vscode'], executable='Code', name='Visual Studio Code')
+            apps['vscode-source'] = dict(apps['vscode'], name='Visual Studio Code (source)')
+            local.save(root/'ready.json', dict(
+                commit='abc', recipe=local.recipe(), apps=apps,
+                diary=dict(sha256='0'*64, apps=dict(compare=old.return_value), rehearsal=False), owners=[]))
+            local.save(root/'before.json', dict(private={}))
+            def backup(home, folder):
+                folder.mkdir(parents=True)
+                (folder/'hashes.json').write_text('{}')
+                return kept.return_value
+            kept.side_effect = backup
+            kept.return_value.restore.return_value = [], []
+            kept.return_value.wrong.return_value = []
+            kept.return_value.retry.return_value = []
+            proc = start.return_value
+            proc.returncode = 0
+            def completed(**kwargs):
+                now = time.time_ns()
+                return json.dumps(dict(
+                    outcome='ok', word_ms=35, window_ms=10, word_step_ms=4, earliest_ms=31, latest_ms=35,
+                    first_gap_ms=20, memory_mb=80, memory_3s_mb=80, memory_3s_ms=3200, memory_ms=5500,
+                    memory_check_ms=5501, memory_readable=True, settled=True, cpu_ms_in_10s=8,
+                    app_start_ns=now-1000, app_end_ns=now, app_runtime_ns=1000)), None
+            proc.communicate.side_effect = completed
+            local.run(root, blood, 60, root/'copies', only=['vscode', 'compare'], part='open')
+            result = local.load(root/'local.json')
+            self.assertIn('compare', result['apps'])
+            compare_calls = [c.args[0] for c in start.call_args_list if 'SimpleMD Compare.app' in c.args[0][c.args[0].index('--')+1]]
+            self.assertEqual(len(compare_calls), 4)  # round 0 + round 1, word + memory, five only
+            for args in compare_calls:
+                self.assertEqual(args[args.index('--word')+1], 'Sunflower')
+                data_dir = str(root/'compare/profile/h/data')
+                self.assertIn('SMD_USER_DATA='+data_dir, args)
+                self.assertIn('--user-data-dir='+data_dir, args)
+                self.assertIn('--use-mock-keychain', args)
+                self.assertTrue(args[-1].endswith('/notes/five/note.md'))
+            self.assertIn('auto-update = false', (root/'compare/kept-five/h/data/config').read_text())
+            self.assertIn(path, {c.args[0] for c in withdraw.call_args_list})
+            self.assertIn('owner', result['pieces'][-1])
+            # Dropping compare from open-1 when ready.json prepared it must fail receipt verification.
+            no_compare = dict(result, apps={k: v for k, v in result['apps'].items() if k != 'compare'})
+            with self.assertRaisesRegex(ValueError, '0.5.0'):
+                steps.receipt(root, 'open-1', 1, raw=json.dumps(no_compare).encode())
+            # open-2 (--only vscode without compare) and hosted rehearsal (--diary-standins) omit compare cleanly.
+            (root/'local.json').unlink()
+            local.run(root, blood, 60, root/'copies', only=['vscode'], part='open')
+            self.assertNotIn('compare', local.load(root/'local.json')['apps'])
+            (root/'local.json').unlink()
+            ready_rehearsal = local.load(root/'ready.json')
+            ready_rehearsal['diary'] = dict(sha256='0'*64, apps={}, rehearsal=True)
+            local.save(root/'ready.json', ready_rehearsal)
+            local.run(root, blood, 60, root/'copies', only=['vscode', 'compare'], part='open')
+            self.assertNotIn('compare', local.load(root/'local.json')['apps'])
+
+    def test_night_includes_compare_in_open_1(self):
+        lines = (Path(lib.HERE)/'night.sh').read_text().splitlines()
+        open1 = [line for line in lines if 'measure open-1 ' in line]
+        self.assertEqual(len(open1), 3)
+        for line in open1:
+            self.assertIn('compare', line)
+        for other in [line for line in lines if 'measure open-2 ' in line or 'measure scroll ' in line]:
+            self.assertNotIn('compare', other)
+
 
 if __name__ == '__main__':
     unittest.main()

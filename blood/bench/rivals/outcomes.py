@@ -85,6 +85,7 @@ def reason(data,kind,mode,app):
 def validate_cells(data, cells):
     """Replay endings against the raw attempts, then require each surviving round."""
     rows = data['runs']
+    has_3s = any(r['mode'] == 'memory' and r.get('memory_3s_mb') is not None for r in rows)
     stops = [e for batch in data.get('stopped_rounds',[]) for r in batch
              if (e:=ending(r)) and e['safety']]
     ends = []
@@ -112,6 +113,9 @@ def validate_cells(data, cells):
             ends.append(end)
         elif m=='scroll' and not moved(row):
             raise ValueError(f'No scrolling distance for {a}')
+        elif m=='memory' and has_3s and not (isinstance(row.get('memory_3s_mb'), (int, float))
+                                             and not isinstance(row.get('memory_3s_mb'), bool)):
+            raise ValueError(f'Missing 3 s memory reading for {a}')
     if retries or sorted(ends+stops,key=key)!=sorted(data.get('endings',[]),key=key):
         raise ValueError('Missing or inconsistent launch evidence')
     for (k,m,a),last in cells.items():

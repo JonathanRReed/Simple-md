@@ -215,7 +215,9 @@ def plan(apps, scroll, part='all', numbers=None, missing=None, data=None):
                 modes += ['typing','scroll'] if scroll else ['typing']
             groups = []
             for mode in modes:
-                active = [a for a in apps if (not missing or a not in missing[kind])
+                active = [a for a in apps
+                          if (a != 'compare' or (part != 'scroll' and kind == 'five' and mode in ('word', 'memory')))
+                          and (not missing or a not in missing[kind])
                           and not outcomes.stopped(data or {},kind,mode,a)]
                 groups.append(rounds.order(active,number,index))
             for turn in zip_longest(*groups):
@@ -305,7 +307,7 @@ def collect(data, measure, checkpoint):
             continue
         for attempt in range(3):
             row = measure(app, kind, mode, times.get((kind, app), 0))
-            if (is_diary and app == 'compare' and number == 0 and mode == 'word' and 'first_check' not in data
+            if (app == 'compare' and number == 0 and mode == 'word' and 'first_check' not in data
                     and row.get('why') == 'a question from macOS itself'):
                 # macOS shows a window of its own while it checks a new copy for the first time.
                 # Nobody clicks anything. One more warm-up start, and a second window ends the app.
@@ -384,6 +386,8 @@ def summarize(data):
     for kind in KINDS:
         result[kind] = {}
         for app in data['apps']:
+            if app == 'compare' and kind != 'five':
+                continue
             # The scrolling set has one opening per app, only to know when the note stands.
             stats = {} if data.get('part') == 'scroll' else tables.summary(data, kind, app)
             result[kind][app] = stats
@@ -507,12 +511,11 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         raise SystemExit('One of the apps is open')
     apps = ready['apps']
     is_diary = part == 'diary'
+    film = ready.get('diary', {})
     if is_diary:
         if rounds.ROUNDS != 10:
             raise SystemExit('The diary needs ten rounds')
-        film = ready['diary']
         text, diary_digest = diary.read(directory/'diary.md', film['sha256'])
-        owner = homes.simplemd_trees(Path.home())
     if not (is_diary and film['rehearsal']) and any('error' not in apps[a] for a in ('ours', 'ours-source')):
         path = Path(lib.bundle('ours'))
         supplied = prepare.check_bundle('ours', shipping, apps['ours']['version'])
@@ -554,8 +557,15 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         for app, base in lib.VIEWS.items():
             if 'error' in apps[base]:
                 apps[app].setdefault('error', apps[base]['error'])
+        if part != 'scroll' and not film.get('rehearsal'):
+            if 'compare' in film.get('apps', {}) and (not only or 'compare' in only):
+                apps['compare'] = diary.compare_copy(directory, film)
+            elif 'compare' in only:
+                raise SystemExit('SimpleMD 0.5.0 comparison copy was not prepared')
         texts = lib.notes()
         kinds = KINDS
+    uses_compare = is_diary or ('compare' in apps and 'error' not in apps['compare'])
+    owner = homes.simplemd_trees(Path.home()) if uses_compare else None
     machine = rounds.machine()
     data = load(result) if result.exists() else dict(
         apps=apps, machine=machine, commit=ready['commit'], reader='picture', kept_profiles=lib.KEEP, runs=[], left_out={},
@@ -594,7 +604,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
     launches = {}
     guard = QuietGuard()
     piece = dict(launches=launches,containers=containers,backup=backup.name)
-    if is_diary:
+    if uses_compare:
         piece['owner'] = owner
     data.setdefault('pieces', []).append(piece)
     active.touch(exist_ok=False)
@@ -619,9 +629,15 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
                     raise UnsafeCleanup('Review service files ' + ' '.join(left))
             look = app != 'control' and mode == 'word' and not any(
                 r['app'] == app and r['kind'] == kind and r['mode'] == mode for r in data['runs'])
-            launch = diary.launch if is_diary else rounds.launch
-            row = launch(app, kind, mode, after, 'picture', texts[kind],
-                         guard=lambda: guard.poll(deadline), audit=look, on_exit=record)
+            if is_diary:
+                row = diary.launch(app, kind, mode, after, 'picture', texts[kind],
+                                   guard=lambda: guard.poll(deadline), audit=look, on_exit=record)
+            elif app == 'compare':
+                row = diary.launch(app, kind, mode, after, 'picture', texts[kind], word=lib.WORD,
+                                   guard=lambda: guard.poll(deadline), audit=look, on_exit=record)
+            else:
+                row = rounds.launch(app, kind, mode, after, 'picture', texts[kind],
+                                    guard=lambda: guard.poll(deadline), audit=look, on_exit=record)
             private = homes.private_files(row.pop('outside', []), home, directory, ready['owners'])
             if private:  # Never print or store the names.
                 row = dict(outcome='dialog', why=f'opened {len(private)} files of this Mac')
@@ -711,7 +727,7 @@ def main():
             sub.add_argument('--minutes', type=int, required=True)
             sub.add_argument('--app', type=Path, required=True)
             sub.add_argument('--copies', type=Path, required=True)
-            sub.add_argument('--only', nargs='+', default=[], choices=list(homes.IDS))
+            sub.add_argument('--only', nargs='+', default=[], choices=[*homes.IDS, 'compare'])
             sub.add_argument('--part', choices=('all', 'open', 'scroll', 'diary'), default='all')
             sub.add_argument('--rounds', type=int, default=10, help='fewer only to rehearse')
             sub.add_argument('--previews', action='store_true', help='also start apps that bring a Finder preview')
