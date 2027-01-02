@@ -54,8 +54,11 @@ class Note:
         after = saved(self.path, lambda t: "q" in t)
         for _ in range(4):
             hand(("z", CMD), ("s", CMD))
-            if saved(self.path, lambda t: t == self.text) == self.text:
+            back = saved(self.path, lambda t: t == self.text)
+            if back == self.text:
                 return after
+            print("not back yet:", len(self.text), len(after), len(back), repr(back[:160]), flush=True)
+            picture(f"not-back-{time.monotonic():.0f}")
         raise RuntimeError("the note could not be put back")
 
 
