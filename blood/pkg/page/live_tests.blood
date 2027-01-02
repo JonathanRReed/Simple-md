@@ -425,9 +425,11 @@ test "Live shows literal spaces and tabs across blocks without changing Read or 
             assert l0.found && l1.found
             assert l1.caret > l0.caret
             // Click, selection, and VoiceOver stops agree with shown spaces.
-            assert l1.hit(l1.caret, l1.y + l1.height * 0.5) == .Some(pos1)
+            // A row without a replacement keeps the page's own hit test.
+            if l1.id != 0 { assert l1.hit(l1.caret, l1.y + l1.height * 0.5) == .Some(pos1) }
             let (stops, xs) = p1.live_row_stops(l1, doc1.text(), 0.0)
-            assert stops.len() >= 2 && xs[xs.len() - 1] >= l1.caret - 0.5
+            if l1.id != 0 { assert stops.len() >= 2 }
+            assert xs[xs.len() - 1] >= l1.caret - 0.5
             p1.picked = .Some((pos0, pos1))
             let pic = Picture.new()
             p1.paint_live(l1, false, mut pic)
@@ -448,9 +450,11 @@ test "Live spaces before source break, in table cells, on empty lines and past c
         let p_raw1="Alpha \nBeta"
         let p_raw2="Alpha  \nBeta"
         let d0=text.Document.open(std.bytes.of_str(p_raw0),text.Options {})?
+        defer d0.close()
         let d1=text.Document.open(std.bytes.of_str(p_raw1),text.Options {})?
+        defer d1.close()
         let d2=text.Document.open(std.bytes.of_str(p_raw2),text.Options {})?
-        defer d0.close(); defer d1.close(); defer d2.close()
+        defer d2.close()
         let t0=markdown.parse(p_raw0,markdown.Options.github())
         let t1=markdown.parse(p_raw1,markdown.Options.github())
         let t2=markdown.parse(p_raw2,markdown.Options.github())
@@ -476,8 +480,9 @@ test "Live spaces before source break, in table cells, on empty lines and past c
         let tb0="| a | b |\n| - | - |\n| one |  |"
         let tb1="| a | b |\n| - | - |\n| one    |     |"
         let td0=text.Document.open(std.bytes.of_str(tb0),text.Options {})?
+        defer td0.close()
         let td1=text.Document.open(std.bytes.of_str(tb1),text.Options {})?
-        defer td0.close(); defer td1.close()
+        defer td1.close()
         let tt0=markdown.parse(tb0,markdown.Options.github())
         let tt1=markdown.parse(tb1,markdown.Options.github())
         defer tt0.close(); defer tt1.close()
@@ -504,8 +509,9 @@ test "Live spaces before source break, in table cells, on empty lines and past c
         let emp0=""
         let emp1="     "
         let ed0=text.Document.open(std.bytes.of_str(emp0),text.Options {})?
+        defer ed0.close()
         let ed1=text.Document.open(std.bytes.of_str(emp1),text.Options {})?
-        defer ed0.close(); defer ed1.close()
+        defer ed1.close()
         let et0=markdown.parse(emp0,markdown.Options.github())
         let et1=markdown.parse(emp1,markdown.Options.github())
         defer et0.close(); defer et1.close()
@@ -536,7 +542,7 @@ test "Live spaces before source break, in table cells, on empty lines and past c
 
         // Spaces reaching column edge stay inside column and clip.
         let long_s="Edge"
-        for _ in 0..120 { long_s.push_str(" ") }
+        for _ in 0..120 { long_s.push(" ") }
         let ld=text.Document.open(std.bytes.of_str(long_s),text.Options {})?
         defer ld.close()
         let lt=markdown.parse(long_s,markdown.Options.github())

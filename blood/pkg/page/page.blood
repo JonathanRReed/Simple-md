@@ -261,7 +261,7 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
             if p.shown_from(f.i, true) is .Some(pb) { p.source_of(pb.from) + pb.entry.len } else { 0u64 }
         } else { 0u64 }
         let is_last_body = if p.shown_from(f.i + 1, false) is .Some(nb) { nb.from >= p.len } else { true }
-        p.apply_shown_deletions(mut shown, prev_end, from, end, is_last_body)
+        p.apply_shown_deletions(mut shown, now, prev_end, from, end, is_last_body)
     }
     let knows = signature(a)
     p.made += 1
@@ -321,7 +321,7 @@ priv fn Page.reset_empty_layout(mut p: Page) needs { Shaper } {
 
 /// Splices deleted text or an inline tab into `shown` and collects block-level
 /// deleted paragraphs belonging before or after this block.
-priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, from: u64, end: u64, is_last_body: bool) {
+priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, now: text.Content, prev_end: u64, from: u64, end: u64, is_last_body: bool) {
     let inline_list: Vec<(u32, u64, str)> = []
     for idx in 0..p.removals.len() {
         let r: view Removal = p.removals[idx]
@@ -338,7 +338,7 @@ priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, fro
             let del_txt = if !r.inline.is_empty() { r.inline.clone() } else { inline_deletion_excerpt(r.text) }
             if del_txt.is_empty() { continue }
             let position=if p.mark_tabs() && !r.expected_text.is_empty() { std.num.max(r.at, r.replace_to) } else { r.at }
-            let target_pos = if p.mark_tabs() && r.grouped { shown.here() } else { shown.place_of(std.num.clamp(position, from, end)) }
+            let target_pos = if p.mark_tabs() && r.grouped { shown.here() } else { removal_place(shown, now, std.num.clamp(position, from, end)) }
             if shown.here() > 0 && find_text_span_for(shown, target_pos) is .Some(_) {
                 inline_list.push((target_pos, idx, del_txt))
             } else {
@@ -358,6 +358,43 @@ priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, fro
         inline_list[j] = cur
     }
     inject_inline_removals(mut shown, inline_list, p.removals, p.theme.deleted_ink(),p.mark_tabs())
+}
+
+/// The shown place of a removal. At the end of a cell the next shown byte is in the next cell,
+/// so a removal stays in the cell, or the metadata line, its source is in.
+priv fn removal_place(shown: Shown, now: text.Content, at: u64) -> u32 {
+    let place = shown.place_of(at)
+    for pc in shown.pieces {
+        let cell: Option<Cell> = match pc.part {
+            .Table { cells, .. } => cell_at(shown, now, cells, true, at)
+            .Front { cells, .. } => cell_at(shown, now, cells, false, at)
+            _ => .None
+        }
+        if cell is .Some(c) { return std.num.clamp(place, c.from, c.to) }
+    }
+    place
+}
+
+/// The cell around a source byte: nothing but its own padding and syntax may stand between them.
+priv fn cell_at(shown: Shown, now: text.Content, cells: [Cell], pipes: bool, at: u64) -> Option<Cell> {
+    for c in cells {
+        let unknown = c.source == std.u64.MAX
+        if c.from == c.to && unknown { continue }
+        let start = if unknown { shown.source_of(c.from, false) } else { c.source }
+        let end = if c.from < c.to { shown.source_of(c.to, true) } else { start }
+        if at >= start && at <= end { return .Some(c) }
+        let (a, b) = if at < start { (at, start) } else { (end, at) }
+        if b - a > 4096 { continue }
+        let gap = now.bytes(a, b)
+        let divided = for i in 0..gap.len() {
+            let sign = gap[i]
+            if sign == '\n' || sign == '\r' { break true }
+            let bar = if pipes { sign == '|' && (i == 0 || gap[i - 1] != '\\') } else { sign != ' ' && sign != '\t' && sign != ':' }
+            if bar { break true }
+        } else { false }
+        if !divided { return .Some(c) }
+    }
+    .None
 }
 
 /// Finds the enclosing text-bearing span `[span_from, span_to]` (a piece or table/front cell) for `pos`.

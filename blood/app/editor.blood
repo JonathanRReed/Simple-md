@@ -11,6 +11,8 @@ struct ModePlace {
 struct Editor {
     mode_place: Option<ModePlace> = .None
     entering_source: bool = false
+    /// Letters typed in Read are on their way to Write.
+    typing_on: bool = false
     allow_autosave: bool = false
     waiting: bool = false
     /// Edit was chosen while the file changed. Until then it waits for the new text. 0 when that did not happen.
@@ -212,6 +214,19 @@ fn Pane.to_reader(mut p: Pane, s: session.Session) needs { page.Shaper } {
     p.editor.mode_place=.Some(ModePlace { revision:p.revision, source, reading:p.page.reading() })
 }
 
+/// Where Write puts its caret when the last click or selection is out of sight, or there was none:
+/// at the end of the line being read, a third down the window. A line that goes on below it gets the caret in front.
+fn Pane.reading_caret(p: Pane, now: text.Content) -> Option<u64> needs { page.Shaper } {
+    let right = p.page.left + p.page.room.width
+    let first = p.page.place_at(p.page.left, 0.0) ?? { return .None }
+    let last = p.page.place_at(right, p.room() - p.theme.line) ?? { return .None }
+    if p.page.picked is .Some(sel) && (sel.0 != sel.1 || (sel.1 >= first && sel.1 <= last)) { return .None }
+    let place = p.page.place_at(p.page.left, p.room() / 3.0) ?? { return .None }
+    let at = p.page.source_of(place)
+    let end = now.line_span(now.point_at(at).line).to
+    .Some(if p.page.display_place(end) <= last { end } else { at })
+}
+
 fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacTextHost, page.Shaper, ui.WindowHost } {
     if edit && p.editor.client == 0 {
         p.close_find()
@@ -232,6 +247,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.editor.stop_blink = p.editor.blink + 4500
         if !p.editor.live { p.to_source() }
         if p.page.picked is .Some(sel) { s.place.selection = text.Selection { anchor: p.page.source_of(sel.0), head: p.page.source_of(sel.1) } }
+        if p.editor.live && p.reading_caret(s.text()) is .Some(at) { s.place.selection = text.Selection.caret(at) }
         if p.editor.at is .Some(at) { s.place.selection = text.Selection.caret(at) }
         p.editor.reveal = p.editor.at is .Some(_)
         p.editor.at = .None
@@ -377,6 +393,11 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         if p.closing && !p.editor.active && p.stdin_recoverable && !p.protect_stream(mut d.office,mut papers) {
             if attention == 0 { attention = p.id }
             continue
+        }
+        if p.editor.typing_on && p.editor.commands.is_empty() {
+            // The note could not be opened for writing, so its letters go nowhere.
+            p.editor.typing_on = false
+            if p.editor.client == 0 { p.editor.input.clear() }
         }
         if p.locked && !p.editor.commands.is_empty() &&
             !((p.missing && p.editor.commands.len() == 1 && (p.editor.commands[0] == RECREATE || p.editor.commands[0] == SAVE_AS)) ||
@@ -646,6 +667,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
     }
     p.editor.allow_autosave = false
+    if p.editor.typing_on && p.editor.client != 0 {
+        p.editor.typing_on = false
+        p.input_turn(mut s, mut o, now)
+        if !o.headless { let _ = ui.MacTextHost.replay(p.host) }
+    }
     if s.saved() && s.path != "" { p.editor.authorized = true }
     // Another program had the file, or a computer on the network changed it without an event here.
     let met = if s.failure is .Some(e) { e == .Busy || (e is .Conflict(_) && s.incoming is .None) } else { false }

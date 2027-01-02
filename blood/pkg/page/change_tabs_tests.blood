@@ -87,3 +87,59 @@ test "marked text has no bar at the left and an added rule keeps one" {
         }
     }
 }
+
+test "a tab stays in the table cell of its change" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let head="Notes.\n\n| A | B |\n| - | - |\n"
+        let shown_head="A\tB\t\n"
+        for (before,after,shown) in [
+            ("| North old1 | South old2 |\n","| North new1 | South new2 |\n","North new1 \u{fffc}\tSouth new2 \u{fffc}\t\n"),
+            ("| North old | keep |\n","| North | keep |\n","North \u{fffc}\tkeep\t\n"),
+            ("| old North | keep |\n","| North | keep |\n","\u{fffc} North\tkeep\t\n"),
+            ("| keep | South old |\n","| keep | South |\n","keep\tSouth \u{fffc}\t\n"),
+            ("| keep | old |\n| x | y |\n","| keep |  |\n| x | y |\n","keep\t\u{fffc}\t\nx\ty\t\n"),
+            ("| one | two |\n| old | y |\n","| one | two |\n|  | y |\n","one\ttwo\t\n\u{fffc}\ty\t\n"),
+            ("| a\\|b old | y |\n","| a\\|b new | y |\n","a|b new \u{fffc}\ty\t\n"),
+            ("| **old** | y |\n","| **new** | y |\n","new \u{fffc}\ty\t\n")
+        ] {
+            let raw="$head$after"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.theme.inline_marks=true
+            let diff=diff_document_changes(std.bytes.of_str("$head$before"),std.bytes.of_str(raw),.None,.Some(tree),true)
+            p.removals=move diff.removals
+            while !p.settle(tree,doc.text()) {}
+            let all=""
+            for b in p.blocks { if b.i>0 { all.push(std.text.from_utf8_lossy(b.laid.shown.text.view_of())) } }
+            assert all=="$shown_head$shown"
+        }
+    }
+}
+
+test "a tab stays in the metadata line of its change" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let before="---\ntitle: The old\ndate: today\n---\n\nNotes.\n"
+        let raw=before.replace("old","new")
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.theme.inline_marks=true
+        p.facts.flipped.push(0)
+        let diff=diff_document_changes(std.bytes.of_str(before),std.bytes.of_str(raw),.None,.Some(tree),true)
+        p.removals=move diff.removals
+        while !p.settle(tree,doc.text()) {}
+        let shown=std.text.from_utf8_lossy(p.blocks[0].laid.shown.text.view_of())
+        assert shown=="Metadata\ntitle\tThe new \u{fffc}\ndate\ttoday\n"
+    }
+}

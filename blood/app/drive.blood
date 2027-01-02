@@ -994,7 +994,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "source-bytes" => {
             let i = paper_of(papers,d.panes[k].id) ?? { return false }
             let c = papers[i].content()
-            return source_string(c,0,c.len()) == rest.replace("␍","\r").replace("␊","\n").replace("␠"," ")
+            let raw=source_string(c,0,c.len())
+            if raw==rest.replace("␍","\r").replace("␊","\n").replace("␠"," ") { return true }
+            std.sys.Stdio.eprintln("got ${raw.replace("\r","␍").replace("\n","␊").replace(" ","␠")}")
+            return false
         }
         "collapsed" => return d.panes[k].page.collapsed.len()==n.to_u64()
         "off-page" => return d.panes[k].place_of(papers,rest) is .None

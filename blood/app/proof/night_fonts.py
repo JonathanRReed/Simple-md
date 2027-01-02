@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
         profile=root/str(i)
         profile.mkdir()
         config=profile/"config"
-        raw=f'reading-font-family="{reading}"\nwriting-font-family="{writing}"\ncode-font-family="Missing Code"\n'
+        raw=f'reading-font-family="{reading}"\nwriting-font-family="{writing}"\ncode-font-family="Missing Code"\nappearance = light\n'
         config.write_text(raw)
         steps=root/"steps"
         steps.write_text(f"open {note}\nresolved-fonts {expected}\nmenu 13\nselection-tint\nmenu 51\nwriting-select 0 3\nselection-tint\nmenu 59\nresolved-fonts {expected}\n")

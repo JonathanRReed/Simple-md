@@ -306,7 +306,8 @@ def post_save_new_inode_and_retargeted_symlink(root):
 def focus_one_second_and_unread_while_away(root):
     # WATCH-04 & WATCH-05:
     # - Leaving after < 1 s visible keeps highlights on return.
-    # - Leaving after >= 1 continuous second visible clears highlights on return.
+    # - So does leaving after more than a second: marks stay until Mark Seen.
+    # - Mark Seen clears them, also on return.
     # - Updates arriving while away stay unread on return.
     t1 = root / "tab1.md"
     t2 = root / "tab2.md"
@@ -324,6 +325,9 @@ def focus_one_second_and_unread_while_away(root):
         "private-paste check-kept\nsay\n"
         # Wait > 1.0 s continuously visible on tab1 via notice-idle (2.2 s), then switch away and return.
         "notice-idle\n"
+        + f"open {t2}\nopen {t1}\n"
+        "private-paste check-still\nsay\n"
+        "menu 42\nnotice-idle\n"
         + f"open {t2}\nopen {t1}\n"
         "private-paste check-cleared\nsay\n"
         # Switch to tab2, update tab1 while away, wait for watch reload, return to tab1: must show changed true!
@@ -348,6 +352,7 @@ def focus_one_second_and_unread_while_away(root):
         raise AssertionError(f"missing {marker} in:\n{log}")
 
     assert has_changed("copied [check-kept]"), log
+    assert has_changed("copied [check-still]"), log
     assert not has_changed("copied [check-cleared]"), log
     assert has_changed("copied [check-unread]"), log
 

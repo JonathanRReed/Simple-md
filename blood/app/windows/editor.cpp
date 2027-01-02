@@ -12,6 +12,8 @@ static Editor *editor(u64 host) {
     return i == editors.end() ? nullptr : &i->second;
 }
 extern "C" {
+// Windows composes dead keys and input methods before a note is open for writing.
+u64 blood_ui_editor_replay(u64) { return 0; }
 u64 blood_ui_editor_boundary(u64 host, u64 at) {
     auto e = editor(host);
     if (!e || at > e->text.size())

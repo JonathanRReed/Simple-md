@@ -1,4 +1,5 @@
 """Headless proof for marks repair faults 1-12 and 44 hard restore pairs through the real app."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
 import subprocess
@@ -91,7 +92,7 @@ RESTORE_PAIRS = [
     ("heading_level", "# Title\n\nBody.\n", "## Title\n\nBody.\n", 1),
     ("link_url", "See [docs](old.md) now.\n", "See [docs](new.md) now.\n", 1),
     ("link_broken", "See [a b](c.md) here.\n", "See [a b](c.md here.\n", 1),
-    ("link_swapped", "See [a](b.md) and [c](d.md).\n", "See [c](d.md) and [a](b.md).\n", 1),
+    ("link_swapped", "See [a](b.md) and [c](d.md).\n", "See [c](d.md) and [a](b.md).\n", 2),
     ("empty_heading", "# Old\n\nBody.\n", "# \n\nBody.\n", 1),
     ("empty_link_text", "See [old](a.md) here.\n", "See [](a.md) here.\n", 1),
     ("comment_only", "Old text.\n", "<!-- hidden -->\n", 1),
@@ -102,7 +103,8 @@ assert len(RESTORE_PAIRS) >= 40
 
 
 def test_restore_pairs(base):
-    for name, before, after, clicks in RESTORE_PAIRS:
+    def one(pair):
+        name, before, after, clicks = pair
         root = base / f"pair_{name}"
         root.mkdir()
         env = make_env(root)
@@ -110,14 +112,27 @@ def test_restore_pairs(base):
         note.write_bytes(before.encode("utf-8"))
         m1 = root / "m1.png"
         steps = [f"open {note}", "reader-idle", "in-read", f"shot {m1}", "wait-for-writer", "reader-idle"]
+        # Text that only moved is two changes, and one of them is an addition: restore those from the list.
         for _ in range(clicks):
-            steps.extend(["open-removal 0", "removal-restore", "reader-idle"])
-        steps.extend([source(before), "changes-count 0"])
+            steps.extend(["open-removal 0", "removal-restore"] if clicks == 1 else ["listed-restore 0"])
+            steps.append("reader-idle")
+        # Read the saved file itself after Restore and again after Undo. The app keeps a BOM apart from the text.
+        m2 = root / "m2.png"
+        seen = {}
+        steps.extend([source(before.removeprefix("\ufeff")), "changes-count 0", f"menu {SAVE}", "reader-idle", f"shot {m2}", "wait-for-writer 2"])
         if clicks == 1:
-            steps.extend([f"menu {UNDO}", "reader-idle", source(after)])
+            steps.extend([f"menu {UNDO}", "reader-idle", source(after.removeprefix("\ufeff")), f"menu {SAVE}", "reader-idle"])
         steps.append("say")
-        rc, err = run_drive(root, env, steps, [(m1, "", lambda n=note, d=root, b=after.encode("utf-8"): write_atomic(d, n, b))])
+        rc, err = run_drive(root, env, steps, [
+            (m1, "", lambda: write_atomic(root, note, after.encode("utf-8"))),
+            (m2, "2", lambda: seen.update(restored=note.read_bytes())),
+        ])
         assert rc == 0, (name, err[-700:])
+        assert seen["restored"] == before.encode("utf-8"), (name, "Restore on disk", seen["restored"])
+        if clicks == 1:
+            assert note.read_bytes() == after.encode("utf-8"), (name, "Undo on disk", note.read_bytes())
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(one, RESTORE_PAIRS))
     print(f"ok: {len(RESTORE_PAIRS)} restore pairs", flush=True)
 
 
@@ -152,15 +167,13 @@ def test_app_faults(base):
         m1 = d / "m1.png"
         steps = [
             f"open {note}", "reader-idle",
-            f"menu {mode_tag}", "reader-idle",
-            "type X", "reader-idle",
-            f"menu {SAVE}", "reader-idle",
-            f"menu {READ_MODE}", "reader-idle",
             f"shot {m1}", "wait-for-writer", "reader-idle",
             "changes-count 1",
             f"menu {MARK_SEEN}", "reader-idle",
             "changes-count 0",
             f"menu {mode_tag}", "reader-idle",
+            "writing-select 0 0", "type X", "reader-idle",
+            source("XLine one.\n\nLine two new.\n"),
             f"menu {UNDO}", "reader-idle",
             "changes-count 0",
             source("Line one.\n\nLine two new.\n"),
@@ -200,7 +213,7 @@ def test_app_faults(base):
     assert rc == 0, ("fault6", err[-500:])
     print("ok: fault6", flush=True)
 
-    # Fault 8: very low window does not click undrawn tab; Files and Search Headings don't overlap.
+    # Fault 8: the lowest window the app allows draws both tabs, and a click opens the one under it; Files and Search Headings don't overlap.
     d = base / "fault8_low"
     d.mkdir()
     env = make_env(d, width=420, height=65, sidebar=True)
@@ -209,7 +222,7 @@ def test_app_faults(base):
     t2.write_text("## S1\n\nBody.\n", encoding="utf-8")
     steps = [f"open {t1}", "reader-idle", f"open {t2}", "reader-idle", "sidebar 180", "to 40 52", "click", "reader-idle", "say"]
     rc, err = run_drive(d, env, steps)
-    assert rc == 0 and "second.md" in err.splitlines()[-1], ("fault8_low", err[-400:])
+    assert rc == 0 and "first.md" in err, ("fault8_low", err[-400:])
 
     d = base / "fault8_overlap"
     d.mkdir()
@@ -218,9 +231,9 @@ def test_app_faults(base):
     f1.write_text("## Heading A\n\nBody.\n", encoding="utf-8")
     f2.write_text("## Heading B\n\nBody.\n", encoding="utf-8")
     # Click at x=140 inside Files button (92..142) must switch to Files, NOT open Outline.
-    steps = [f"open {f1}", "reader-idle", f"open {f2}", "reader-idle", "sidebar 180", "to 140 130", "click", "reader-idle", "say"]
+    steps = [f"open {f1}", "reader-idle", f"open {f2}", "reader-idle", "sidebar 180", "to 140 130", "click", "reader-idle", "outline-is 0", "folder-choice one.md", "say"]
     rc, err = run_drive(d, env, steps)
-    assert rc == 0 and "outline false" in err, ("fault8_overlap", err[-400:])
+    assert rc == 0, ("fault8_overlap", err[-400:])
     print("ok: fault8", flush=True)
 
     # Fault 9: invisible space-only change shows zero marks and no Mark Seen.
@@ -257,7 +270,7 @@ def test_app_faults(base):
 
 with tempfile.TemporaryDirectory(prefix="sm-marks-restore-") as tmp:
     base = Path(tmp).resolve()
-    test_restore_pairs(base)
+    if "--faults" not in sys.argv: test_restore_pairs(base)
     test_app_faults(base)
 
 print("All marks_restore proof checks passed.", flush=True)

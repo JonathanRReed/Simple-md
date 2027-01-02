@@ -16,6 +16,7 @@ pub extern service MacTextHost {
     fn next_line(host: u64, at: u64) -> u64 = "blood_ui_editor_line"
     fn boundary(host: u64, at: u64) -> u64 = "blood_ui_editor_boundary"
     fn notify(host: u64, flags: u64) -> u64 = "blood_ui_editor_notify"
+    fn replay(host: u64) -> u64 = "blood_ui_editor_replay"
 }
 
 pub const MAC_NONE: u64 = 0x7fffffffffffffff

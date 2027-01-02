@@ -3702,6 +3702,29 @@ static bool key_tries_ime(uint32_t mods, int32_t named, bool ime_active, bool im
     return ime_composing || ((mods & UI_MOD_CTRL) == 0u && named == 0);
 }
 
+// A note that is only being read has no text client, so a dead key or an input method has nowhere to
+// write. Hold such a key and what follows it. blood_ui_editor_replay types them once the note is open.
+static NSMutableArray<NSEvent *> *reading_keys;
+static uint64_t reading_host;
+static bool hold_reading_key(uint64_t host, NSView *view, NSEvent *e, bool option) {
+    if (reading_host != host || e.timestamp - reading_keys.lastObject.timestamp > 1.0) [reading_keys removeAllObjects];
+    if (!reading_keys.count && !option && e.characters.length &&
+        ![view.inputContext.selectedKeyboardInputSource containsString:@"inputmethod"]) return false;
+    if (!reading_keys) reading_keys = [NSMutableArray new];
+    reading_host = host;
+    [reading_keys addObject:e];
+    return true;
+}
+
+uint64_t blood_ui_editor_replay(uint64_t host) {
+    UiMetalView *v = (UiMetalView *)blood_ui_editor_view(host);
+    NSArray<NSEvent *> *keys = reading_host == host ? [reading_keys copy] : nil;
+    [reading_keys removeAllObjects];
+    if (!v.editorBox) return 0;
+    for (NSEvent *e in keys) [v interpretKeyEvents:@[e]];
+    return keys.count;
+}
+
 // Opt-in headless smoke script (enabled only when BLOOD_UI_HEADLESS_SCRIPT=1 without
 // --headless-daemon / UI_WINDOW_HEADLESS_DAEMON): a move to the centre, Tab, Space, Right, Down,
 // a typed 'a' and Ctrl+Cmd+F, then 120 Hz ticks until script_len events have run, and a quit.
@@ -4310,6 +4333,9 @@ static uint64_t blood_ui_poll_impl(
                         }
                         if (!dst || by_menu || by_ime) {
                             // closed during dispatch, or handled by its menu item or NSTextInputClient IME
+                        } else if (document_mode && !editor_turn && !dst->picker && named == 0 && (mods & (1u | 8u)) == 0 &&
+                                   dst->ime_cursor.active == 0u && hold_reading_key(dst_handle, dst->metal_view, e, (mods & 4u) != 0)) {
+                            inbox_push(dst, (HostEvent){ .kind = 7u, .b = hw_kc, .t_ns = ts });
                         } else if (is_edit) {
                             uint32_t em = edit_mods | (e.isARepeat ? UI_MOD_REPEAT : 0u);
                             inbox_push(dst, (HostEvent){

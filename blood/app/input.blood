@@ -578,6 +578,13 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             d.panes[k].swap_reader()
             d.panes[k].mouse.0-=edge-d.panes[k].left()
         }
+        if !right && d.panes[k].typed_in_read(d.office,ev) {
+            let waiting=d.panes[k].editor.typing_on
+            d.panes[k].editor.typing_on=true
+            if ev.kind==8 { d.panes[k].editor.input.push(ev) }
+            if !waiting { d.command(papers,LIVE,host,jobs) }
+            return
+        }
         d.panes[k].reader_event(mut d.office,papers,ev,local,y,jobs)
         if !right { return d.follow_link(k,papers,jobs,false) }
         d.panes[k].swap_reader()
@@ -1024,6 +1031,27 @@ fn Pane.can_edit_reading(p: Pane,o: Office) -> bool {
     if !p.editor.commands.is_empty() || o.logs=="" || !p.editor.authorized { return false }
     if p.identity is .Some(id) { return id.writable!=0 && id.links==1 }
     p.path==""
+}
+
+/// Whether this key is a letter meant for the note: reading goes over to Write, at the place being read.
+/// On a Mac a dead key or an input method sends key 0, and its text follows when the note is open.
+fn Pane.typed_in_read(mut p: Pane,o: Office,ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    let letter=ev.kind==8 && ev.mods&1==0 && ev.b>32 && ev.b!=127 && !(ev.b>=0xF700 && ev.b<0xF900)
+    if !letter && !(ev.kind==7 && ev.a==0) { return false }
+    if p.editor.typing_on { return true }
+    if o.logs=="" || o.settings.prefs.vim || p.following || !p.ready || p.part || p.split.id!=0 || p.find.focus || p.outline.focus ||
+        (p.picker.kind!=0 && (!p.picker.docked || p.picker.focus)) { return false }
+    if !p.can_edit_reading(o) {
+        let why=if p.locked { "Unlock review to edit this file." } else if p.editor.status.starts_with("Read only") { p.editor.status.clone() } else { "" }
+        if why!="" && p.toast!=why { p.tell(why) }
+        return false
+    }
+    // A letter never replaces what was selected for reading or copying.
+    if p.page.picked is .Some(sel) && sel.0!=sel.1 {
+        let end=std.num.max(sel.0,sel.1)
+        p.page.picked=.Some((end,end))
+    }
+    true
 }
 
 priv fn Pane.toggle_pattern(mut p: Pane,mut o: Office) {

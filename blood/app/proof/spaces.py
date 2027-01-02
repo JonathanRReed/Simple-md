@@ -18,7 +18,7 @@ save_dir = Path(sys.argv[3]).resolve() if len(sys.argv) >= 4 and sys.argv[2] == 
 def env_for(root):
     profile = root / "profile"
     profile.mkdir(exist_ok=True)
-    (profile / "config").write_text("autosave = false\n")
+    (profile / "config").write_text("autosave = false\nappearance = light\n")
     (profile / "state").write_text("window = 0 0 900 700\n")
     return dict(
         os.environ,
@@ -107,7 +107,7 @@ for name, at in line_cases:
             pairs.append((offi, oni))
             steps += si
         expected = raw_doc[:at] + "     " + raw_doc[at:]
-        steps += [source(expected), "menu 52", "menu 50", "reader-idle", f"shot {read_after}"]
+        steps += [source(expected), "menu 52", "menu 187", "reader-idle", f"shot {read_after}"]
         note, _ = run_steps(root, raw_doc, steps)
         assert note.read_bytes() == expected.encode("utf-8"), (name, "saved bytes mismatch")
 
@@ -118,9 +118,11 @@ for name, at in line_cases:
         assert_other_rows_unchanged(pairs[0][0], pairs[5][0], boxes[0][1], boxes[0][3], name)
 
         # In Read mode, trailing/collapsed spaces are still dropped so the rendered page matches.
+        # The ring that shows the page has the keyboard runs along the window's edge.
+        inside = (4, 4, 1796, 1396)
         rdiff = ImageChops.difference(
-            Image.open(read_before).convert("RGB"),
-            Image.open(read_after).convert("RGB"),
+            Image.open(read_before).convert("RGB").crop(inside),
+            Image.open(read_after).convert("RGB").crop(inside),
         ).getbbox()
         assert rdiff is None, f"{name}: Read view changed after trailing/collapsed spaces: {rdiff}"
 
@@ -217,7 +219,7 @@ with tempfile.TemporaryDirectory() as tmp:
     steps = ["menu 59", "reader-idle", "writing-select 4 4"]
     off0, on0, s0 = shot_pair(root, "e0")
     off1, on1, s1 = shot_pair(root, "e1")
-    steps += s0 + ["type " + " " * 140] + s1 + [source("Edge" + " " * 140 + "\n\nBelow line stays put.")]
+    steps += s0 + ["key 32 0"] * 140 + s1 + [source("Edge" + " " * 140 + "\n\nBelow line stays put.")]
     run_steps(root, raw_edge, steps)
     b0 = caret_box(off0, on0)
     b1 = caret_box(off1, on1)
@@ -248,6 +250,9 @@ with tempfile.TemporaryDirectory() as tmp:
     cy = int(((boxes[0][1] + boxes[0][3]) * 0.5) / scale)
     click_x3 = int(xs[3] / scale)
 
+    # The first pass left a draft, so the second gets a profile of its own.
+    root = root / "second"
+    root.mkdir()
     # Second pass: test Left, Home, End, Shift+Left selection paint, Click at space 3, Backspace.
     off_sel, on_sel, s_sel = shot_pair(root, "sel")
     off_end, on_end, s_end = shot_pair(root, "end")

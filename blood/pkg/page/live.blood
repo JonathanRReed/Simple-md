@@ -116,6 +116,20 @@ priv fn all_hspace(d: [u8]) -> bool {
     true
 }
 
+/// A single tab between words is shown as a space. This is the same text with its tabs, if it has any.
+priv fn with_tabs(shown: [u8], c: text.Content, from: u64, to: u64) -> Option<Vec<u8>> {
+    if to <= from || to - from != shown.len() { return .None }
+    let raw = c.bytes(from, to)
+    let found = false
+    let out: Vec<u8> = []
+    for i in 0..raw.len() {
+        let tab = raw[i] == '\t' && shown[i] == ' '
+        if tab { found = true }
+        out.push(if tab { '\t' } else { shown[i] })
+    }
+    if found { .Some(out) } else { .None }
+}
+
 priv fn row_end_trimmed(src: Shown, r: Row) -> u32 {
     let end = r.to
     if end > r.from && src.text.view_of()[(end - 1).to_u64()] == '\n' { end -= 1 }
@@ -142,6 +156,7 @@ priv fn row_has_ws_diff(src: Shown, c: text.Content, start: u32, end: u32, line:
             let a = src.source_of(i, false)
             let z = src.source_of(next, true)
             if prev_z < a && prev_z >= line.from && a <= line.to && all_hspace(c.bytes(prev_z, a)) { return true }
+            if with_tabs(src.text.view_of()[i.to_u64()..next.to_u64()], c, a, z) is .Some(_) { return true }
             if next == i + 1 && src.text.view_of()[i.to_u64()] == ' ' && z > a {
                 let raw = c.bytes(a, z)
                 if (raw.len() > 1 || raw[0] == '\t') && all_hspace(raw) { return true }
@@ -191,7 +206,9 @@ priv fn copy_shown_ws(mut out: Shown, src: Shown, c: text.Content, start: u32, e
                     continue
                 }
             }
-            out.add(src.text.view_of()[i.to_u64()..next.to_u64()], a, z.saturating_sub(a), look)
+            let shown = src.text.view_of()[i.to_u64()..next.to_u64()]
+            if with_tabs(shown, c, a, z) is .Some(raw) { out.add(raw.view_of(), a, z - a, look) }
+            else { out.add(shown, a, z.saturating_sub(a), look) }
             prev_z = z
             last_look = look
         }

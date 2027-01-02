@@ -15,6 +15,8 @@ static void release_editor(void *ptr) {
     g_array_unref(e->text);
     g_free(e);
 }
+// GTK composes dead keys and input methods before a note is open for writing.
+uint64_t blood_ui_editor_replay(uint64_t host) { (void)host; return 0; }
 uint64_t blood_ui_editor_boundary(uint64_t host, uint64_t at) {
     Editor *e = editor(host);
     if (!e || at > e->text->len)

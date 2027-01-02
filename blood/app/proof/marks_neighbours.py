@@ -110,6 +110,10 @@ with tempfile.TemporaryDirectory(prefix="sm-marks-neighbours-") as tmp:
             source(mid),
             f"changes-count {n1}",
             "undo-button shown",
+            "menu 52",
+            "reader-idle",
+            f"shot {root / 'restored.png'}",
+            "wait-for-writer 2",
             # Restore the second neighbour too, then Undo it and verify it comes back with its mark.
             "open-removal 0",
             "removal-restore",
@@ -121,6 +125,8 @@ with tempfile.TemporaryDirectory(prefix="sm-marks-neighbours-") as tmp:
             "reader-idle",
             source(mid),
             f"changes-count {n1}",
+            "menu 52",
+            "reader-idle",
             "say",
         ]
         steps = root / "steps"
@@ -130,10 +136,13 @@ with tempfile.TemporaryDirectory(prefix="sm-marks-neighbours-") as tmp:
             inc = root / "inc"
             inc.write_bytes(after.encode("utf-8"))
             inc.replace(note)
-            stamp = note.stat().st_mtime_ns
             (root / ".writer-done").touch()
+            wait_marker(proc, root / "restored.png")
+            restored = note.read_bytes()
+            (root / ".writer-done2").touch()
             finish_drive(proc)
-        assert note.read_bytes() == after.encode("utf-8") and note.stat().st_mtime_ns == stamp, name
+        assert restored == mid.encode("utf-8"), (name, "Restore on disk", restored)
+        assert note.read_bytes() == mid.encode("utf-8"), (name, "Undo on disk", note.read_bytes())
         print(f"ok: {name}", flush=True)
 
 print(f"All {len(CASES)} neighbour cases passed.", flush=True)
