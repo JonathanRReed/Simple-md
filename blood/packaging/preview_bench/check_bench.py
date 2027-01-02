@@ -1,4 +1,4 @@
-"""Offline verification for the Step 3 Finder preview benchmark harness.
+"""Offline verification for the Step 1 Quick Look posix_spawn & fallback proof.
 
 Safe to run on any Mac: NEVER creates .app or .appex bundles, NEVER calls
 pluginkit/qlmanage/lsregister, and NEVER opens a window.
@@ -14,7 +14,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import run_bench
-import variants
 
 
 def run_cmd(*args: str, env=None, check: bool = True) -> sp.CompletedProcess:
@@ -35,8 +34,10 @@ def main() -> None:
     clean_env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT")}
     try:
         # 1. run_bench.py refuses outside GitHub-hosted runners.
-        proc = run_cmd(sys.executable, "-B", str(HERE / "run_bench.py"), "--out", str(scratch / "out"),
-                       env=clean_env, check=False)
+        proc = run_cmd(
+            sys.executable, "-B", str(HERE / "run_bench.py"), "--out", str(scratch / "out"),
+            env=clean_env, check=False,
+        )
         assert proc.returncode != 0, "run_bench.py did not refuse outside GitHub"
 
         # 2. ql_press.m compiles with -Wall -Werror and refuses outside GitHub.
@@ -56,33 +57,56 @@ def main() -> None:
         assert run_cmd(str(ql_press), "--check", env=clean_env, check=False).returncode == 2
         ql_press.unlink()
 
-        # 3. ql_thumb.m compiles with -Wall -Werror and refuses outside GitHub.
-        ql_thumb = scratch / "ql_thumb_check"
+        # 3. spawn_probe.m compiles cleanly in both on-demand and early-spawn modes.
+        for early in (0, 1):
+            out = scratch / f"spawn_probe_{early}"
+            run_cmd(
+                "xcrun", "clang", "-O2", "-fobjc-arc", "-Wall", "-Werror",
+                "-target", "arm64-apple-macos13.0",
+                "-fapplication-extension", "-e", "_NSExtensionMain",
+                f"-DEARLY_SPAWN={early}",
+                "-framework", "Foundation", "-framework", "AppKit", "-framework", "QuickLookUI",
+                str(HERE / "spawn_probe.m"), "-o", str(out),
+            )
+            out.unlink()
+
+        # 4. fallback_probe.m compiles cleanly (object compile check).
+        fb_obj = scratch / "fallback_probe.o"
         run_cmd(
-            "xcrun", "clang", "-O2", "-fobjc-arc", "-Wall", "-Werror",
-            "-mmacosx-version-min=15.0",
-            "-framework", "Cocoa",
-            "-framework", "QuickLookThumbnailing",
-            str(HERE / "ql_thumb.m"), "-o", str(ql_thumb),
+            "xcrun", "clang", "-c", "-Oz", "-fobjc-arc", "-Wall", "-Werror",
+            "-target", "arm64-apple-macos13.0",
+            "-fapplication-extension",
+            str(HERE / "fallback_probe.m"), "-o", str(fb_obj),
         )
-        assert run_cmd(str(ql_thumb), "/tmp/nope", env=clean_env, check=False).returncode == 2
-        ql_thumb.unlink()
+        fb_obj.unlink()
 
-        # 4. Notes & summary logic check.
-        assert len(variants.make_note_1582("Alpha").encode("utf-8")) == 1582
-        big = run_bench.make_5mb_note("Alpha")
-        assert len(big.encode("utf-8")) >= 5_000_000 and "Plant Diary" in big and "stone pier" in big
+        # 5. Summary, note heading, and reply parsing logic checks.
+        note = run_bench.make_probe_note("CEDAR", "BEACON", 3)
+        assert note.startswith("# CEDAR BEACON NOTE 03\n")
+        parsed = run_bench.parse_probe_reply("OK bytes=1582 file_err=1 net_err=1")
+        assert parsed == {"ok": True, "bytes": 1582, "file_err": 1, "net_err": 1}
 
-        presses = [
-            {"key": "ours-small", "press": 1, "outcome": "ok", "word_ms": 310.0, "panel_ms": 260.0},
-            {"key": "ours-small", "press": 2, "outcome": "ok", "word_ms": 165.0, "panel_ms": 140.0},
+        logs = [
+            {"mode": "cold_purged", "file": "cold-purged-01.qlprobe", "spawn_rc": 0, "exit_code": 0,
+             "reply": "OK bytes=10", "pid": 100, "early_used": False, "spawn_to_first_byte_ms": 42.0,
+             "write_to_first_byte_ms": 19.0, "prepare_to_first_byte_ms": 43.0, "early_lead_ms": 0.0,
+             "ext_load_to_prepare_ms": 12.0, "read_file_ms": 1.0, "total_ms": 44.0},
+            {"mode": "fb_cold_purged", "file": "fb-cold-purged-01.qlfb", "spawn_rc": 0, "exit_code": 0,
+             "reply": "OK bytes=10 tokens=5", "pid": 200, "parse_ms": 1.5,
+             "ext_load_to_prepare_ms": 14.0, "read_file_ms": 1.0, "total_ms": 3.0},
         ]
-        s = run_bench.summarize(presses, ["ours-small"])
-        assert s["ours-small"]["p1"]["word_ms"]["median"] == 310.0
-        assert s["ours-small"]["p2"]["word_ms"]["median"] == 165.0
+        fpress = [
+            {"mode": "cold_purged", "file": "cold-purged-01.qlprobe", "outcome": "ok", "word_ms": 310.0, "panel_ms": 180.0},
+            {"mode": "fb_cold_purged", "file": "fb-cold-purged-01.qlfb", "outcome": "ok", "word_ms": 220.0, "panel_ms": 170.0},
+        ]
+        s = run_bench.summarize_probe(logs, fpress)
+        assert s["cold_purged"]["spawn_to_first_byte_ms"]["median"] == 42.0
+        assert s["cold_purged"]["rest_ms"]["median"] == 268.0
+        assert s["fb_cold_purged"]["parse_ms"]["median"] == 1.5
+        assert s["fb_cold_purged"]["rest_ms"]["median"] == 218.5
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    print("ALL STEP-3 BENCH CHECKS PASSED")
+    print("ALL STEP-1 SPAWN & FALLBACK PROOF CHECKS PASSED")
 
 
 if __name__ == "__main__":

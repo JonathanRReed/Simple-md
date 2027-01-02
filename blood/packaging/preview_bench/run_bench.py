@@ -1,19 +1,30 @@
-"""Step 3 GitHub-hosted Finder preview & thumbnail proof benchmark.
+"""Step 1 GitHub-hosted proof: can a sandboxed Quick Look preview extension
+posix_spawn Contents/MacOS/simplemd-blood from its own app bundle, and is it
+fast enough compared to linking pkg/markdown directly into the extension?
 
 Refuses to run anywhere outside GitHub-hosted macOS runners.
-Measures the finished BloodPreview extension inside SimpleMD.app next to:
-  - plain .txt (macOS built-in)
-  - SimpleMD 0.5.0 (on Mac 1, installed beside SimpleMD Blood)
-Across three notes:
-  - small (~1,582 bytes)
-  - long AGENTS.md (blood/AGENTS.md)
-  - 5 MB note
-Also records:
-  - Coexistence behavior when 0.5.0 and SimpleMD Blood are both installed (Mac 1)
-  - Light and dark Finder preview screenshots next to SimpleMD Read view (--headless-render)
-  - BloodThumbnail.appex cold & warm thumbnail timings
-  - Installed, zip, and ULMO .dmg sizes before and after adding extensions
-Writes raw.json, summary.json, and summary.md after EVERY round so no data is lost.
+What this proves on both Macs:
+  1. Waits until machine load settles, then self-tests ql_press on 3 plain .txt
+     files with distinct top-line headings. Stops immediately with pictures if
+     any of the 3 fails OCR.
+  2. Lists the VERY FIRST start of each newly signed binary (post sudo purge)
+     apart from subsequent starts (never executes simplemd-blood after signing
+     before SpawnProbe's very first press).
+  3. Confirms sandbox inheritance from the child (outside file + local loopback
+     listener + public 1.1.1.1:80 + note path itself) next to an unsandboxed
+     control run.
+  4. Honest cold starts (kill extension + sudo purge, >= 12 times), unpurged
+     cold starts (kill extension, >= 10 times, total cold >= 22), and warm
+     starts (extension alive, >= 20 times) for ALL THREE extensions:
+       - SpawnProbe (on-demand posix_spawn of simplemd-blood)
+       - SpawnEarly (early posix_spawn in init + pre-spawn after each press)
+       - FallbackProbe (pkg/markdown linked directly into .appex, no child)
+     Splits Finder Space-to-words latency into program/parse vs the rest.
+  5. Exact system log refusal messages if macOS refuses posix_spawn.
+  6. Bundle/download size deltas for thin SpawnProbe and FallbackProbe right
+     next to the existing BloodPreview+BloodThumbnail baseline (+57,104 B DMG,
+     +290,532 B installed).
+Writes raw.json, summary.json, and summary.md after every phase/batch.
 """
 
 import argparse
@@ -21,24 +32,45 @@ from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
-import random
-import re
+import plistlib
 import shutil
+import socket
 import statistics
 import subprocess as sp
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from variants import make_note_1582
+from fallback_size import measure_fallback
 
 LSREGISTER = (
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
     "LaunchServices.framework/Support/lsregister"
 )
-OURS_ID = "com.jonathanrreed.simplemd-blood.preview"
-OURS_THUMB_ID = "com.jonathanrreed.simplemd-blood.thumbnail"
-OLD_ID = "com.jonathanreed.simplemd.preview"
+PROBE_ID = "com.jonathanrreed.simplemd-blood.spawnprobe"
+EARLY_ID = "com.jonathanrreed.simplemd-blood.spawnearly"
+FALLBACK_ID = "com.jonathanrreed.simplemd-blood.fallbackprobe"
+PROBE_UTI = "com.jonathanrreed.simplemd-blood.qlprobe"
+EARLY_UTI = "com.jonathanrreed.simplemd-blood.qlearly"
+FALLBACK_UTI = "com.jonathanrreed.simplemd-blood.qlfb"
+
+# Distinct, high-contrast words for top-line headings so Vision OCR on 1x
+# 1024x768 screens never confuses consecutive presses.
+HEADING_WORDS = [
+    ("CEDAR", "BEACON"),
+    ("MAPLE", "HARBOR"),
+    ("ALDER", "RIDGE"),
+    ("BIRCH", "ANCHOR"),
+    ("SPRUCE", "LANTERN"),
+    ("WILLOW", "SUMMIT"),
+    ("ROWAN", "BREAKWATER"),
+    ("LINDEN", "COMPASS"),
+    ("ASPEN", "HEADLAND"),
+    ("HAWTHORN", "FERRY"),
+    ("JUNIPER", "SEAWALL"),
+    ("POPLAR", "CHANNEL"),
+]
 
 
 def is_hosted_github_mac() -> bool:
@@ -60,9 +92,11 @@ def run(
     timeout: int = 180,
     cwd: Optional[Path] = None,
     env: Optional[Dict[str, str]] = None,
+    input_text: Optional[str] = None,
 ) -> sp.CompletedProcess:
     proc = sp.run(
         [str(a) for a in args],
+        input=input_text,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -94,49 +128,64 @@ def kill_and_wait(name: str, timeout: float = 4.0) -> None:
         time.sleep(0.05)
 
 
-def dir_bytes(path: Path) -> int:
-    total = 0
-    for f in path.rglob("*"):
-        if f.is_file() and not f.is_symlink():
-            total += f.stat().st_size
-    return total
+def purge_disk_cache() -> Tuple[bool, float]:
+    t0 = time.monotonic()
+    proc = run("sudo", "-n", "purge", check=False, timeout=45)
+    dt_ms = round((time.monotonic() - t0) * 1000.0, 1)
+    return proc.returncode == 0, dt_ms
 
 
-def package_sizes(app_path: Path, scratch: Path, tag: str) -> Dict[str, Any]:
-    installed = dir_bytes(app_path)
-    zip_path = scratch / f"{tag}.zip"
-    dmg_path = scratch / f"{tag}.dmg"
-    img_dir = scratch / f"{tag}-img"
-    for p in (zip_path, dmg_path):
-        p.unlink(missing_ok=True)
-    if img_dir.exists():
-        shutil.rmtree(img_dir)
-    img_dir.mkdir(parents=True)
-    run("ditto", "-c", "-k", "--keepParent", app_path, zip_path, timeout=120)
-    run("ditto", app_path, img_dir / "SimpleMD.app", timeout=120)
-    os.symlink("/Applications", img_dir / "Applications")
-    run(
-        "hdiutil", "create", "-srcfolder", img_dir,
-        "-volname", "SimpleMD", "-fs", "HFS+", "-format", "ULMO", dmg_path,
-        timeout=180,
-    )
-    res: Dict[str, Any] = {
-        "installed_bytes": installed,
-        "zip_bytes": zip_path.stat().st_size,
-        "dmg_bytes": dmg_path.stat().st_size,
-    }
-    plugins = app_path / "Contents/PlugIns"
-    if plugins.exists():
-        res["preview_bin_bytes"] = (plugins / "BloodPreview.appex/Contents/MacOS/BloodPreview").stat().st_size
-        res["thumbnail_bin_bytes"] = (plugins / "BloodThumbnail.appex/Contents/MacOS/BloodThumbnail").stat().st_size
-        res["plugins_bytes"] = dir_bytes(plugins)
-    shutil.rmtree(img_dir, ignore_errors=True)
-    zip_path.unlink(missing_ok=True)
-    dmg_path.unlink(missing_ok=True)
-    return res
+def wait_until_quiet(max_wait_s: float = 90.0, target_load: float = 5.0) -> Dict[str, Any]:
+    t0 = time.monotonic()
+    start_load = round(os.getloadavg()[0], 2)
+    cur = start_load
+    while cur > target_load and (time.monotonic() - t0) < max_wait_s:
+        print(f"  Waiting for quiet machine (load_avg={cur:.2f} > {target_load})...", flush=True)
+        time.sleep(3.0)
+        cur = round(os.getloadavg()[0], 2)
+    waited = round(time.monotonic() - t0, 1)
+    print(f"  Machine ready: load_avg {start_load:.2f} -> {cur:.2f} (waited {waited:.1f}s)", flush=True)
+    return {"start_load": start_load, "end_load": cur, "waited_s": waited}
 
 
-def compile_helpers(src_dir: Path, temp_dir: Path) -> Tuple[Path, Path]:
+class LoopbackCounter:
+    """Tiny local TCP listener used to prove sandbox blocks outbound network."""
+
+    def __init__(self) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.sock.listen(16)
+        self.sock.settimeout(0.2)
+        self.connections = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            self.connections += 1
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def compile_ql_press(src_dir: Path, temp_dir: Path) -> Path:
     ql_press = temp_dir / "ql_press"
     run(
         "xcrun", "clang", "-O2", "-fobjc-arc", "-mmacosx-version-min=15.0",
@@ -150,40 +199,60 @@ def compile_helpers(src_dir: Path, temp_dir: Path) -> Tuple[Path, Path]:
         src_dir / "ql_press.m", "-o", ql_press,
         timeout=120,
     )
-    ql_thumb = temp_dir / "ql_thumb"
-    run(
-        "xcrun", "clang", "-O2", "-fobjc-arc", "-mmacosx-version-min=15.0",
-        "-framework", "Cocoa",
-        "-framework", "QuickLookThumbnailing",
-        src_dir / "ql_thumb.m", "-o", ql_thumb,
-        timeout=120,
-    )
-    return ql_press, ql_thumb
+    return ql_press
 
 
-def build_and_measure_app(blood_dir: Path, temp_dir: Path) -> Dict[str, Any]:
-    env = dict(os.environ, MAC_SLOT_HELD="ci")
-    print("Building SimpleMD.app without extensions (size baseline)...", flush=True)
-    run("./app/build-app", cwd=blood_dir, env=env, timeout=300)
-    app = blood_dir / "build/SimpleMD.app"
-    before = package_sizes(app, temp_dir, "before")
-    print("Size BEFORE extensions:", json.dumps(before), flush=True)
+def make_ext_plist(bundle_id: str, name: str, executable: str, principal: str, uti: str) -> bytes:
+    plist = {
+        "CFBundleIdentifier": bundle_id,
+        "CFBundleName": name,
+        "CFBundleExecutable": executable,
+        "CFBundlePackageType": "XPC!",
+        "CFBundleShortVersionString": "0.6.0",
+        "CFBundleVersion": "1",
+        "LSMinimumSystemVersion": "13.0",
+        "NSExtension": {
+            "NSExtensionPointIdentifier": "com.apple.quicklook.preview",
+            "NSExtensionPrincipalClass": principal,
+            "NSExtensionAttributes": {
+                "QLSupportsSearchableItems": False,
+                "QLSupportedContentTypes": [uti],
+            },
+        },
+    }
+    return plistlib.dumps(plist, fmt=plistlib.FMT_XML)
 
-    print("Building SimpleMD.app --with-extensions...", flush=True)
-    run("./app/build-app", "--with-extensions", cwd=blood_dir, env=env, timeout=300)
-    after = package_sizes(app, temp_dir, "after")
-    print("Size AFTER extensions:", json.dumps(after), flush=True)
 
-    dest = Path("/Applications/SimpleMD.app")
-    if dest.exists():
-        shutil.rmtree(dest)
-    run("ditto", app, dest, timeout=120)
-    run(LSREGISTER, "-f", dest, timeout=60)
-    run("pluginkit", "-a", dest / "Contents/PlugIns/BloodPreview.appex", timeout=30)
-    run("pluginkit", "-a", dest / "Contents/PlugIns/BloodThumbnail.appex", timeout=30)
-    run("pluginkit", "-e", "use", "-i", OURS_ID, timeout=30)
-    run("pluginkit", "-e", "use", "-i", OURS_THUMB_ID, timeout=30)
+def measure_dmg_delta(base_app: Path, ext_bin: Path, ext_name: str, scratch: Path) -> Dict[str, Any]:
+    def pack(src_app: Path, tag: str) -> Dict[str, int]:
+        img = scratch / f"img-{tag}"
+        dmg = scratch / f"{tag}.dmg"
+        zp = scratch / f"{tag}.zip"
+        shutil.rmtree(img, ignore_errors=True)
+        dmg.unlink(missing_ok=True)
+        zp.unlink(missing_ok=True)
+        img.mkdir(parents=True)
+        run("ditto", "-c", "-k", "--keepParent", src_app, zp)
+        run("ditto", src_app, img / "SimpleMD.app")
+        os.symlink("/Applications", img / "Applications")
+        run("hdiutil", "create", "-srcfolder", img, "-volname", "SimpleMD", "-fs", "HFS+", "-format", "ULMO", dmg)
+        installed = sum(f.stat().st_size for f in src_app.rglob("*") if f.is_file() and not f.is_symlink())
+        out = {"installed_bytes": installed, "zip_bytes": zp.stat().st_size, "dmg_bytes": dmg.stat().st_size}
+        shutil.rmtree(img, ignore_errors=True)
+        dmg.unlink(missing_ok=True)
+        zp.unlink(missing_ok=True)
+        return out
 
+    before = pack(base_app, f"{ext_name}-before")
+    copy_app = scratch / f"SimpleMD-{ext_name}.app"
+    shutil.rmtree(copy_app, ignore_errors=True)
+    run("ditto", base_app, copy_app)
+    plug = copy_app / f"Contents/PlugIns/{ext_name}.appex/Contents"
+    (plug / "MacOS").mkdir(parents=True)
+    shutil.copy2(ext_bin, plug / f"MacOS/{ext_name}")
+    (plug / "Info.plist").write_bytes(make_ext_plist(PROBE_ID, ext_name, ext_name, "SpawnProbeController", PROBE_UTI))
+    after = pack(copy_app, f"{ext_name}-after")
+    shutil.rmtree(copy_app, ignore_errors=True)
     return {
         "before": before,
         "after": after,
@@ -195,121 +264,143 @@ def build_and_measure_app(blood_dir: Path, temp_dir: Path) -> Dict[str, Any]:
     }
 
 
-def install_old_app(downloads_dir: Path, temp_dir: Path) -> None:
-    dmg = downloads_dir / "SimpleMD-0.5.0-mac-arm64.dmg"
-    if not dmg.exists():
-        raise FileNotFoundError(f"Missing {dmg}")
-    mount = temp_dir / "old-dmg"
-    mount.mkdir(parents=True, exist_ok=True)
-    dest = Path("/Applications/SimpleMD 0.5.app")
+def build_and_install_probe_app(blood_dir: Path, src_dir: Path, temp_dir: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    env = dict(os.environ, MAC_SLOT_HELD="ci")
+    print("Building SimpleMD.app (plain, for baseline & probe host)...", flush=True)
+    run("./app/build-app", cwd=blood_dir, env=env, timeout=300)
+    app = blood_dir / "build/SimpleMD.app"
+
+    # Measure fallback size & export the compiled FallbackProbe Mach-O binary.
+    print("Building & measuring pkg/markdown-only fallback extension...", flush=True)
+    fb_bin = temp_dir / "FallbackProbe_bin"
+    fallback = measure_fallback(temp_dir / "fallback-measure", dmg_app=app, export_appex_bin=fb_bin)
+    print("Fallback size:", json.dumps(fallback), flush=True)
+
+    # Compile thin SpawnProbe binary and measure its DMG delta too.
+    thin_bin = temp_dir / "SpawnProbe_bin"
+    probe_src = src_dir / "spawn_probe.m"
+    run(
+        "xcrun", "clang", "-O2", "-fobjc-arc", "-Wall", "-Werror",
+        "-target", "arm64-apple-macos13.0",
+        "-fapplication-extension", "-e", "_NSExtensionMain",
+        "-DEARLY_SPAWN=0",
+        "-framework", "Foundation", "-framework", "AppKit", "-framework", "QuickLookUI",
+        probe_src, "-o", thin_bin,
+        timeout=120,
+    )
+    run("strip", "-x", thin_bin, check=False)
+    thin_delta = measure_dmg_delta(app, thin_bin, "SpawnProbe", temp_dir / "thin-dmg")
+    thin_delta["bin_bytes"] = thin_bin.stat().st_size
+    print("Thin SpawnProbe delta:", json.dumps(thin_delta), flush=True)
+
+    # Patch SimpleMD.app Info.plist to export .qlprobe, .qlearly, and .qlfb UTIs.
+    info_path = app / "Contents/Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    exported = list(info.get("UTExportedTypeDeclarations", []))
+    exported += [
+        {
+            "UTTypeIdentifier": PROBE_UTI,
+            "UTTypeDescription": "SimpleMD Spawn Probe",
+            "UTTypeConformsTo": ["public.data", "public.content"],
+            "UTTypeTagSpecification": {"public.filename-extension": ["qlprobe"]},
+        },
+        {
+            "UTTypeIdentifier": EARLY_UTI,
+            "UTTypeDescription": "SimpleMD Early Spawn Probe",
+            "UTTypeConformsTo": ["public.data", "public.content"],
+            "UTTypeTagSpecification": {"public.filename-extension": ["qlearly"]},
+        },
+        {
+            "UTTypeIdentifier": FALLBACK_UTI,
+            "UTTypeDescription": "SimpleMD Fallback Probe",
+            "UTTypeConformsTo": ["public.data", "public.content"],
+            "UTTypeTagSpecification": {"public.filename-extension": ["qlfb"]},
+        },
+    ]
+    info["UTExportedTypeDeclarations"] = exported
+    info_path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML))
+
+    entitlements = blood_dir / "app/native/preview/preview.entitlements"
+    specs = [
+        ("SpawnProbe", PROBE_ID, "SimpleMD Spawn Probe", "SpawnProbeController", PROBE_UTI, 0),
+        ("SpawnEarly", EARLY_ID, "SimpleMD Early Spawn Probe", "SpawnProbeController", EARLY_UTI, 1),
+    ]
+    installed_exts = []
+    for exec_name, bundle_id, disp_name, principal, uti, early_flag in specs:
+        ext_dir = app / f"Contents/PlugIns/{exec_name}.appex"
+        (ext_dir / "Contents/MacOS").mkdir(parents=True, exist_ok=True)
+        (ext_dir / "Contents/Info.plist").write_bytes(make_ext_plist(bundle_id, disp_name, exec_name, principal, uti))
+        out_bin = ext_dir / f"Contents/MacOS/{exec_name}"
+        run(
+            "xcrun", "clang", "-O2", "-fobjc-arc", "-Wall", "-Werror",
+            "-target", "arm64-apple-macos13.0",
+            "-fapplication-extension", "-e", "_NSExtensionMain",
+            f"-DEARLY_SPAWN={early_flag}",
+            "-framework", "Foundation", "-framework", "AppKit", "-framework", "QuickLookUI",
+            probe_src, "-o", out_bin,
+            timeout=120,
+        )
+        run("strip", "-x", out_bin, check=False)
+        run("codesign", "--force", "--entitlements", entitlements, "--generate-entitlement-der", "--sign", "-", ext_dir, timeout=60)
+        actual_ent = run("codesign", "-d", "--entitlements", "-", "--xml", ext_dir, timeout=30).stdout
+        if "com.apple.security.app-sandbox" not in actual_ent:
+            raise RuntimeError(f"Sandbox entitlement missing on {ext_dir}")
+        installed_exts.append((exec_name, bundle_id))
+
+    # Install FallbackProbe.appex if its Mach-O binary built cleanly.
+    if fb_bin.exists():
+        ext_dir = app / "Contents/PlugIns/FallbackProbe.appex"
+        (ext_dir / "Contents/MacOS").mkdir(parents=True, exist_ok=True)
+        (ext_dir / "Contents/Info.plist").write_bytes(
+            make_ext_plist(FALLBACK_ID, "SimpleMD Fallback Probe", "FallbackProbe", "FallbackProbeController", FALLBACK_UTI)
+        )
+        shutil.copy2(fb_bin, ext_dir / "Contents/MacOS/FallbackProbe")
+        run("codesign", "--force", "--entitlements", entitlements, "--generate-entitlement-der", "--sign", "-", ext_dir, timeout=60)
+        actual_ent = run("codesign", "-d", "--entitlements", "-", "--xml", ext_dir, timeout=30).stdout
+        if "com.apple.security.app-sandbox" not in actual_ent:
+            raise RuntimeError(f"Sandbox entitlement missing on {ext_dir}")
+        installed_exts.append(("FallbackProbe", FALLBACK_ID))
+
+    # Sign the outer app cleanly (gives simplemd-blood a fresh signature, NEVER run yet!).
+    run("codesign", "--force", "--sign", "-", app, timeout=60)
+    run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app, timeout=60)
+
+    dest = Path("/Applications/SimpleMD.app")
     if dest.exists():
         shutil.rmtree(dest)
-    run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg, timeout=120)
-    try:
-        run("ditto", mount / "SimpleMD.app", dest, timeout=120)
-    finally:
-        run("hdiutil", "detach", mount, check=False, timeout=60)
-    run("xattr", "-r", "-d", "com.apple.quarantine", dest, check=False, timeout=30)
+    run("ditto", app, dest, timeout=120)
     run(LSREGISTER, "-f", dest, timeout=60)
-    run("pluginkit", "-a", dest / "Contents/PlugIns/SimpleMDQLPreview.appex", timeout=30)
+    for exec_name, bundle_id in installed_exts:
+        run("pluginkit", "-a", dest / f"Contents/PlugIns/{exec_name}.appex", timeout=30)
+        run("pluginkit", "-e", "use", "-i", bundle_id, timeout=30)
+
+    run("qlmanage", "-r", check=False, timeout=30)
+    run("qlmanage", "-r", "cache", check=False, timeout=30)
+    time.sleep(2.0)
+
+    return fallback, thin_delta
 
 
-def select_md_provider(which: str) -> None:
-    if which == "ours":
-        run("pluginkit", "-e", "ignore", "-i", OLD_ID, check=False, timeout=20)
-        run("pluginkit", "-e", "use", "-i", OURS_ID, timeout=20)
-    elif which == "old":
-        run("pluginkit", "-e", "ignore", "-i", OURS_ID, check=False, timeout=20)
-        run("pluginkit", "-e", "use", "-i", OLD_ID, timeout=20)
-    kill_and_wait("BloodPreview")
-    kill_and_wait("SimpleMDQLPreview")
-    time.sleep(0.3)
-
-
-def make_5mb_note(label: str) -> str:
-    lines = [
-        "# Plant Diary",
-        "",
-        f"Opening observation beside the stone pier ({label}).",
-        "",
-    ]
-    size = sum(len(l) + 1 for l in lines)
-    day = 1
-    while size < 5_000_000:
-        chunk = f"## Day {day}\n\nNo change near the stone pier. The leaves face the morning light.\n\n"
-        lines.append(chunk)
-        size += len(chunk)
-        day += 1
-    return "\n".join(lines[:4]) + "\n" + "".join(lines[4:])
-
-
-SHOWCASE_MD = """# Ferry to Birch Island
-
-The boat leaves **North Pier** at eight. Read the [timetable](https://example.invalid/times) before boarding.
-
-| Stop | Leaves | Returns |
-| --- | ---: | ---: |
-| North Pier | 18:30 | 20:10 |
-| Birch Island | 18:55 | 19:45 |
-
-> Keep a dry spare lamp in the boathouse locker whenever fog rolls in.
-
-```python
-def tickets(people):
-    return people * 2  # there and back
-```
-
-- [x] Buy tickets
-- [ ] Pack lunch
-
-![Harbour Chart](https://example.invalid/chart.png)
-"""
-
-
-def create_notes(notes_dir: Path, blood_dir: Path) -> Dict[str, Dict[str, Any]]:
-    if notes_dir.exists():
-        shutil.rmtree(notes_dir)
-    notes_dir.mkdir(parents=True)
-
-    agents_text = (blood_dir / "AGENTS.md").read_text(encoding="utf-8")
-    small_a, small_b = make_note_1582("Alpha"), make_note_1582("Bravo")
-    big_a, big_b = make_5mb_note("Alpha"), make_5mb_note("Bravo")
-
-    specs = {
-        "small": {
-            "a": small_a, "b": small_b,
-            "expect1": r"Harbor\s+Beacon", "expect2": r"stone\s+pier",
-        },
-        "agents": {
-            "a": agents_text, "b": agents_text + "\n",
-            "expect1": r"SimpleMD\s+Blood", "expect2": r"rules\s+for\s+everyone",
-        },
-        "big5mb": {
-            "a": big_a, "b": big_b,
-            "expect1": r"Plant\s+Diary", "expect2": r"stone\s+pier",
-        },
-    }
-    created: Dict[str, Dict[str, Any]] = {}
-    for kind, spec in specs.items():
-        for ext in ("txt", "md"):
-            pa = notes_dir / f"{kind}-a.{ext}"
-            pb = notes_dir / f"{kind}-b.{ext}"
-            pa.write_text(spec["a"], encoding="utf-8")
-            pb.write_text(spec["b"], encoding="utf-8")
-            created[f"{ext}-{kind}"] = {
-                "a": pa, "b": pb,
-                "bytes": pa.stat().st_size,
-                "expect1": spec["expect1"],
-                "expect2": spec["expect2"],
-            }
-    showcase = notes_dir / "Showcase.md"
-    showcase.write_text(SHOWCASE_MD, encoding="utf-8")
-    created["showcase"] = {
-        "a": showcase, "b": showcase,
-        "bytes": showcase.stat().st_size,
-        "expect1": r"Birch\s+Island", "expect2": r"North\s+Pier",
-    }
-    return created
+def make_probe_note(w1: str, w2: str, idx: int, extra_header: str = "") -> str:
+    body = (
+        f"# {w1} {w2} NOTE {idx:02d}\n\n"
+        f"The lantern burns beside the stone pier for {w1} {w2}.\n\n"
+        "## Evening Watch\n\n"
+        "- Check the north mooring lines before dusk\n"
+        "- Confirm the radio channel stays clear on sixteen\n"
+        "- Record wind gusts and visibility across the outer channel\n\n"
+        "| Station | High Tide | Low Tide | Depth |\n"
+        "| --- | ---: | ---: | ---: |\n"
+        "| North Pier | 06:18 | 12:41 | 4.8 m |\n"
+        "| Birch Cove | 06:34 | 12:55 | 3.6 m |\n\n"
+        "```python\n"
+        "def watch_window(tide_minutes, margin=15):\n"
+        "    return tide_minutes - margin, tide_minutes + margin\n"
+        "```\n\n"
+        "> Keep a dry spare lamp in the boathouse locker whenever fog rolls in.\n\n"
+        "Clear skies over the stone pier and harbour basin. " + ("x" * (idx * 17)) + "\n"
+    )
+    return (extra_header + "\n" + body) if extra_header else body
 
 
 def prepare_finder(notes_dir: Path) -> None:
@@ -325,7 +416,7 @@ tell application "Finder"
     set current view of front Finder window to list view
     set toolbar visible of front Finder window to false
     set sidebar width of front Finder window to 0
-    set bounds of front Finder window to {{40, 60, 520, 440}}
+    set bounds of front Finder window to {{20, 40, 320, 420}}
 end tell
 """
     run("osascript", "-e", script, timeout=30)
@@ -342,116 +433,82 @@ tell application "Finder"
         set current view of front Finder window to list view
         set toolbar visible of front Finder window to false
         set sidebar width of front Finder window to 0
-        set bounds of front Finder window to {{40, 60, 520, 440}}
+        set bounds of front Finder window to {{20, 40, 320, 420}}
     end if
     select (POSIX file {json.dumps(str(path))} as alias)
 end tell
 """
     run("osascript", "-e", script, timeout=20)
-    time.sleep(0.15)
+    time.sleep(0.12)
 
 
-def probe_coexistence(ql_press: Path, notes_dir: Path, sample_md: Path) -> Dict[str, Any]:
-    """Check which extension macOS picks when BOTH 0.5.0 and 0.6.0 are enabled."""
-    run("pluginkit", "-e", "use", "-i", OLD_ID, check=False, timeout=20)
-    run("pluginkit", "-e", "use", "-i", OURS_ID, check=False, timeout=20)
-    run("qlmanage", "-r", check=False, timeout=20)
-    time.sleep(1.0)
-    listing_both = run("pluginkit", "-m", "-v", "-p", "com.apple.quicklook.preview", check=False, timeout=20).stdout
-    picked: List[str] = []
-    for i in range(1, 4):
-        kill_and_wait("BloodPreview")
-        kill_and_wait("SimpleMDQLPreview")
-        select_in_finder(notes_dir, sample_md)
-        run(
-            ql_press, "--press", "--variant", "coexist", "--press-num", str(i),
-            "--expect1", r"Harbor\s+Beacon", "--expect2", r"stone\s+pier",
-            "--capture-ms", "3500", check=False, timeout=60,
-        )
-        ours_alive = bool(pgrep_exact("BloodPreview"))
-        old_alive = bool(pgrep_exact("SimpleMDQLPreview"))
-        if ours_alive and not old_alive:
-            picked.append("BloodPreview")
-        elif old_alive and not ours_alive:
-            picked.append("SimpleMDQLPreview")
-        elif ours_alive and old_alive:
-            picked.append("both")
-        else:
-            picked.append("neither")
-
-    # Verify explicit switch to BloodPreview works cleanly.
-    select_md_provider("ours")
-    select_in_finder(notes_dir, sample_md)
-    run(
-        ql_press, "--press", "--variant", "coexist-ours", "--press-num", "1",
-        "--expect1", r"Harbor\s+Beacon", "--expect2", r"stone\s+pier",
-        "--capture-ms", "2000", check=False, timeout=60,
+def harvest_probe_logs(start_str: str) -> List[Dict[str, Any]]:
+    proc = run(
+        "/usr/bin/log", "show",
+        "--start", start_str,
+        "--style", "compact",
+        "--predicate", 'subsystem == "com.jonathanrreed.qlspawnprobe"',
+        check=False, timeout=60,
     )
-    after_switch = "BloodPreview" if pgrep_exact("BloodPreview") else ("SimpleMDQLPreview" if pgrep_exact("SimpleMDQLPreview") else "none")
-    return {
-        "both_enabled_listing": listing_both,
-        "default_picked_3_trials": picked,
-        "stable": len(set(picked)) == 1,
-        "after_pluginkit_switch_to_ours": after_switch,
-    }
+    rows: List[Dict[str, Any]] = []
+    seen = set()
+    marker = "PROBE_JSON "
+    for line in proc.stdout.splitlines():
+        idx = line.find(marker)
+        if idx < 0:
+            continue
+        raw = line[idx + len(marker):].strip()
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        key = (
+            obj.get("mode"),
+            obj.get("file"),
+            obj.get("pid"),
+            obj.get("child_pid"),
+            obj.get("total_ms"),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(obj)
+    return rows
 
 
-def capture_comparison_pictures(
-    ql_press: Path, notes_dir: Path, showcase_md: Path, pics_dir: Path
-) -> None:
-    exe = "/Applications/SimpleMD.app/Contents/MacOS/simplemd-blood"
-    for mode, is_dark in (("light", False), ("dark", True)):
-        # 1. App Read view via --headless-render
-        run(
-            exe, "--headless-render", showcase_md, pics_dir / f"read-view-{mode}.png",
-            "--width", "720", "--height", "820", "--theme", mode,
-            check=False, timeout=30,
-        )
-        # 2. Finder Quick Look panel in real Light / Dark appearance
-        run(
-            "osascript", "-e",
-            f'tell application "System Events" to tell appearance preferences to set dark mode to {"true" if is_dark else "false"}',
-            check=False, timeout=15,
-        )
-        time.sleep(0.8)
-        kill_and_wait("BloodPreview")
-        select_in_finder(notes_dir, showcase_md)
-        run(
-            ql_press, "--press", "--variant", f"showcase-{mode}", "--press-num", "1",
-            "--expect1", r"Birch\s+Island", "--expect2", r"North\s+Pier",
-            "--capture-ms", "2000",
-            "--save-color", pics_dir / f"finder-preview-{mode}.png",
-            check=False, timeout=60,
-        )
-    # Restore Light mode.
-    run(
-        "osascript", "-e",
-        'tell application "System Events" to tell appearance preferences to set dark mode to false',
-        check=False, timeout=15,
+def capture_refusal_logs(start_str: str) -> str:
+    pred = (
+        'eventMessage CONTAINS[c] "SpawnProbe" OR '
+        'eventMessage CONTAINS[c] "SpawnEarly" OR '
+        'eventMessage CONTAINS[c] "simplemd-blood" OR '
+        'eventMessage CONTAINS[c] "deny(" OR '
+        'process == "amfid" OR '
+        'sender == "Sandbox"'
     )
-    time.sleep(0.5)
+    proc = run(
+        "/usr/bin/log", "show",
+        "--start", start_str,
+        "--style", "compact",
+        "--predicate", pred,
+        check=False, timeout=60,
+    )
+    lines = []
+    for line in proc.stdout.splitlines():
+        low = line.lower()
+        if any(k in low for k in ("spawnprobe", "spawnearly", "fallbackprobe", "simplemd-blood", "simplemd.app", "sandbox", "deny(", "amfi", "exec", "posix_spawn")):
+            lines.append(line)
+    return "\n".join(lines[-250:])
 
 
-def benchmark_thumbnails(ql_thumb: Path, notes: Dict[str, Dict[str, Any]], pics_dir: Path) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
-    for kind in ("small", "agents", "big5mb"):
-        pa = notes[f"md-{kind}"]["a"]
-        pb = notes[f"md-{kind}"]["b"]
-        cold_vals, warm_vals = [], []
-        for r in range(1, 6):
-            kill_and_wait("BloodThumbnail")
-            save = str(pics_dir / f"thumb-{kind}.png") if r == 1 else ""
-            cmd1 = [ql_thumb, pa] + ([save] if save else [])
-            p1 = json.loads(run(*cmd1, timeout=30).stdout.strip())
-            if p1.get("ok"):
-                cold_vals.append(float(p1["ms"]))
-            p2 = json.loads(run(ql_thumb, pb, timeout=30).stdout.strip())
-            if p2.get("ok"):
-                warm_vals.append(float(p2["ms"]))
-        out[kind] = {
-            "cold_ms": stats_of(cold_vals),
-            "warm_ms": stats_of(warm_vals),
-        }
+def parse_probe_reply(reply: str) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"ok": reply.startswith("OK ")}
+    for tok in reply.split():
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            try:
+                out[k] = int(v)
+            except ValueError:
+                out[k] = v
     return out
 
 
@@ -459,95 +516,197 @@ def stats_of(values: List[float]) -> Optional[Dict[str, float]]:
     if not values:
         return None
     s = sorted(values)
+    p95_idx = min(len(s) - 1, int(round(0.95 * (len(s) - 1))))
     return {
         "n": len(s),
-        "median": round(statistics.median(s), 1),
-        "min": round(s[0], 1),
-        "max": round(s[-1], 1),
+        "median": round(statistics.median(s), 2),
+        "p95": round(s[p95_idx], 2),
+        "min": round(s[0], 2),
+        "max": round(s[-1], 2),
     }
 
 
 def fmt_stat(st: Optional[Dict[str, float]]) -> str:
     if not st:
         return "-"
-    return f"{st['median']:.0f} ({st['min']:.0f}-{st['max']:.0f})"
+    if st["n"] == 1:
+        return f"{st['median']:.1f}"
+    return f"{st['median']:.1f} ({st['min']:.1f}-{st['max']:.1f})"
 
 
-def summarize(presses: List[Dict[str, Any]], keys: List[str]) -> Dict[str, Any]:
-    summary: Dict[str, Any] = {}
-    for key in keys:
-        summary[key] = {}
-        for press_num in (1, 2):
-            rows = [p for p in presses if p["key"] == key and p["press"] == press_num]
-            ok = [p for p in rows if p.get("outcome") == "ok" and isinstance(p.get("word_ms"), (int, float))]
-            summary[key][f"p{press_num}"] = {
-                "total": len(rows),
-                "ok": len(ok),
-                "word_ms": stats_of([float(r["word_ms"]) for r in ok]),
-                "panel_ms": stats_of([float(r["panel_ms"]) for r in ok if isinstance(r.get("panel_ms"), (int, float))]),
-            }
-    return summary
+ALL_MODES = (
+    "first", "cold_purged", "cold", "warm",
+    "early_first", "early_cold_purged", "early_cold", "early_warm",
+    "fb_first", "fb_cold_purged", "fb_cold", "fb_warm",
+)
+
+
+def summarize_probe(
+    probe_logs: List[Dict[str, Any]],
+    finder_presses: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    by_file_log = {(r.get("mode"), r.get("file")): r for r in probe_logs}
+    by_mode: Dict[str, Any] = {}
+    for mode in ALL_MODES:
+        rows = [r for r in probe_logs if r.get("mode") == mode]
+        ok = [r for r in rows if r.get("spawn_rc") == 0 and r.get("exit_code") == 0 and str(r.get("reply", "")).startswith("OK ")]
+        f_rows = [p for p in finder_presses if p.get("mode") == mode]
+        f_ok = [p for p in f_rows if p.get("outcome") == "ok" and isinstance(p.get("word_ms"), (int, float))]
+        pids = sorted({r.get("pid") for r in ok if r.get("pid") is not None})
+        is_fb = mode.startswith("fb_")
+        is_early = mode.startswith("early_")
+
+        prog_vals: List[float] = []
+        rest_vals: List[float] = []
+        for p in f_ok:
+            lr = by_file_log.get((mode, p.get("file")))
+            if not lr:
+                continue
+            if is_fb:
+                pv = float(lr.get("parse_ms", -1))
+            elif is_early:
+                pv = float(lr.get("prepare_to_first_byte_ms", -1))
+            else:
+                pv = float(lr.get("spawn_to_first_byte_ms", -1))
+            if pv >= 0:
+                prog_vals.append(pv)
+                rest_vals.append(max(0.0, float(p["word_ms"]) - pv))
+
+        by_mode[mode] = {
+            "log_total": len(rows),
+            "log_ok": len(ok),
+            "finder_total": len(f_rows),
+            "finder_ok": len(f_ok),
+            "unique_ext_pids": len(pids),
+            "early_used": sum(1 for r in ok if r.get("early_used")),
+            "finder_word_ms": stats_of([float(p["word_ms"]) for p in f_ok]),
+            "finder_panel_ms": stats_of([float(p["panel_ms"]) for p in f_ok if isinstance(p.get("panel_ms"), (int, float))]),
+            "spawn_to_first_byte_ms": stats_of([float(r["spawn_to_first_byte_ms"]) for r in ok if float(r.get("spawn_to_first_byte_ms", -1)) >= 0]),
+            "prepare_to_first_byte_ms": stats_of([float(r["prepare_to_first_byte_ms"]) for r in ok if float(r.get("prepare_to_first_byte_ms", -1)) >= 0]),
+            "write_to_first_byte_ms": stats_of([float(r["write_to_first_byte_ms"]) for r in ok if float(r.get("write_to_first_byte_ms", -1)) >= 0]),
+            "early_lead_ms": stats_of([float(r["early_lead_ms"]) for r in ok if r.get("early_used")]),
+            "parse_ms": stats_of([float(r["parse_ms"]) for r in ok if float(r.get("parse_ms", -1)) >= 0]),
+            "ext_load_to_prepare_ms": stats_of([float(r["ext_load_to_prepare_ms"]) for r in ok if float(r.get("ext_load_to_prepare_ms", -1)) >= 0]),
+            "read_file_ms": stats_of([float(r["read_file_ms"]) for r in ok if float(r.get("read_file_ms", -1)) >= 0]),
+            "program_ms": stats_of(prog_vals),
+            "rest_ms": stats_of(rest_vals),
+        }
+    return by_mode
 
 
 def render_markdown(
     mac_id: str,
-    with_old: bool,
     env_info: Dict[str, Any],
-    sizes: Dict[str, Any],
-    coexist: Optional[Dict[str, Any]],
-    keys: List[str],
-    summary: Dict[str, Any],
-    thumbs: Optional[Dict[str, Any]],
-    completed_rounds: int,
-    total_rounds: int,
+    verdict: str,
+    selftest: List[Dict[str, Any]],
+    control: Dict[str, Any],
+    sandbox_summary: Dict[str, Any],
+    timing_summary: Dict[str, Any],
+    fallback: Dict[str, Any],
+    thin_delta: Dict[str, Any],
+    refusal_log: str,
+    lingering_children: List[int],
+    status_note: str,
 ) -> str:
+    st_ok = sum(1 for r in selftest if r.get("outcome") == "ok")
     lines = [
-        f"# Finished Finder Preview Proof — Mac {mac_id} ({'with 0.5.0 beside it' if with_old else 'clean Mac, Blood only'})",
+        f"# Finder Preview Step 1 Proof (Spawn vs Linked `pkg/markdown`) — Mac {mac_id}",
         "",
-        f"Rounds completed: {completed_rounds}/{total_rounds}. "
-        f"Display: {env_info.get('screen_width_pt')}x{env_info.get('screen_height_pt')} "
-        f"@{env_info.get('scale')}x ({env_info.get('hz')} Hz), macOS {env_info.get('macos_version')}.",
+        f"**Verdict: `{verdict}`** ({status_note})",
+        f"macOS {env_info.get('macos_version')}, display {env_info.get('screen_width_pt')}x{env_info.get('screen_height_pt')} "
+        f"@{env_info.get('scale')}x ({env_info.get('hz')} Hz), "
+        f"start load_avg={env_info.get('quiet', {}).get('end_load')}, "
+        f"purge_ok={env_info.get('purge_ok')}, `.txt` self-test={st_ok}/{len(selftest)}.",
         "",
-        "## Preview latency (ms, median and min-max)",
+        "## Very first start on the machine (newly signed, post `sudo purge`, listed apart)",
         "",
-        "| Case | Press 1 word (ms) | Press 2 word (ms) | P1 ok | P2 ok | P1 panel (ms) | P2 panel (ms) |",
+        "| Extension | Finder word (ms) | Program / parse (ms) | The rest (ms) | Ext load->prep (ms) | Finder panel (ms) | ok |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for key in keys:
-        s1 = summary[key]["p1"]
-        s2 = summary[key]["p2"]
+    for label, mode in (
+        ("SpawnProbe (first `simplemd-blood`)", "first"),
+        ("SpawnEarly (early child in `init`)", "early_first"),
+        ("FallbackProbe (`pkg/markdown` linked)", "fb_first"),
+    ):
+        m = timing_summary[mode]
+        prog = m["parse_ms"] if mode.startswith("fb_") else (m["prepare_to_first_byte_ms"] if mode.startswith("early_") else m["spawn_to_first_byte_ms"])
         lines.append(
-            f"| `{key}` | {fmt_stat(s1['word_ms'])} | {fmt_stat(s2['word_ms'])} | "
-            f"{s1['ok']}/{s1['total']} | {s2['ok']}/{s2['total']} | "
-            f"{fmt_stat(s1['panel_ms'])} | {fmt_stat(s2['panel_ms'])} |"
+            f"| {label} | {fmt_stat(m['finder_word_ms'])} | {fmt_stat(prog)} | {fmt_stat(m['rest_ms'])} | "
+            f"{fmt_stat(m['ext_load_to_prepare_ms'])} | {fmt_stat(m['finder_panel_ms'])} | "
+            f"F:{m['finder_ok']}/{m['finder_total']} L:{m['log_ok']}/{m['log_total']} |"
         )
 
-    b, a, d = sizes["before"], sizes["after"], sizes["delta"]
     lines += [
         "",
-        "## Bundle & download size",
+        "## Cold (`sudo purge` + killed) vs Cold (killed) vs Warm — median (min-max) ms",
         "",
-        f"- Installed `SimpleMD.app`: {b['installed_bytes']:,} -> {a['installed_bytes']:,} bytes ({d['installed_bytes']:+,} bytes / {d['installed_bytes']/1024:+.1f} KiB)",
-        f"- Zip archive: {b['zip_bytes']:,} -> {a['zip_bytes']:,} bytes ({d['zip_bytes']:+,} bytes / {d['zip_bytes']/1024:+.1f} KiB)",
-        f"- ULMO `.dmg`: {b['dmg_bytes']:,} -> {a['dmg_bytes']:,} bytes ({d['dmg_bytes']:+,} bytes / {d['dmg_bytes']/1024:+.1f} KiB)",
-        f"- `BloodPreview` binary: {a.get('preview_bin_bytes', 0):,} bytes; `BloodThumbnail` binary: {a.get('thumbnail_bin_bytes', 0):,} bytes",
+        "| Case | Finder word (ms) | Program / parse (ms) | The rest (ms) | spawn->1st (ms) | write->1st (ms) | Finder ok | Log ok | PIDs |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
+    for mode in (
+        "cold_purged", "cold", "warm",
+        "early_cold_purged", "early_cold", "early_warm",
+        "fb_cold_purged", "fb_cold", "fb_warm",
+    ):
+        m = timing_summary[mode]
+        prog = m["parse_ms"] if mode.startswith("fb_") else (m["prepare_to_first_byte_ms"] if mode.startswith("early_") else m["spawn_to_first_byte_ms"])
+        lines.append(
+            f"| `{mode}` | {fmt_stat(m['finder_word_ms'])} | {fmt_stat(prog)} | {fmt_stat(m['rest_ms'])} | "
+            f"{fmt_stat(m['spawn_to_first_byte_ms'])} | {fmt_stat(m['write_to_first_byte_ms'])} | "
+            f"{m['finder_ok']}/{m['finder_total']} | {m['log_ok']}/{m['log_total']} | {m['unique_ext_pids']} |"
+        )
 
-    if thumbs:
-        lines += ["", "## Thumbnails (`BloodThumbnail.appex`, 5 rounds)", ""]
-        for k in ("small", "agents", "big5mb"):
-            t = thumbs[k]
-            lines.append(f"- `{k}`: cold {fmt_stat(t['cold_ms'])} ms, warm {fmt_stat(t['warm_ms'])} ms")
+    lines += [
+        "",
+        "## Sandbox inheritance check",
+        "",
+        f"- Unsandboxed control (`env -i simplemd-blood --preview-probe`): `{control.get('reply')}` (rc={control.get('rc')}, loopback hits={control.get('loopback_hits')})",
+        f"- Sandboxed outside-file + loopback (`sandbox_outside`, {sandbox_summary.get('outside_count', 0)} runs): `{sandbox_summary.get('outside_sample')}` (loopback hits during sandbox={sandbox_summary.get('sandbox_loopback_hits')})",
+        f"- Sandboxed note-path + `1.1.1.1:80` (`sandbox_note`, {sandbox_summary.get('note_count', 0)} runs): `{sandbox_summary.get('note_sample')}`",
+        f"- Lingering `simplemd-blood` processes at end: `{lingering_children}`",
+        "",
+        "## Size comparison (budget <= 150 KB download growth)",
+        "",
+        "- Prior Obj-C `BloodPreview` + `BloodThumbnail` (run-2 baseline): installed +290,532 B (+283.7 KiB), zip +81,241 B (+79.3 KiB), ULMO `.dmg` +57,104 B (+55.8 KiB)",
+    ]
+    if isinstance(thin_delta, dict) and "delta" in thin_delta:
+        td = thin_delta["delta"]
+        lines.append(
+            f"- Thin `SpawnProbe.appex` (`posix_spawn`, binary {thin_delta.get('bin_bytes', 0):,} B): "
+            f"installed {td['installed_bytes']:+,} B ({td['installed_bytes']/1024:+.1f} KiB), "
+            f"zip {td['zip_bytes']:+,} B ({td['zip_bytes']/1024:+.1f} KiB), "
+            f"ULMO `.dmg` {td['dmg_bytes']:+,} B ({td['dmg_bytes']/1024:+.1f} KiB)"
+        )
+    dmg = fallback.get("dmg_delta")
+    if isinstance(dmg, dict) and "delta" in dmg:
+        d = dmg["delta"]
+        fb_bin_sz = fallback.get("appex_with_markdown_opt_z", {}).get("installed_bytes", 0)
+        lines.append(
+            f"- Fallback `FallbackProbe.appex` (`pkg/markdown` linked, binary {fb_bin_sz:,} B): "
+            f"installed {d['installed_bytes']:+,} B ({d['installed_bytes']/1024:+.1f} KiB), "
+            f"zip {d['zip_bytes']:+,} B ({d['zip_bytes']/1024:+.1f} KiB), "
+            f"ULMO `.dmg` {d['dmg_bytes']:+,} B ({d['dmg_bytes']/1024:+.1f} KiB)"
+        )
+    for key in ("appex_with_markdown_opt_z", "staticlib_opt_z", "exe_opt_z", "exe_release"):
+        item = fallback.get(key)
+        if not isinstance(item, dict):
+            continue
+        if "error" in item:
+            lines.append(f"- `{key}`: ERROR `{item['error']}`: `{item.get('stderr', '')[:200]}`")
+        else:
+            inst = item.get("installed_bytes", 0)
+            zp = item.get("zip_bytes", 0)
+            lines.append(f"- `{key}`: installed {inst:,} B ({inst/1024:.1f} KiB), zip {zp:,} B ({zp/1024:.1f} KiB)")
 
-    if coexist:
+    if refusal_log.strip():
         lines += [
             "",
-            "## Coexistence with SimpleMD 0.5.0",
+            "## System log (refusal / sandbox messages)",
             "",
-            f"- Both enabled, 3 trials picked: `{coexist['default_picked_3_trials']}` (stable={coexist['stable']})",
-            f"- After `pluginkit -e use -i {OURS_ID}` + `ignore` 0.5.0: `{coexist['after_pluginkit_switch_to_ours']}`",
+            "```text",
+            refusal_log.strip()[:6000],
+            "```",
         ]
-
     lines.append("")
     return "\n".join(lines)
 
@@ -555,29 +714,56 @@ def render_markdown(
 def write_checkpoint(
     out_dir: Path,
     mac_id: str,
-    with_old: bool,
     env_info: Dict[str, Any],
-    sizes: Dict[str, Any],
-    coexist: Optional[Dict[str, Any]],
-    keys: List[str],
-    presses: List[Dict[str, Any]],
-    thumbs: Optional[Dict[str, Any]],
-    completed_rounds: int,
-    total_rounds: int,
+    verdict: str,
+    selftest: List[Dict[str, Any]],
+    control: Dict[str, Any],
+    sandbox_summary: Dict[str, Any],
+    probe_logs: List[Dict[str, Any]],
+    finder_presses: List[Dict[str, Any]],
+    fallback: Dict[str, Any],
+    thin_delta: Dict[str, Any],
+    refusal_log: str,
+    lingering_children: List[int],
+    status_note: str,
 ) -> None:
-    summary = summarize(presses, keys)
+    timing_summary = summarize_probe(probe_logs, finder_presses)
     (out_dir / "raw.json").write_text(
-        json.dumps({"mac": mac_id, "with_old": with_old, "env": env_info, "sizes": sizes,
-                    "coexist": coexist, "thumbs": thumbs, "presses": presses}, indent=2),
+        json.dumps({
+            "mac": mac_id,
+            "verdict": verdict,
+            "env": env_info,
+            "selftest": selftest,
+            "control": control,
+            "sandbox_summary": sandbox_summary,
+            "fallback": fallback,
+            "thin_delta": thin_delta,
+            "lingering_children": lingering_children,
+            "probe_logs": probe_logs,
+            "finder_presses": finder_presses,
+        }, indent=2),
         encoding="utf-8",
     )
     (out_dir / "summary.json").write_text(
-        json.dumps({"mac": mac_id, "with_old": with_old, "env": env_info, "sizes": sizes,
-                    "coexist": coexist, "thumbs": thumbs, "summary": summary,
-                    "completed_rounds": completed_rounds, "total_rounds": total_rounds}, indent=2),
+        json.dumps({
+            "mac": mac_id,
+            "verdict": verdict,
+            "env": env_info,
+            "selftest": selftest,
+            "control": control,
+            "sandbox_summary": sandbox_summary,
+            "timing_summary": timing_summary,
+            "fallback": fallback,
+            "thin_delta": thin_delta,
+            "lingering_children": lingering_children,
+            "status_note": status_note,
+        }, indent=2),
         encoding="utf-8",
     )
-    md = render_markdown(mac_id, with_old, env_info, sizes, coexist, keys, summary, thumbs, completed_rounds, total_rounds)
+    md = render_markdown(
+        mac_id, env_info, verdict, selftest, control, sandbox_summary,
+        timing_summary, fallback, thin_delta, refusal_log, lingering_children, status_note,
+    )
     (out_dir / "summary.md").write_text(md, encoding="utf-8")
 
 
@@ -586,8 +772,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--mac", default="1")
-    parser.add_argument("--rounds", type=int, default=10)
-    parser.add_argument("--with-old", action="store_true")
+    parser.add_argument("--purged-cold", type=int, default=12)
+    parser.add_argument("--cold", type=int, default=10)
+    parser.add_argument("--warm", type=int, default=20)
     args = parser.parse_args()
 
     out_dir = args.out.resolve()
@@ -595,148 +782,345 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     pics_dir.mkdir(parents=True, exist_ok=True)
 
-    temp_dir = Path(os.environ.get("RUNNER_TEMP", "/tmp")).resolve() / "preview-bench"
+    temp_dir = Path(os.environ.get("RUNNER_TEMP", "/tmp")).resolve() / "preview-spawn-proof"
     temp_dir.mkdir(parents=True, exist_ok=True)
-    downloads_dir = Path(os.environ.get("DOWNLOADS", "downloads")).resolve()
     src_dir = Path(__file__).resolve().parent
     blood_dir = src_dir.parents[1]
 
-    ql_press, ql_thumb = compile_helpers(src_dir, temp_dir)
+    run_start_str = (datetime.now() - timedelta(seconds=2)).strftime("%Y-%m-%d %H:%M:%S")
+
+    ql_press = compile_ql_press(src_dir, temp_dir)
     env_info = json.loads(run(ql_press, "--check", timeout=30).stdout.strip())
     env_info["macos_version"] = run("sw_vers", "-productVersion", timeout=15).stdout.strip()
+    purge_ok, purge_ms = purge_disk_cache()
+    env_info["purge_ok"] = purge_ok
+    env_info["purge_ms"] = purge_ms
     print("Environment:", json.dumps(env_info), flush=True)
 
-    sizes = build_and_measure_app(blood_dir, temp_dir)
-    if args.with_old:
-        print("Installing SimpleMD 0.5.0 beside SimpleMD Blood...", flush=True)
-        install_old_app(downloads_dir, temp_dir)
-
-    run("qlmanage", "-r", check=False, timeout=30)
-    run("qlmanage", "-r", "cache", check=False, timeout=30)
-    time.sleep(2.0)
-
-    notes_dir = Path.home() / "PreviewBenchNotes"
-    notes = create_notes(notes_dir, blood_dir)
-    prepare_finder(notes_dir)
-
-    # One uncounted warmup press on .txt.
-    select_in_finder(notes_dir, notes["txt-small"]["a"])
-    warm = run(ql_press, "--press", "--variant", "warmup-txt", "--press-num", "0",
-               "--capture-ms", "2000", check=False, timeout=60)
-    print("Warmup:", warm.stdout.strip(), flush=True)
-
-    coexist = None
-    if args.with_old:
-        print("Probing 0.5.0 + BloodPreview coexistence...", flush=True)
-        coexist = probe_coexistence(ql_press, notes_dir, notes["md-small"]["a"])
-        print("Coexistence:", json.dumps({k: v for k, v in coexist.items() if k != "both_enabled_listing"}), flush=True)
-        select_md_provider("ours")
+    fallback, thin_delta = build_and_install_probe_app(blood_dir, src_dir, temp_dir)
 
     plugins_txt = run("pluginkit", "-m", "-v", "-p", "com.apple.quicklook.preview", check=False, timeout=20).stdout
     (out_dir / "pluginkit.txt").write_text(plugins_txt, encoding="utf-8")
 
-    # Capture Light & Dark Finder preview pictures next to app Read view.
-    print("Capturing Light & Dark comparison screenshots...", flush=True)
-    capture_comparison_pictures(ql_press, notes_dir, notes["showcase"]["a"], pics_dir)
+    # Outside secret file + loopback listener for sandbox verification.
+    outside_dir = Path.home() / "PreviewProbeOutside"
+    outside_dir.mkdir(parents=True, exist_ok=True)
+    outside_file = outside_dir / "secret.txt"
+    outside_file.write_text("outside-secret-payload\n", encoding="utf-8")
+    os.chmod(outside_file, 0o644)
 
-    # Time BloodThumbnail.appex.
-    print("Timing BloodThumbnail.appex...", flush=True)
-    thumbs = benchmark_thumbnails(ql_thumb, notes, pics_dir)
-    print("Thumbnails:", json.dumps(thumbs), flush=True)
+    loopback = LoopbackCounter()
+    exe_path = "/Applications/SimpleMD.app/Contents/MacOS/simplemd-blood"
 
-    # Define timed cases.
-    ours_and_txt = [
-        ("txt-small", "txt-small", None, 1800),
-        ("ours-small", "md-small", "BloodPreview", 1800),
-        ("ours-agents", "md-agents", "BloodPreview", 1800),
-        ("ours-big5mb", "md-big5mb", "BloodPreview", 1800),
+    # Create probe notes directory with distinct top-line headings on every file.
+    notes_dir = Path.home() / "PreviewProbeNotes"
+    if notes_dir.exists():
+        shutil.rmtree(notes_dir)
+    notes_dir.mkdir(parents=True)
+
+    selftest_specs = [
+        ("selftest-01.txt", "HARBOR", "BEACON"),
+        ("selftest-02.txt", "MAPLE", "RIDGE"),
+        ("selftest-03.txt", "CEDAR", "COVE"),
     ]
-    if not args.with_old:
-        ours_and_txt += [
-            ("txt-agents", "txt-agents", None, 1800),
-            ("txt-big5mb", "txt-big5mb", None, 1800),
+    selftest_files: List[Tuple[Path, str, str]] = []
+    for i, (fname, w1, w2) in enumerate(selftest_specs, 1):
+        p = notes_dir / fname
+        p.write_text(make_probe_note(w1, w2, i), encoding="utf-8")
+        selftest_files.append((p, w1, w2))
+
+    def make_series(prefix: str, ext: str, count: int, start_idx: int = 1) -> List[Tuple[Path, str, str]]:
+        out: List[Tuple[Path, str, str]] = []
+        for i in range(start_idx, start_idx + count):
+            w1, w2 = HEADING_WORDS[(i + len(prefix)) % len(HEADING_WORDS)]
+            p = notes_dir / f"{prefix}-{i:02d}.{ext}"
+            p.write_text(make_probe_note(w1, w2, i), encoding="utf-8")
+            out.append((p, w1, w2))
+        return out
+
+    first_file = make_series("first", "qlprobe", 1)[0]
+    sandbox_files: List[Tuple[Path, str, str]] = []
+    for i in range(1, 4):
+        w1, w2 = HEADING_WORDS[i % len(HEADING_WORDS)]
+        p = notes_dir / f"sandbox-{i:02d}.qlprobe"
+        hdr = f"#SANDBOX_PROBE outside={outside_file} ip=127.0.0.1 port={loopback.port}"
+        p.write_text(make_probe_note(w1, w2, i, extra_header=hdr), encoding="utf-8")
+        sandbox_files.append((p, w1, w2))
+
+    cold_purged_files = make_series("cold-purged", "qlprobe", args.purged_cold)
+    cold_files = make_series("cold", "qlprobe", args.cold)
+    warm_files = make_series("warm", "qlprobe", args.warm + 1, start_idx=0)  # 00 warmup + 01..N
+
+    early_first_file = make_series("early-first", "qlearly", 1)[0]
+    early_cold_purged_files = make_series("early-cold-purged", "qlearly", args.purged_cold)
+    early_cold_files = make_series("early-cold", "qlearly", args.cold)
+    early_warm_files = make_series("early-warm", "qlearly", args.warm + 1, start_idx=0)
+
+    fb_first_file = make_series("fb-first", "qlfb", 1)[0]
+    fb_cold_purged_files = make_series("fb-cold-purged", "qlfb", args.purged_cold)
+    fb_cold_files = make_series("fb-cold", "qlfb", args.cold)
+    fb_warm_files = make_series("fb-warm", "qlfb", args.warm + 1, start_idx=0)
+
+    # Wait until the machine is quiet before self-test & timed rounds.
+    env_info["quiet"] = wait_until_quiet(max_wait_s=90.0, target_load=5.0)
+    prepare_finder(notes_dir)
+
+    selftest_rows: List[Dict[str, Any]] = []
+    finder_presses: List[Dict[str, Any]] = []
+    probe_logs: List[Dict[str, Any]] = []
+    control: Dict[str, Any] = {}
+    sandbox_summary: Dict[str, Any] = {}
+    refusal_log = ""
+    verdict = "RUNNING"
+
+    def press_item(
+        mode: str,
+        item: Tuple[Path, str, str],
+        idx: int,
+        kill_exec: Optional[str],
+        do_purge: bool,
+        cap_ms: int,
+        save_pic: bool = False,
+        record_list: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        path, w1, w2 = item
+        if kill_exec:
+            kill_and_wait(kill_exec)
+            kill_and_wait("simplemd-blood")
+        if do_purge:
+            purge_disk_cache()
+        select_in_finder(notes_dir, path)
+        pic_path = pics_dir / f"{mode}-{idx:02d}.png"
+        cmd = [
+            ql_press, "--press",
+            "--variant", mode,
+            "--press-num", str(idx),
+            "--expect1", w1,
+            "--expect2", w2,
+            "--capture-ms", str(cap_ms),
+            "--save-last", str(pic_path),
         ]
-    old_cases = [
-        ("old-0.5.0-small", "md-small", "SimpleMDQLPreview", 4200),
-        ("old-0.5.0-agents", "md-agents", "SimpleMDQLPreview", 4500),
-        ("old-0.5.0-big5mb", "md-big5mb", "SimpleMDQLPreview", 6000),
-    ] if args.with_old else []
+        proc = run(*cmd, check=False, timeout=90)
+        line = proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else "{}"
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            row = {"outcome": "bad_json", "raw": line[:200]}
+        if row.get("outcome") == "ok" and not save_pic:
+            pic_path.unlink(missing_ok=True)
+        row.update(
+            mode=mode, idx=idx, file=path.name, bytes=path.stat().st_size,
+            expect=f"{w1} {w2}", purged=do_purge, load_avg=round(os.getloadavg()[0], 2),
+        )
+        target = record_list if record_list is not None else finder_presses
+        target.append(row)
+        w = row.get("word_ms")
+        p = row.get("panel_ms")
+        print(
+            f"  {mode:18s} #{idx:02d} ({w1} {w2}): {row.get('outcome'):8s} "
+            f"word={f'{w:.1f}ms' if isinstance(w, (int, float)) else '-':>8s} "
+            f"panel={f'{p:.1f}ms' if isinstance(p, (int, float)) else '-':>7s} "
+            f"load={row['load_avg']:.1f}",
+            flush=True,
+        )
+        time.sleep(0.15)
+        return row
 
-    all_keys = [c[0] for c in ours_and_txt] + [c[0] for c in old_cases]
-    presses: List[Dict[str, Any]] = []
-    rng = random.Random(int(args.mac) * 100 + 7 if args.mac.isdigit() else 107)
-    fail_pics: Dict[str, int] = {}
+    try:
+        # 0. Self-test ql_press on 3 plain .txt files BEFORE any counted rounds.
+        print("\n[Self-test] Proving ql_press OCR on 3 plain .txt files...", flush=True)
+        for i, item in enumerate(selftest_files, 1):
+            row = press_item("selftest_txt", item, i, None, False, 2000, save_pic=True, record_list=selftest_rows)
+            if row.get("outcome") != "ok":
+                verdict = "SELFTEST_FAILED"
+                write_checkpoint(
+                    out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                    probe_logs, finder_presses, fallback, thin_delta, "", pgrep_exact("simplemd-blood"),
+                    f".txt self-test failed on press {i}/3: {row.get('outcome')}",
+                )
+                print("\n" + (out_dir / "summary.md").read_text(encoding="utf-8"), flush=True)
+                raise SystemExit(f"ql_press .txt self-test failed on press {i}/3 (picture saved in {pics_dir})")
+        print("  Self-test PASSED (3/3 plain .txt recognized).", flush=True)
 
-    write_checkpoint(out_dir, args.mac, args.with_old, env_info, sizes, coexist, all_keys, presses, thumbs, 0, args.rounds)
+        # 1. VERY FIRST START of newly signed SpawnProbe + simplemd-blood (post sudo purge!).
+        print("\n[Phase 1] Very first start of newly signed SpawnProbe + simplemd-blood (post purge)...", flush=True)
+        press_item("first", first_file, 1, "SpawnProbe", True, 3500, save_pic=True)
+        time.sleep(0.4)
+        probe_logs = harvest_probe_logs(run_start_str)
+        first_logs = [r for r in probe_logs if r.get("mode") == "first"]
+        print("  Very first SpawnProbe log:", json.dumps(first_logs), flush=True)
 
-    def run_case(key: str, note_id: str, exec_name: Optional[str], cap_ms: int, r: int) -> None:
-        info = notes[note_id]
-        for press_num, target in ((1, info["a"]), (2, info["b"])):
-            select_in_finder(notes_dir, target)
-            if exec_name and press_num == 1:
-                kill_and_wait(exec_name)
-                time.sleep(0.08)
-            cmd = [
-                ql_press, "--press",
-                "--variant", key,
-                "--press-num", str(press_num),
-                "--expect1", info["expect1"],
-                "--expect2", info["expect2"],
-                "--capture-ms", str(cap_ms),
-            ]
-            save_last = None
-            if r == 1:
-                save_last = pics_dir / f"{key}-p{press_num}.png"
-            elif fail_pics.get(key, 0) < 2:
-                save_last = pics_dir / f"fail-{key}-r{r}-p{press_num}.png"
-            if save_last:
-                cmd += ["--save-last", str(save_last)]
+        # 2. Sandbox inheritance check (3 starts) + unsandboxed control right after.
+        print("\n[Phase 2] Sandbox inheritance verification (3 starts)...", flush=True)
+        sb_hits_before = loopback.connections
+        for i, item in enumerate(sandbox_files, 1):
+            press_item("sandbox", item, i, "SpawnProbe", False, 2500, save_pic=(i == 1))
+        time.sleep(0.4)
+        probe_logs = harvest_probe_logs(run_start_str)
+        sb_out = [r for r in probe_logs if r.get("mode") == "sandbox_outside"]
+        sb_note = [r for r in probe_logs if r.get("mode") == "sandbox_note"]
+        sandbox_summary = {
+            "outside_count": len(sb_out),
+            "note_count": len(sb_note),
+            "outside_sample": sb_out[0].get("reply") if sb_out else "(no log entry)",
+            "outside_spawn_rc": [r.get("spawn_rc") for r in sb_out],
+            "outside_exit_code": [r.get("exit_code") for r in sb_out],
+            "outside_term_sig": [r.get("term_sig") for r in sb_out],
+            "note_sample": sb_note[0].get("reply") if sb_note else "(no log entry)",
+            "sandbox_loopback_hits": loopback.connections - sb_hits_before,
+        }
 
-            proc = run(*cmd, check=False, timeout=90)
-            line = proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else "{}"
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                row = {"outcome": "bad_json", "raw": line[:200]}
-            if save_last and r > 1:
-                if row.get("outcome") == "ok":
-                    save_last.unlink(missing_ok=True)
-                else:
-                    fail_pics[key] = fail_pics.get(key, 0) + 1
-            row.update(round=r, key=key, press=press_num, file=target.name, bytes=info["bytes"],
-                       load_avg=round(os.getloadavg()[0], 2))
-            presses.append(row)
-            w = row.get("word_ms")
-            p = row.get("panel_ms")
-            print(
-                f"  {key:18s} r{r:02d} p{press_num}: {row.get('outcome'):8s} "
-                f"word={f'{w:.1f}ms' if isinstance(w, (int, float)) else '-':>9s} "
-                f"panel={f'{p:.1f}ms' if isinstance(p, (int, float)) else '-':>8s}",
-                flush=True,
+        # Now run the unsandboxed control (after the very first signed start has already been timed!).
+        ctrl_hits_before = loopback.connections
+        ctrl_proc = run(
+            exe_path, "--preview-probe", str(outside_file), "127.0.0.1", str(loopback.port),
+            env={}, input_text="control-bytes\n", check=False, timeout=30,
+        )
+        time.sleep(0.05)
+        control = {
+            "rc": ctrl_proc.returncode,
+            "reply": ctrl_proc.stdout.strip(),
+            "stderr": ctrl_proc.stderr.strip(),
+            "parsed": parse_probe_reply(ctrl_proc.stdout.strip()),
+            "loopback_hits": loopback.connections - ctrl_hits_before,
+        }
+        print("  Sandbox summary:", json.dumps(sandbox_summary), flush=True)
+        print("  Unsandboxed control:", json.dumps(control), flush=True)
+
+        spawn_ok = any(
+            r.get("spawn_rc") == 0 and r.get("exit_code") == 0 and str(r.get("reply", "")).startswith("OK ")
+            for r in (first_logs + sb_out)
+        )
+
+        if not spawn_ok:
+            verdict = "REFUSED"
+            print("\nposix_spawn REFUSED in sandbox! Capturing refusal logs, then timing FallbackProbe...", flush=True)
+            press_item("early_first", early_first_file, 1, "SpawnEarly", True, 2500, save_pic=True)
+            time.sleep(0.5)
+            probe_logs = harvest_probe_logs(run_start_str)
+            refusal_log = capture_refusal_logs(run_start_str)
+            (out_dir / "refusal-log.txt").write_text(refusal_log, encoding="utf-8")
+            write_checkpoint(
+                out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                probe_logs, finder_presses, fallback, thin_delta, refusal_log, pgrep_exact("simplemd-blood"),
+                "posix_spawn refused; running FallbackProbe benchmark",
             )
-            time.sleep(0.18 if press_num == 1 else 0.25)
-        if exec_name:
-            kill_and_wait(exec_name)
-
-    for r in range(1, args.rounds + 1):
-        print(f"[round {r}/{args.rounds}]", flush=True)
-        g_ours = list(ours_and_txt)
-        rng.shuffle(g_ours)
-        if not args.with_old:
-            for c in g_ours:
-                run_case(*c, r)
         else:
-            g_old = list(old_cases)
-            rng.shuffle(g_old)
-            groups = [("ours", g_ours), ("old", g_old)] if (r % 2 == 1) else [("old", g_old), ("ours", g_ours)]
-            for provider, cases in groups:
-                select_md_provider(provider)
-                for c in cases:
-                    run_case(*c, r)
-        # Flush full results after every round so a cut-off job loses nothing.
-        write_checkpoint(out_dir, args.mac, args.with_old, env_info, sizes, coexist, all_keys, presses, thumbs, r, args.rounds)
+            verdict = "ALLOWED"
+            write_checkpoint(
+                out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                probe_logs, finder_presses, fallback, thin_delta, "", pgrep_exact("simplemd-blood"),
+                "posix_spawn allowed; measuring SpawnProbe & SpawnEarly",
+            )
 
-    print("\n" + (out_dir / "summary.md").read_text(encoding="utf-8"), flush=True)
+            # 3. SpawnProbe purged cold + unpurged cold + warm.
+            print(f"\n[Phase 3] SpawnProbe purged cold ({args.purged_cold} starts)...", flush=True)
+            for i, item in enumerate(cold_purged_files, 1):
+                press_item("cold_purged", item, i, "SpawnProbe", True, 2500, save_pic=(i == 1))
+                if i % 4 == 0 or i == len(cold_purged_files):
+                    probe_logs = harvest_probe_logs(run_start_str)
+                    write_checkpoint(out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                                     probe_logs, finder_presses, fallback, thin_delta, "", pgrep_exact("simplemd-blood"),
+                                     f"cold_purged {i}/{args.purged_cold}")
+
+            print(f"\n[Phase 4] SpawnProbe unpurged cold ({args.cold} starts)...", flush=True)
+            for i, item in enumerate(cold_files, 1):
+                press_item("cold", item, i, "SpawnProbe", False, 1800, save_pic=(i == 1))
+                if i % 5 == 0 or i == len(cold_files):
+                    probe_logs = harvest_probe_logs(run_start_str)
+                    write_checkpoint(out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                                     probe_logs, finder_presses, fallback, thin_delta, "", pgrep_exact("simplemd-blood"),
+                                     f"cold {i}/{args.cold}")
+
+            print(f"\n[Phase 5] SpawnProbe warm ({args.warm} starts)...", flush=True)
+            kill_and_wait("SpawnProbe")
+            press_item("warm_setup", warm_files[0], 0, None, False, 1800)
+            for i, item in enumerate(warm_files[1:], 1):
+                press_item("warm", item, i, None, False, 1500, save_pic=(i == 1))
+                if i % 5 == 0 or i == len(warm_files) - 1:
+                    probe_logs = harvest_probe_logs(run_start_str)
+                    write_checkpoint(out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                                     probe_logs, finder_presses, fallback, thin_delta, "", pgrep_exact("simplemd-blood"),
+                                     f"warm {i}/{args.warm}")
+            kill_and_wait("SpawnProbe")
+
+            # 4. SpawnEarly: very first + purged cold + unpurged cold + warm.
+            print("\n[Phase 6] SpawnEarly very first + purged cold + cold + warm...", flush=True)
+            press_item("early_first", early_first_file, 1, "SpawnEarly", True, 3500, save_pic=True)
+            for i, item in enumerate(early_cold_purged_files, 1):
+                press_item("early_cold_purged", item, i, "SpawnEarly", True, 2500, save_pic=(i == 1))
+                if i % 4 == 0 or i == len(early_cold_purged_files):
+                    probe_logs = harvest_probe_logs(run_start_str)
+                    write_checkpoint(out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                                     probe_logs, finder_presses, fallback, thin_delta, "", pgrep_exact("simplemd-blood"),
+                                     f"early_cold_purged {i}/{args.purged_cold}")
+
+            for i, item in enumerate(early_cold_files, 1):
+                press_item("early_cold", item, i, "SpawnEarly", False, 1800, save_pic=(i == 1))
+                if i % 5 == 0 or i == len(early_cold_files):
+                    probe_logs = harvest_probe_logs(run_start_str)
+                    write_checkpoint(out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                                     probe_logs, finder_presses, fallback, thin_delta, "", pgrep_exact("simplemd-blood"),
+                                     f"early_cold {i}/{args.cold}")
+
+            kill_and_wait("SpawnEarly")
+            press_item("early_warm_setup", early_warm_files[0], 0, None, False, 1800)
+            time.sleep(0.25)
+            for i, item in enumerate(early_warm_files[1:], 1):
+                press_item("early_warm", item, i, None, False, 1500, save_pic=(i == 1))
+                time.sleep(0.15)
+                if i % 5 == 0 or i == len(early_warm_files) - 1:
+                    probe_logs = harvest_probe_logs(run_start_str)
+                    write_checkpoint(out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                                     probe_logs, finder_presses, fallback, thin_delta, "", pgrep_exact("simplemd-blood"),
+                                     f"early_warm {i}/{args.warm}")
+            kill_and_wait("SpawnEarly")
+
+        # 5. FallbackProbe (pkg/markdown linked directly into .appex): ALWAYS runs!
+        if Path("/Applications/SimpleMD.app/Contents/PlugIns/FallbackProbe.appex").exists():
+            print("\n[Phase 7] FallbackProbe (pkg/markdown linked in): very first + purged cold + cold + warm...", flush=True)
+            press_item("fb_first", fb_first_file, 1, "FallbackProbe", True, 3500, save_pic=True)
+            for i, item in enumerate(fb_cold_purged_files, 1):
+                press_item("fb_cold_purged", item, i, "FallbackProbe", True, 2500, save_pic=(i == 1))
+                if i % 4 == 0 or i == len(fb_cold_purged_files):
+                    probe_logs = harvest_probe_logs(run_start_str)
+                    write_checkpoint(out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                                     probe_logs, finder_presses, fallback, thin_delta, refusal_log, pgrep_exact("simplemd-blood"),
+                                     f"fb_cold_purged {i}/{args.purged_cold}")
+
+            for i, item in enumerate(fb_cold_files, 1):
+                press_item("fb_cold", item, i, "FallbackProbe", False, 1800, save_pic=(i == 1))
+                if i % 5 == 0 or i == len(fb_cold_files):
+                    probe_logs = harvest_probe_logs(run_start_str)
+                    write_checkpoint(out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                                     probe_logs, finder_presses, fallback, thin_delta, refusal_log, pgrep_exact("simplemd-blood"),
+                                     f"fb_cold {i}/{args.cold}")
+
+            kill_and_wait("FallbackProbe")
+            press_item("fb_warm_setup", fb_warm_files[0], 0, None, False, 1800)
+            for i, item in enumerate(fb_warm_files[1:], 1):
+                press_item("fb_warm", item, i, None, False, 1500, save_pic=(i == 1))
+                if i % 5 == 0 or i == len(fb_warm_files) - 1:
+                    probe_logs = harvest_probe_logs(run_start_str)
+                    write_checkpoint(out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+                                     probe_logs, finder_presses, fallback, thin_delta, refusal_log, pgrep_exact("simplemd-blood"),
+                                     f"fb_warm {i}/{args.warm}")
+            kill_and_wait("FallbackProbe")
+
+        time.sleep(0.4)
+        lingering = pgrep_exact("simplemd-blood")
+        probe_logs = harvest_probe_logs(run_start_str)
+        if not refusal_log:
+            (out_dir / "sandbox-log.txt").write_text(capture_refusal_logs(run_start_str), encoding="utf-8")
+
+        write_checkpoint(
+            out_dir, args.mac, env_info, verdict, selftest_rows, control, sandbox_summary,
+            probe_logs, finder_presses, fallback, thin_delta, refusal_log, lingering,
+            f"completed (purged={args.purged_cold}, cold={args.cold}, warm={args.warm})",
+        )
+        print("\n" + (out_dir / "summary.md").read_text(encoding="utf-8"), flush=True)
+    finally:
+        loopback.close()
 
 
 if __name__ == "__main__":

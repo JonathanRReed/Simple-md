@@ -16,6 +16,7 @@ typedef struct Ink Ink;
 static int offscreen;
 
 uint64_t sm_cwd(uint8_t *out, size_t cap) { return getcwd((char *)out, cap) ? strlen((char *)out) : 0; }
+uint64_t sm_preview_sandbox(const uint8_t *path, size_t n, const uint8_t *ip, size_t m, uint32_t port) { return 0; }
 #include "export.inc"
 #include "cli.inc"
 void sm_check_word(uint64_t host, uint64_t rev, const uint8_t *bytes, size_t n) {}

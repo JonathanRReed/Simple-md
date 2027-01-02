@@ -162,10 +162,13 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxFrames = 1200, MaxBytes = 96 * 1024 
 
         double sx = (double)_width / _displayW;
         double sy = (double)_height / _displayH;
-        CGRect px = CGRectMake(floor((cropPts.origin.x - 20.0) * sx),
-                               floor((cropPts.origin.y - 20.0) * sy),
-                               ceil((cropPts.size.width + 40.0) * sx),
-                               ceil((cropPts.size.height + 40.0) * sy));
+        // Crop strictly to the settled Quick Look panel bounds (inset 2pt so the
+        // Finder window behind the panel never leaks into OCR).
+        double inset = 2.0;
+        CGRect px = CGRectMake(floor((cropPts.origin.x + inset) * sx),
+                               floor((cropPts.origin.y + inset) * sy),
+                               ceil(MAX(0.0, cropPts.size.width - 2.0 * inset) * sx),
+                               ceil(MAX(0.0, cropPts.size.height - 2.0 * inset) * sy));
         px = CGRectIntersection(px, CGRectMake(0, 0, _width, _height));
         if (px.size.width < 100 || px.size.height < 100) return img;
         CGImageRef cropped = CGImageCreateWithImageInRect(img, px);
@@ -174,13 +177,17 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxFrames = 1200, MaxBytes = 96 * 1024 
     }
 }
 
-- (BOOL)saveFrame:(CapturedFrame *)frame toPath:(NSString *)path {
-    CGImageRef img = [self copyImageForFrame:frame cropPoints:CGRectZero];
+- (BOOL)saveFrame:(CapturedFrame *)frame cropPoints:(CGRect)cropPts toPath:(NSString *)path {
+    CGImageRef img = [self copyImageForFrame:frame cropPoints:cropPts];
     if (!img) return NO;
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
     CGImageRelease(img);
     NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     return [png writeToFile:path atomically:YES];
+}
+
+- (BOOL)saveFrame:(CapturedFrame *)frame toPath:(NSString *)path {
+    return [self saveFrame:frame cropPoints:CGRectZero toPath:path];
 }
 
 @end
@@ -448,12 +455,17 @@ static int runPress(NSString *variant, int pressNum, NSString *pat1, NSString *p
 
     NSNumber *panelWID = nil;
     CGRect panelBounds = CGRectZero;
+    CGRect firstPanelBounds = CGRectZero;
     double endAt = t0 + captureMs;
 
     while (nowMs() < endAt && !rec.failure) {
         @autoreleasepool {
+            NSDictionary<NSNumber *, NSDictionary *> *cur = onScreenLargeWindows();
             if (!panelWID) {
-                NSDictionary<NSNumber *, NSDictionary *> *cur = onScreenLargeWindows();
+                double bestArea = 0.0;
+                NSNumber *bestWID = nil;
+                NSDictionary *bestW = nil;
+                CGRect bestR = CGRectZero;
                 for (NSNumber *wid in cur) {
                     if (beforeWins[wid]) continue;
                     NSDictionary *w = cur[wid];
@@ -461,20 +473,79 @@ static int runPress(NSString *variant, int pressNum, NSString *pat1, NSString *p
                     if ([owner isEqualToString:@"Finder"] ||
                         [owner containsString:@"QuickLook"] ||
                         [owner containsString:@"Preview"]) {
+                        CGRect r = CGRectZero;
+                        CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r);
+                        double area = r.size.width * r.size.height;
+                        if (area > bestArea) {
+                            bestArea = area;
+                            bestWID = wid;
+                            bestW = w;
+                            bestR = r;
+                        }
+                    }
+                }
+                if (bestWID) {
+                    panelWID = bestWID;
+                    double panelMs = nowMs() - t0;
+                    panelBounds = bestR;
+                    firstPanelBounds = bestR;
+                    out[@"panel_ms"] = @(panelMs);
+                    out[@"panel_wid"] = bestWID;
+                    out[@"panel_owner"] = bestW[(id)kCGWindowOwnerName] ?: @"";
+                    out[@"panel_bounds_first"] = @[@(firstPanelBounds.origin.x), @(firstPanelBounds.origin.y),
+                                                   @(firstPanelBounds.size.width), @(firstPanelBounds.size.height)];
+                }
+            } else {
+                // Keep updating panelBounds while the Quick Look zoom animation settles,
+                // and switch if a larger new QuickLook/Finder panel window appears.
+                double curArea = panelBounds.size.width * panelBounds.size.height;
+                NSDictionary *w = cur[panelWID];
+                if (w) {
+                    CGRect r = CGRectZero;
+                    if (CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r) &&
+                        r.size.width >= 200 && r.size.height >= 150) {
+                        panelBounds = r;
+                        curArea = r.size.width * r.size.height;
+                    }
+                } else {
+                    curArea = 0.0;
+                }
+                for (NSNumber *wid in cur) {
+                    if (beforeWins[wid] || [wid isEqualToNumber:panelWID]) continue;
+                    NSDictionary *cand = cur[wid];
+                    NSString *owner = cand[(id)kCGWindowOwnerName] ?: @"";
+                    if (!([owner isEqualToString:@"Finder"] ||
+                          [owner containsString:@"QuickLook"] ||
+                          [owner containsString:@"Preview"])) continue;
+                    CGRect r = CGRectZero;
+                    if (CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)cand[(id)kCGWindowBounds], &r) &&
+                        r.size.width >= 200 && r.size.height >= 150 &&
+                        r.size.width * r.size.height > curArea * 1.15) {
                         panelWID = wid;
-                        double panelMs = nowMs() - t0;
-                        CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &panelBounds);
-                        out[@"panel_ms"] = @(panelMs);
+                        panelBounds = r;
+                        curArea = r.size.width * r.size.height;
                         out[@"panel_wid"] = wid;
                         out[@"panel_owner"] = owner;
-                        out[@"panel_bounds"] = @[@(panelBounds.origin.x), @(panelBounds.origin.y),
-                                                 @(panelBounds.size.width), @(panelBounds.size.height)];
-                        break;
                     }
                 }
             }
-            usleep(2000);
+            usleep(panelWID ? 10000 : 2000);
         }
+    }
+
+    // One final bounds read before closing, once the panel has fully settled.
+    if (panelWID) {
+        NSDictionary<NSNumber *, NSDictionary *> *settled = onScreenLargeWindows();
+        NSDictionary *w = settled[panelWID];
+        if (w) {
+            CGRect r = CGRectZero;
+            if (CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r) &&
+                r.size.width >= 200 && r.size.height >= 150) {
+                panelBounds = r;
+            }
+        }
+        out[@"panel_bounds"] = @[@(panelBounds.origin.x), @(panelBounds.origin.y),
+                                 @(panelBounds.size.width), @(panelBounds.size.height)];
     }
 
     // Stop capture and drain queue.
@@ -574,6 +645,9 @@ static int runPress(NSString *variant, int pressNum, NSString *pat1, NSString *p
     out[@"ocr_mode"] = useAccurate ? @"accurate" : @"fast";
     out[@"last_ocr_snippet"] = lastText.length > 400 ? [lastText substringToIndex:400] : (lastText ?: @"");
     if (!foundLast) {
+        if (saveLastPath.length && !CGRectIsEmpty(panelBounds)) {
+            [rec saveFrame:frames.lastObject cropPoints:panelBounds toPath:[saveLastPath stringByAppendingString:@".crop.png"]];
+        }
         out[@"outcome"] = @"no_word";
         emitJSON(out);
         return 0;

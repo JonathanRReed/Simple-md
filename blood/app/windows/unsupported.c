@@ -34,6 +34,7 @@ uint64_t smt_crossings(unsigned id, unsigned i, unsigned from, unsigned to, floa
     return 0;
 }
 uint32_t sm_login_launch(void) { return 0; }
+uint64_t sm_preview_sandbox(const uint8_t *path, size_t n, const uint8_t *ip, size_t m, uint32_t port) { return 0; }
 void sm_background(uint32_t hidden) {}
 // The CPU desk shapes via smt_shape and has no asynchronous GPU submissions.
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { return 0; }

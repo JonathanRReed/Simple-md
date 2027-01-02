@@ -45,6 +45,7 @@ pub extern service Mac {
     fn stream_done(failed:u32) = "sm_stream_done"
     fn cli_client(stream:u32,partial:u32) -> u32 = "sm_cli_client"
     fn launch() -> u32 = "sm_launch"
+    fn preview_sandbox(path: [u8], ip: [u8], port: u32) -> u64 = "sm_preview_sandbox"
     fn cwd(mut out: [u8]) -> u64 = "sm_cwd"
     fn encode_picture(path: [u8], w: f32, h: f32) -> u64 = "sm_encode_picture"
     fn png_bytes(mut out: [u8]) = "sm_png_bytes"

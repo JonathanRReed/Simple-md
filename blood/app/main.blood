@@ -31,7 +31,27 @@ priv fn render_job(args: [str]) -> Option<RenderJob> {
     if job.file.len() == 0 || job.out.len() == 0 { .None } else { .Some(job) }
 }
 
+priv fn preview_probe(args: [str]) -> u8 needs { std.sys.Stdio, Mac } fails { std.sys.IoError } {
+    let bytes = std.sys.Stdio.read_all_bytes(10485761) catch { _ => return 2 }
+    if args.len() >= 4 {
+        let port = (std.num.parse_u64(args[3]) ?? 0).to_u32()
+        let r = Mac.preview_sandbox(args[1], args[2], port)
+        let f_err = r & 0xffffffff
+        let n_err = r >> 32
+        std.sys.Stdio.write_out("OK bytes=${bytes.len()} file_err=$f_err net_err=$n_err\n")?
+    } else {
+        std.sys.Stdio.write_out("OK bytes=${bytes.len()}\n")?
+    }
+    0
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let pre = std.os.args()
+        if pre.len() > 0 && pre[0] == "--preview-probe" {
+            provide { Mac } { return preview_probe(pre)? }
+        }
+    }
     provide { std.sys.Host, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, mactext.CoreText } {
         if std.os.target_os()==2u8 {
             provide { Mac } {
