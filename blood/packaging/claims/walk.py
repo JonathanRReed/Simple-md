@@ -367,7 +367,19 @@ def old_app(rename=True):
             place.parent.mkdir(parents=True, exist_ok=True)
             place.write_text("# made by the check, must stay\n")
     if mac and rename:
-        APP.rename(OLD)
+        rename_old()
+
+
+def rename_old():
+    """In Finder, as a person does it."""
+    run("osascript", "-e", f'tell application "Finder" to set name of (POSIX file "{APP}" as alias) to "{OLD.name}"')
+    time.sleep(2)
+
+
+def unsigned():
+    """A rehearsal with the file before signing: macOS would refuse it."""
+    if run("codesign", "--verify", "--strict", "-R=notarized", APP, check=False):
+        run("xattr", "-r", "-d", "com.apple.quarantine", APP, check=False)
 
 
 def quit_old():
@@ -951,8 +963,8 @@ def dialogs():
     def back_to(close):
         return lambda: (close(), time.sleep(1), keys("cmd", "alt", "1"))
     attempt("Export as PDF, Escape", page(palette("Export as PDF")), back_to(escape))
-    attempt("Export as PDF, OK", page(palette("Export as PDF")), back_to(lambda: (enter(), time.sleep(4), win and front())))
-    attempt("Print, Escape", page(lambda: keys("cmd", "p")), back_to(lambda: (time.sleep(3), look("print"), escape())))
+    attempt("Export as PDF, OK", page(palette("Export as PDF")), back_to(lambda: (win and write(path.stem), enter(), time.sleep(4), front())))
+    attempt("Print, Escape", page(lambda: keys("cmd", "p")), back_to(lambda: (time.sleep(3), look("print"), mac and press("t Allow"), escape())))
     attempt("Find, closed with Escape after a search", lambda: (keys("cmd", "f"), time.sleep(.5), write("Line 4")), escape)
     attempt("Settings, closed", lambda: keys("cmd", "," if mac else "comma"), lambda: keys("cmd", "w") if mac else escape())
 
@@ -1079,14 +1091,28 @@ def replaced():
     finder_copy(new/"SimpleMD.app")
     look("finder-while-0.5-runs")
     note("what Finder says while 0.5 runs", None, shown=words()[:600])
-    keys("Escape")
+    press("Stop")
     time.sleep(1)
-    note("Escape changes nothing", bundle(APP) == OLD_ID)
+    note("Stop changes nothing", bundle(APP) == OLD_ID)
+    finder_copy(new/"SimpleMD.app")
+    press("Keep Both")
+    time.sleep(5)
+    look("keep-both")
+    others = [a for a in APP.parent.glob("SimpleMD*.app") if a != APP]
+    note("Keep Both puts the new app beside the old one", bundle(APP) == OLD_ID and [bundle(a) for a in others] == [NEW_ID], names=[a.name for a in others])
+    for a in others:
+        shutil.rmtree(a)
     run("pkill", "-9", "-x", "SimpleMD", check=False)
     time.sleep(2)
     kept, notes = fingerprint(*support), fingerprint(NOTES)
     before["previews"] = run("pluginkit", "-m", "-A", "-D", "-v", check=False)
     note("Finder previews of 0.5 are there", None, shown=[l for l in before["previews"].splitlines() if "simplemd" in l.lower()])
+    # Most people with 0.5 chose it for their notes.
+    note("choosing 0.5 for Markdown", None, said=run(os.environ["HAND"], "choose", APP, tour, check=False))
+    time.sleep(2)
+    if "use" in words(look("choosing-old")).lower() and default_app() != str(APP):
+        press("Use")
+        time.sleep(1)
     was = default_app()
     finder_copy(new/"SimpleMD.app")
     shown = words(look("finder-asks"))
@@ -1098,6 +1124,7 @@ def replaced():
             break
     time.sleep(3)
     look("finder-after")
+    unsigned()
     note("0.6 is in its place", bundle(APP) == NEW_ID)
     note("the notes are unchanged", fingerprint(NOTES) == notes)
     note("settings and drafts of 0.5 are still on the disk, unchanged", fingerprint(*support) == kept and len(kept) > 3, files=len(kept))
@@ -1153,9 +1180,11 @@ def replaced():
     note("0.5 has its unsaved words again", "unsavedwords" in shown or None, shown=shown[:300])
     quit_old()
     # Somebody who wants both renames 0.5 first. Then Finder has nothing to ask.
-    APP.rename(OLD)
+    was = default_app()
+    rename_old()
     finder_copy(new/"SimpleMD.app")
     time.sleep(4)
+    unsigned()
     shown = words(look("both-in-applications"))
     note("after renaming 0.5, Finder asks nothing and both are there", bundle(APP) == NEW_ID and bundle(OLD) == OLD_ID and "replace" not in shown.lower())
     run("open", "-a", OLD, tour)
@@ -1163,6 +1192,9 @@ def replaced():
     time.sleep(8)
     look("both-open")
     note("both run at the same time", alive() and bool(run("pgrep", "-x", "SimpleMD", check=False)))
+    note("notes still open in 0.5 after renaming it", default_app() == str(OLD), was=was, now=default_app())
+    shown = [l for l in run("pluginkit", "-m", "-A", "-D", "-v", check=False).splitlines() if "simplemd" in l.lower()]
+    note("Finder previews of 0.5 stay after renaming it", any(OLD.name in l for l in shown), shown=shown)
     quit_old()
     leave()
 

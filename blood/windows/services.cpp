@@ -73,7 +73,7 @@ int main() {
                             nullptr,&scratch,&created) && created==REG_CREATED_NEW_KEY);
     assert(!RegOverridePredefKey(HKEY_CURRENT_USER,scratch));
     assert(sm_login_item(0)==1 && sm_login_item(2)==2 && sm_login_item(0)==2);
-    assert(read_value(run_key,app_name)==L"\""+executable()+L"\" --new-window");
+    assert(read_value(run_key,app_key)==L"\""+executable()+L"\" --new-window");
     assert(sm_login_item(1)==1);
     sm_association(1,42);
     assert(chooser==1 && replies==1);
