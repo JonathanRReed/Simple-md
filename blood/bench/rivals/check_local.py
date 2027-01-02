@@ -1,4 +1,5 @@
 """Synthetic profiles and process doubles only. No screen, real home or downloads."""
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -9,6 +10,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+import diary
 import homes
 import lib
 import local
@@ -980,6 +982,264 @@ class Local(unittest.TestCase):
                 archive.write_text('bad')
                 with self.assertRaises(prepare.ArchiveError):
                     local.unpack(dest, dest, 'zed', info)
+
+
+class BothMemory(unittest.TestCase):
+    def open_set(self, *, compare=True):
+        apps = {
+            'ours': dict(name='SimpleMD Blood', version='0.6.0', installed_bytes=5_800_000),
+            'ours-source': dict(name='SimpleMD Blood (source)', version='0.6.0', installed_bytes=5_800_000),
+            'markedit': dict(name='MarkEdit', version='1.38.0', installed_bytes=6_500_000, download_bytes=3_500_000),
+            'obsidian': dict(name='Obsidian', version='1.16.2', installed_bytes=528_000_000, download_bytes=234_000_000),
+            'vscode': dict(name='Visual Studio Code', version='1.151.1', installed_bytes=975_000_000, download_bytes=356_000_000),
+            'vscode-source': dict(name='Visual Studio Code (source)', version='1.151.1', installed_bytes=975_000_000, download_bytes=356_000_000),
+            'zettlr': dict(name='Zettlr', version='4.11.1', installed_bytes=578_000_000, download_bytes=202_000_000),
+        }
+        if compare:
+            apps['compare'] = dict(name='SimpleMD', version='0.5.0', installed_bytes=275_000_000, source='isolated film copy')
+        return dict(part='open', apps=apps, runs=[], left_out={}, missing={'small': {}, 'five': {}},
+                    skipped={'typing': dict.fromkeys(apps, 'not part of this set'), 'scroll': dict.fromkeys(apps, 'not part of this set')},
+                    scroll=False, kept_profiles=True, rounds=10, complete_through=-1)
+
+    def row(self, *, word=300, mem=80, mem3=80, settled=True, with_3s=True):
+        out = dict(outcome='ok', window_ms=200, word_ms=word, word_step_ms=10, earliest_ms=word-10, latest_ms=word,
+                   first_gap_ms=40, onscreen_to_first_picture_ms=35, heading_count=1, load_before=4.0,
+                   memory_mb=mem, memory_ms=5500 if settled else 30400, memory_check_ms=5501 if settled else 30401,
+                   memory_readable=True, settled=settled, cpu_ms_in_10s=5)
+        if with_3s:
+            out['memory_3s_mb'] = mem3
+            out['memory_3s_ms'] = 3200
+        return out
+
+    def test_compare_not_a_rival(self):
+        # Even when 0.5.0 looks faster and lighter than Blood (which would be a loss for any rival),
+        # or slower and heavier (which would be a win), it is listed apart and never counted as a rival.
+        for fast in (True, False):
+            with self.subTest(fast=fast):
+                d = self.open_set(compare=True)
+                def measure(app, kind, mode, after):
+                    if app == 'compare':
+                        self.assertEqual(kind, 'five')
+                        return self.row(word=50 if fast else 900, mem=10 if fast else 1400, mem3=10 if fast else 880)
+                    if app in ('ours', 'ours-source'):
+                        return self.row(word=380, mem=76.9, mem3=77.1)
+                    # Zettlr has high 3s memory and lower settled memory (close enough to tie if settled is used).
+                    if app == 'zettlr' and kind == 'five':
+                        return self.row(word=1500, mem=90, mem3=700)
+                    return self.row(word=1000, mem=300, mem3=310)
+                local.collect(d, measure, lambda: None)
+                self.assertFalse(any(r['app'] == 'compare' and r['kind'] != 'five' for r in d['runs']))
+                self.assertEqual(sum(r['app'] == 'compare' and r['round'] > 0 for r in d['runs']), 20)
+                # Same Williams order rules on the 5 MB note: 8 apps, balanced positions across 10 rounds.
+                self.assertEqual(len(d['positions']['five']['compare']), 8)
+                self.assertEqual(sum(d['positions']['five']['compare']), 10)
+                self.assertLessEqual(max(d['positions']['five']['compare']) - min(d['positions']['five']['compare']), 1)
+                self.assertNotIn('compare', d['positions']['small'])
+                steps.validate(d, 'open-1', 10)
+                d['summary'] = local.summarize(d)
+                self.assertNotIn('compare', d['summary']['small'])
+                self.assertIn('compare', d['summary']['five'])
+                result = report.score([d])
+                self.assertFalse(any(v['app'] == 'compare' or 'compare' in v['against'] for v in result['verdicts']))
+                self.assertNotIn('compare', result['claims']['word_ms'])
+                self.assertNotIn('compare', result['claims']['memory_mb'])
+                # Rivals keep using the reading at rest (90 vs 76.9 is a tie, even though 3s is 700 vs 77.1).
+                zettlr = next(v for v in result['verdicts'] if v['view'] == 'ours' and v['app'] == 'zettlr'
+                              and v['kind'] == 'five' and v['metric'] == 'memory_mb')
+                self.assertEqual(zettlr['verdict'], 'tie')
+                text = report.local_table(d)
+                apart = text.index('SimpleMD 0.5.0')
+                self.assertNotIn('\tcompare\t', text[:apart])
+                self.assertNotIn('\nSimpleMD\t0.5.0\t', text[:apart])
+                self.assertIn('\nSimpleMD\t0.5.0\tfive\t', text[apart:])
+
+    def test_missing_three_second_reading(self):
+        d = self.open_set(compare=True)
+        local.collect(d, lambda a, k, m, after: self.row(
+            word=380 if a.startswith('ours') else 600,
+            mem=76.9 if a.startswith('ours') else 1416.88,
+            mem3=77.1 if a.startswith('ours') else 876.97,
+            settled=a != 'compare'), lambda: None)
+        steps.validate(d, 'open-1', 10)
+        # Drop memory_3s_mb from one counted round of SimpleMD Blood.
+        target = next(r for r in d['runs'] if r['app'] == 'ours' and r['kind'] == 'five' and r['mode'] == 'memory' and r['round'] == 4)
+        del target['memory_3s_mb']
+        with self.assertRaisesRegex(ValueError, '3 s'):
+            steps.validate(d, 'open-1', 10)
+        # Reporting must never invent a value or compute a partial 9-round median.
+        d['summary'] = local.summarize(d)
+        self.assertNotIn('memory_3s_mb', d['summary']['five']['ours'])
+        text = report.local_table(d)
+        note = text[text.index('SimpleMD 0.5.0'):]
+        self.assertIn('missing', note.lower())
+        self.assertNotIn('may use one figure', note)
+        self.assertNotIn('keeps two cases', note)
+        # Even when 0.5.0 settled in every round, a missing three-second reading is still noted.
+        d_settled = self.open_set(compare=True)
+        local.collect(d_settled, lambda a, k, m, after: self.row(
+            word=380 if a.startswith('ours') else 600,
+            mem=76.9 if a.startswith('ours') else 500,
+            mem3=77.1 if a.startswith('ours') else 490,
+            settled=True), lambda: None)
+        drop = next(r for r in d_settled['runs'] if r['app'] == 'compare' and r['mode'] == 'memory' and r['round'] == 2)
+        del drop['memory_3s_mb']
+        with self.assertRaisesRegex(ValueError, '3 s'):
+            steps.validate(d_settled, 'open-1', 10)
+        note_settled = '\n'.join(report.film_memory(d_settled))
+        self.assertIn('came to rest in every round', note_settled)
+        self.assertIn('Three-second memory reading is missing for SimpleMD 0.5.0', note_settled)
+
+    def test_never_rests_and_whole_mb_cases(self):
+        # Case 1: 0.5.0 came to rest in every round -> compare both versions at rest.
+        d = self.open_set(compare=True)
+        local.collect(d, lambda a, k, m, after: self.row(
+            word=380 if a.startswith('ours') else 600,
+            mem=76.9 if a.startswith('ours') else 500.0,
+            mem3=77.1 if a.startswith('ours') else 480.0,
+            settled=True), lambda: None)
+        note = '\n'.join(report.film_memory(d))
+        self.assertIn('came to rest in every round', note)
+        self.assertIn('at rest', note)
+        self.assertNotIn('keeps two cases', note)
+        for other in ('MarkEdit', 'Obsidian', 'Visual Studio Code', 'Zettlr'):
+            self.assertNotIn(other, note)
+
+        # Case 2: 0.5.0 never rests; Blood's 3s and at-rest readings round to the SAME whole MB (81 MB vs 81 MB).
+        d2 = self.open_set(compare=True)
+        local.collect(d2, lambda a, k, m, after: self.row(
+            word=380 if a.startswith('ours') else 600,
+            mem=76.88 if a.startswith('ours') else 1416.88,
+            mem3=77.15 if a.startswith('ours') else 876.97,
+            settled=a not in ('compare', 'zettlr')), lambda: None)
+        text2 = report.local_table(d2)
+        self.assertIn('not settled in 1,2,3,4,5,6,7,8,9,10', text2)
+        note2 = '\n'.join(report.film_memory(d2))
+        self.assertIn('did not come to rest in every round', note2)
+        self.assertIn('three seconds after the window appeared', note2)
+        self.assertIn('same whole number of MB', note2)
+        self.assertIn('81 MB', note2)
+        self.assertIn('920 MB', note2)
+        self.assertNotIn('Zettlr', note2)
+
+        # Case 3: 0.5.0 never rests (or fails to rest in even one round); Blood's two readings differ by ONE whole MB (81 MB vs 80 MB).
+        for boundary in ((77.0, 76.0), (76.8, 76.7)):
+            with self.subTest(boundary=boundary):
+                d3 = self.open_set(compare=True)
+                local.collect(d3, lambda a, k, m, after: self.row(
+                    word=380 if a.startswith('ours') else 600,
+                    mem=boundary[1] if a.startswith('ours') else 1416.88,
+                    mem3=boundary[0] if a.startswith('ours') else 876.97,
+                    settled=not (a == 'compare' and d3['complete_through'] == 6)), lambda: None)
+                note3 = '\n'.join(report.film_memory(d3))
+                self.assertIn('did not come to rest in every round', note3)
+                self.assertIn('three seconds after the window appeared', note3)
+                self.assertIn('81 MB', note3)
+                self.assertIn('80 MB', note3)
+                self.assertIn('keeps two cases', note3)
+                self.assertNotIn('same whole number of MB', note3)
+
+    def test_old_result_file(self):
+        # 1. Existing Jan 1 results without compare still report identically to results/report.txt.
+        results = Path(lib.HERE)/'results'
+        expected = (results/'report.txt').read_text()
+        open1 = json.loads((results/'open-1.json').read_text())
+        open2 = json.loads((results/'open-2.json').read_text())
+        diary_data = json.loads((results/'diary.json').read_text())
+        rebuilt = ('open-1\n' + report.local_table(open1) + '\nopen-2\n'
+                   + report.local_table(open2) + '\ndiary\n' + report.diary_table(diary_data))
+        self.assertEqual(rebuilt, expected)
+
+        # 2. An even older result file without compare and without memory_3s_mb still validates and reports with no invented value.
+        old = self.open_set(compare=False)
+        old['apps'] = {a: old['apps'][a] for a in ('ours', 'ours-source')}
+        old['apps']['macdown'] = dict(name='MacDown 3000', version='3000.0.9', installed_bytes=21_000_000)
+        old['skipped'] = {'typing': dict.fromkeys(old['apps'], 'not part of this set'), 'scroll': dict.fromkeys(old['apps'], 'not part of this set')}
+        local.collect(old, lambda a, k, m, after: self.row(
+            word=380 if a.startswith('ours') else 600,
+            mem=77 if a.startswith('ours') else 150, with_3s=False), lambda: None)
+        steps.validate(old, 'open-2', 10)
+        text = report.local_table(old)
+        self.assertNotIn('SimpleMD 0.5.0', text)
+        self.assertNotIn('three seconds after the window appeared', text)
+        self.assertNotIn('memory_3s_mb', old['summary']['five']['ours'])
+        header = next(line for line in text.splitlines() if line.startswith('App\tVersion\t')).split('\t')
+        col = header.index('Memory at 3 s MiB')
+        ours_row = next(line for line in text.splitlines() if line.startswith('SimpleMD Blood\t0.6.0\tfive\t')).split('\t')
+        self.assertEqual(ours_row[col], '-')
+
+    def test_compare_failed_round(self):
+        # A failed memory round of 0.5.0 ends only 0.5.0's memory measurement, never affects rivals,
+        # validates cleanly, and reports no complete memory result (no invented value).
+        d = self.open_set(compare=True)
+        def measure(app, kind, mode, after):
+            if app == 'compare' and mode == 'memory' and d['complete_through'] == 3:
+                return dict(outcome='no window')
+            return self.row(word=380 if app.startswith('ours') else 600,
+                            mem=77 if app.startswith('ours') else 300,
+                            mem3=77 if app.startswith('ours') else 310)
+        local.collect(d, measure, lambda: None)
+        steps.validate(d, 'open-1', 10, announce=False)
+        d['summary'] = local.summarize(d)
+        result = report.score([d])
+        self.assertFalse(any(v['app'] == 'compare' for v in result['verdicts']))
+        self.assertEqual(set(result['claims']['memory_mb']), {'markedit', 'obsidian', 'vscode', 'zettlr'})
+        text = report.local_table(d)
+        apart = text[text.index('SimpleMD 0.5.0'):]
+        self.assertIn('memory app round 4 no window', apart)
+        self.assertIn('no complete memory result', apart)
+        self.assertNotIn('came to rest in every round', apart)
+        self.assertNotIn('may use one figure', apart)
+        # Silently dropping a round of 0.5.0 without an ending must fail validation.
+        d2 = self.open_set(compare=True)
+        local.collect(d2, lambda *a: self.row(), lambda: None)
+        d2['runs'] = [r for r in d2['runs'] if not (r['app'] == 'compare' and r['mode'] == 'memory' and r['round'] == 4)]
+        with self.assertRaises(ValueError):
+            steps.validate(d2, 'open-1', 10)
+
+        # A failed opening round of 0.5.0 still keeps 0.5.0's memory result and film case.
+        d3 = self.open_set(compare=True)
+        def fail_word(app, kind, mode, after):
+            if app == 'compare' and mode == 'word' and d3['complete_through'] == 2:
+                return dict(outcome='no word')
+            return self.row(word=380 if app.startswith('ours') else 600,
+                            mem=77 if app.startswith('ours') else 500,
+                            mem3=77 if app.startswith('ours') else 490)
+        local.collect(d3, fail_word, lambda: None)
+        steps.validate(d3, 'open-1', 10, announce=False)
+        apart3 = report.local_table(d3)
+        apart3 = apart3[apart3.index('SimpleMD 0.5.0'):]
+        self.assertIn('word app round 3 no word', apart3)
+        self.assertIn('came to rest in every round', apart3)
+
+        # macOS's first-check window on the new copy works once in open-1 round 0 word, and is reported.
+        d4 = self.open_set(compare=True)
+        seen = []
+        def macos_check(app, kind, mode, after):
+            if app == 'compare' and mode == 'word' and not seen:
+                seen.append(1)
+                return dict(outcome='dialog', why='a question from macOS itself')
+            return self.row(word=380 if app.startswith('ours') else 600,
+                            mem=77 if app.startswith('ours') else 500,
+                            mem3=77 if app.startswith('ours') else 490)
+        with patch.object(local.time, 'sleep'):
+            local.collect(d4, macos_check, lambda: None)
+        steps.validate(d4, 'open-1', 10, announce=False)
+        self.assertIn('first_check', d4)
+        self.assertIn('first check', report.local_table(d4))
+
+        # Safety stop on 0.5.0 ends only 0.5.0, never affects rivals.
+        d5 = self.open_set(compare=True)
+        def safety_stop(app, kind, mode, after):
+            if app == 'compare' and d5['complete_through'] == 2:
+                return dict(outcome='dialog', why='unexpected question')
+            return self.row(word=380 if app.startswith('ours') else 600,
+                            mem=77 if app.startswith('ours') else 500,
+                            mem3=77 if app.startswith('ours') else 490)
+        local.collect(d5, safety_stop, lambda: None)
+        steps.validate(d5, 'open-1', 10, announce=False)
+        apart5 = report.local_table(d5)
+        self.assertIn('no complete memory result', apart5[apart5.index('SimpleMD 0.5.0'):])
+        self.assertEqual(set(report.score([d5])['claims']['memory_mb']), {'markedit', 'obsidian', 'vscode', 'zettlr'})
 
 
 if __name__ == '__main__':

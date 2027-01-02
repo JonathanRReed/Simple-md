@@ -1,7 +1,7 @@
 """Combine the two runners' observations without pooling their samples."""
 from collections import Counter
 import json
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 import sys
 
@@ -284,7 +284,7 @@ def score(machines):
         tests.extend(('five',k) for k in TYPING[:2])
     for view in ('ours','ours-source'):
         for app in machines[0]['apps']:
-            if app in ('ours','ours-source','zed') or all(
+            if app in ('ours','ours-source','zed','compare') or all(
                     d['left_out'].get(app) in ('measured in another group','measured on the other Macs') for d in machines):
                 continue
             for kind,key in tests:
@@ -313,6 +313,8 @@ def gaps(machines):
     lines = ['Mac\tApp\tLast absent to first picture median ms\tLargest ms\tOnscreen to first picture median ms\tLargest ms']
     for n,data in enumerate(machines,1):
         for app in data['apps']:
+            if app == 'compare':
+                continue
             values = [r['first_gap_ms'] for r in data['runs'] if r['app']==app and r['mode']=='word'
                       and r['round'] and r['outcome']=='ok' and 'first_gap_ms' in r]
             if values:
@@ -356,13 +358,14 @@ def details(stats):
 def summary(data, kind, app):
     if excluded(data, kind, app):
         return {}
+    count = data.get('rounds', ROUNDS)
     rows = [r for r in data['runs'] if r['kind'] == kind and r['app'] == app]
     stats = {}
     for key, mode in METRICS.items():
         if outcomes.reason(data,kind,mode,app):
             continue
         samples = [r for r in rows if r['mode'] == mode and r['outcome'] == 'ok' and not r.get('covered')]
-        if sorted(r['round'] for r in samples) != list(range(ROUNDS+1)):
+        if sorted(r['round'] for r in samples) != list(range(count+1)):
             raise ValueError(f'Incomplete rounds for {app} {kind} {mode}')
         if key=='cpu_ms_in_10s' and any(key not in r and r.get('close_fault') for r in samples):
             continue
@@ -523,26 +526,119 @@ def diary_table(data):
     return '\n'.join([*lines, *repeated(data)]) + '\n'
 
 
+MB_PER_MIB = Decimal('1.048576')  # 1,048,576 / 1,000,000 (1 MB = 1,000,000 bytes)
+
+
+def whole_mb(stats):
+    """Median memory in whole decimal megabytes (1 MB = 1,000,000 bytes)."""
+    return int((center(stats) * MB_PER_MIB).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+
+
+def film_memory(data):
+    """Plain sentences stating which case of the January 2, 2027, 12:05 rule applies for 0.5.0 and SimpleMD Blood."""
+    if ('compare' not in data.get('apps', {}) or data.get('part') == 'scroll'
+            or data.get('left_out', {}).get('compare') == 'measured in another group'):
+        return []
+    summary_five = data.get('summary', {}).get('five', {})
+    if not summary_five and data.get('complete_through') == data.get('rounds'):
+        import local
+        prev_rounds, prev_tables = local.rounds.ROUNDS, local.tables.ROUNDS
+        try:
+            local.rounds.ROUNDS = local.tables.ROUNDS = data['rounds']
+            summary_five = local.summarize(data).get('five', {})
+        finally:
+            local.rounds.ROUNDS, local.tables.ROUNDS = prev_rounds, prev_tables
+    old = summary_five.get('compare', {})
+    new = summary_five.get('ours', {})
+    lines = []
+
+    def missing_reason(app, stats):
+        if data.get('rounds', ROUNDS) < LEAST:
+            return f'fewer than {LEAST} rounds'
+        why = (outcomes.reason(data, 'five', 'memory', app)
+               or data.get('left_out', {}).get(app)
+               or data.get('missing', {}).get('five', {}).get(app))
+        if why:
+            return why
+        if not stats.get('verified_memory') or 'memory_mb' not in stats or 'not_settled' not in stats:
+            return 'incomplete memory evidence'
+        return ''
+
+    old_missing = missing_reason('compare', old)
+    new_missing = missing_reason('ours', new)
+    if old_missing or new_missing:
+        if old_missing:
+            lines.append(f'SimpleMD 0.5.0 has no complete memory result for the 5 MB note ({old_missing}).')
+        if new_missing:
+            lines.append(f'SimpleMD Blood has no complete memory result for the 5 MB note ({new_missing}).')
+        lines.append('No film memory case applies.')
+        return lines
+
+    missing_3s = [name for name, st in (('SimpleMD 0.5.0', old), ('SimpleMD Blood', new))
+                  if 'memory_3s_mb' not in st]
+    if not old['not_settled']:
+        old_rest = whole_mb(old['memory_mb'])
+        new_rest = whole_mb(new['memory_mb'])
+        lines.append(
+            f'SimpleMD 0.5.0 came to rest in every round. Compare both versions at rest: '
+            f'SimpleMD 0.5.0 uses {old_rest} MB and SimpleMD Blood uses {new_rest} MB (1 MB = 1,000,000 bytes).'
+        )
+        if new['not_settled']:
+            rounds_str = ', '.join(map(str, new['not_settled']))
+            lines.append(f'SimpleMD Blood did not come to rest in rounds {rounds_str}.')
+        if missing_3s:
+            lines.append(f"Three-second memory reading is missing for {' and '.join(missing_3s)}.")
+        return lines
+
+    rounds_str = ', '.join(map(str, old['not_settled']))
+    if missing_3s:
+        lines.append(
+            f'SimpleMD 0.5.0 did not come to rest in every round (not settled in rounds {rounds_str}), '
+            f'so the comparison uses the reading three seconds after the window appeared. '
+            f"That reading is missing for {' and '.join(missing_3s)}, so no film comparison can be made."
+        )
+        return lines
+
+    old_3s = whole_mb(old['memory_3s_mb'])
+    new_3s = whole_mb(new['memory_3s_mb'])
+    new_rest = whole_mb(new['memory_mb'])
+    lines.append(
+        f'SimpleMD 0.5.0 did not come to rest in every round (not settled in rounds {rounds_str}). '
+        f'Compare both versions three seconds after the window appeared: '
+        f'SimpleMD 0.5.0 uses {old_3s} MB and SimpleMD Blood uses {new_3s} MB (1 MB = 1,000,000 bytes).'
+    )
+    if new_3s == new_rest:
+        lines.append(
+            f"SimpleMD Blood's two readings are the same whole number of MB "
+            f'({new_3s} MB at 3 s and {new_rest} MB at rest), so the film may use one figure for SimpleMD Blood.'
+        )
+    else:
+        lines.append(
+            f"SimpleMD Blood's two readings differ "
+            f'({new_3s} MB at 3 s and {new_rest} MB at rest), so the film keeps two cases and names them.'
+        )
+    return lines
+
+
 def local_table(data):
     import local
     if data.get('complete_through') != data['rounds']:
         raise ValueError('Incomplete local set')
-    local.rounds.ROUNDS = local.tables.ROUNDS = data['rounds']
-    data['summary'] = local.summarize(data)
-    lines = decisions(score([data])) + ['', *gaps([data])]
-    lines += ['', 'Median [minimum, maximum], excluding warm-up', '\t'.join(
-        ['App','Version','Note','Download B','Installed B','Opening ms','Memory MiB','Distance in source lines','Still share','Longest stop ms',
-         'Heading copies',*DETAIL.values(),'Memory status','Excluded'])]
-    for kind,apps in data['summary'].items():
-        if data['part']=='scroll' and kind!='five':
-            continue
-        for app,stats in apps.items():
+    prev_rounds, prev_tables = local.rounds.ROUNDS, local.tables.ROUNDS
+    try:
+        local.rounds.ROUNDS = local.tables.ROUNDS = data['rounds']
+        data['summary'] = local.summarize(data)
+        header = '\t'.join(
+            ['App','Version','Note','Download B','Installed B','Opening ms','Memory MiB','Distance in source lines','Still share','Longest stop ms',
+             'Heading copies',*DETAIL.values(),'Memory status','Excluded'])
+
+        def format_row(kind, app, stats):
             reason = excluded(data,kind,app)
             faults = [mode+' '+why for mode in ('word','memory','scroll')
                       if (why:=outcomes.reason(data,kind,mode,app))]
             reason = ', '.join(filter(None,[reason,*faults]))
             if reason == 'measured in another group':
-                continue
+                return None
             if data['part']=='scroll':
                 reason = reason or data['skipped']['scroll'].get(app,'')
             samples = [r for r in data['runs'] if r['app']==app and r['kind']==kind and
@@ -553,9 +649,29 @@ def local_table(data):
             values = ['{median:g} [{min:g}, {max:g}]'.format(**stats[key]) if key in stats else '-'
                       for key in ('word_ms','memory_mb',DISTANCE,'still_share','standstill_ms')]
             info = data['apps'][app]
-            lines.append('\t'.join([info['name'],info.get('version','-'),kind,*(str(info.get(k,'-')) for k in SIZES),*values,
-                                    ', '.join(map(str,counts)) or '-',*details(stats),reason]))
-    return '\n'.join([*lines, *repeated(data)])+'\n'
+            return '\t'.join([info['name'],info.get('version','-'),kind,*(str(info.get(k,'-')) for k in SIZES),*values,
+                              ', '.join(map(str,counts)) or '-',*details(stats),reason])
+
+        lines = decisions(score([data])) + ['', *gaps([data])]
+        lines += ['', 'Median [minimum, maximum], excluding warm-up', header]
+        for kind,apps in data['summary'].items():
+            if data['part']=='scroll' and kind!='five':
+                continue
+            for app,stats in apps.items():
+                if app == 'compare':
+                    continue
+                row = format_row(kind, app, stats)
+                if row is not None:
+                    lines.append(row)
+        if ('compare' in data['apps'] and data.get('part') != 'scroll'
+                and data.get('left_out', {}).get('compare') != 'measured in another group'):
+            compare_row = format_row('five', 'compare', data['summary'].get('five', {}).get('compare', {}))
+            if compare_row is not None:
+                lines += ['', 'SimpleMD 0.5.0 (5 MB test note, reading view, listed apart and never counted as a rival)',
+                          header, compare_row, *film_memory(data)]
+        return '\n'.join([*lines, *repeated(data)])+'\n'
+    finally:
+        local.rounds.ROUNDS, local.tables.ROUNDS = prev_rounds, prev_tables
 
 
 def save(pair, dest):
