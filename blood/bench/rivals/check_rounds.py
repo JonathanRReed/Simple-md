@@ -277,7 +277,10 @@ class Plan(unittest.TestCase):
             return report.judge(d,'ours','a','five','still_share')[0]
         self.assertEqual(judge(),'tie')
         d['summary']['five']['ours']['empty_share'] = report.spread([0])
-        self.assertEqual(judge(),'win')
+        for rounds, outcome in ((10,'win'), (7,'win'), (5,'win'), (4,'no result'), (1,'no result')):
+            d['rounds'] = rounds
+            self.assertEqual(judge(), outcome)
+        d['rounds'] = 10
         d['calibrated'] = False
         self.assertEqual(judge(),'no result')
 

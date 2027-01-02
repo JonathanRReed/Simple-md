@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -163,9 +164,12 @@ def check_control(row, draws):
     start = row['start_ms']
     painted = {serial for serial, t in draws if start <= t < start+5000}
     captured = set(row['frame_ids'])
-    painted_ticks = {int((t-start)*120/1000) for _, t in draws if start <= t < start+5000}
+    # Like the recorder: the draws in the middle of their refresh, so that a tremble is no miss.
+    turns = [(t-start)*120/1000*2*math.pi for _, t in draws if start <= t < start+5000]
+    first = math.atan2(sum(map(math.sin, turns)), sum(map(math.cos, turns)))/(2*math.pi) % 1 - .5
+    painted_ticks = {math.floor((t-start)*120/1000 - first) for _, t in draws}
     row.update(draws=draws, empty_draw_ticks=sorted(set(range(600))-painted_ticks),
-               draw_misses=600-len(painted_ticks),
+               draw_misses=len(set(range(600))-painted_ticks),
                capture_misses=len(painted-captured), missing_ids=sorted(painted-captured))
     if row['outcome'] == 'ok' and row['draw_misses'] + row['capture_misses'] >= 12:
         row['outcome'] = 'control lost at least 2% of pictures'

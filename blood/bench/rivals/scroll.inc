@@ -29,7 +29,7 @@ static double hostMS(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHo
     _previous = area;
     BOOL empty = edges < area.length / 1000;
     if (!_start || stamp < _start) { _blank = empty; return; }
-    if (stamp < _start + 5000)
+    if (stamp < _start + 5000 + 1000.0/Hz)
         [_samples addObject:@[@(stamp - _start), @(changes >= area.length / 500), @(empty)]];
 }
 - (void)save:(CMSampleBufferRef)sample {
@@ -70,9 +70,19 @@ static double hostMS(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHo
     int still = 0, longest = 0, run = 0, empty = 0;
     BOOL blank = _blank;
     NSUInteger i = 0;
+    // The start falls anywhere between two refreshes. Put the pictures in the middle of
+    // their refresh, or a tiny tremble moves one into its neighbour and leaves a false gap.
+    double x = 0, y = 0;
+    for (NSArray *sample in _samples) {
+        double turn = [sample[0] doubleValue] * Hz/1000 * 2*M_PI;
+        x += cos(turn); y += sin(turn);
+    }
+    double first = atan2(y, x) / (2*M_PI) + .5;     // 0 to 1 refresh after the start
+    if (first > .999) first = 0;
+    while (i < _samples.count && [_samples[i][0] doubleValue] < first*1000/Hz) blank = [_samples[i++][2] boolValue];
     for (int tick = 1; tick <= Ticks; tick++) {
         BOOL moved = NO;
-        while (i < _samples.count && [_samples[i][0] doubleValue] < tick*1000.0/Hz) {
+        while (i < _samples.count && [_samples[i][0] doubleValue] < (first+tick)*1000/Hz) {
             moved |= [_samples[i][1] boolValue];
             blank = [_samples[i++][2] boolValue];
         }

@@ -162,6 +162,38 @@ class Local(unittest.TestCase):
         self.assertTrue(all(r['round']==0 for r in d['runs']))
         steps.validate(d,'scroll',10,announce=False)
 
+    def test_clock(self):
+        """A clock fixed beforehand ends a set after a whole round, the same one for every app."""
+        for whole in (4,5,8):
+            with self.subTest(whole=whole), patch.object(rounds,'ROUNDS',10), patch.object(report,'ROUNDS',10):
+                apps = ['ours','ours-source','macdown']
+                d = dict(part='open',apps=apps,rounds=10,runs=[],left_out={},
+                         missing={'small':{},'five':{}},skipped={'typing':dict.fromkeys(apps,'not part of this set'),'scroll':{}},scroll=False)
+                starts = []
+                def measure(app,kind,mode,after):
+                    starts.append(app)
+                    if len(starts) > 12*(whole+1)+5:
+                        raise local.Pause('time limit')
+                    return dict(outcome='ok',word_ms=20,window_ms=10,word_step_ms=1,latest_ms=20,earliest_ms=19,
+                                memory_mb=9,cpu_ms_in_10s=1,settled=True,memory_readable=True,memory_ms=5,memory_check_ms=6)
+                with self.assertRaises(local.Pause):
+                    local.collect(d,measure,lambda:None)
+                self.assertEqual(d['complete_through'],whole)
+                if whole < 5:
+                    with self.assertRaises(SystemExit):
+                        local.close(d)
+                    continue
+                local.close(d)
+                self.assertEqual((d['rounds'],d['planned_rounds'],d['complete_through']),(whole,10,whole))
+                counts = {(a,k,m):sum(r['app']==a and r['kind']==k and r['mode']==m and r['round']>0 for r in d['runs'])
+                          for a in apps for k in ('small','five') for m in ('word','memory')}
+                self.assertEqual(set(counts.values()),{whole})
+                self.assertEqual(len(d['stopped_rounds'][0]),5)
+                steps.validate(d,'open-2',whole)
+                with self.assertRaises(ValueError):
+                    steps.validate(d,'open-2',10)
+                self.assertEqual(d['summary']['small']['macdown']['memory_mb']['median'],9)
+
     def test_tool_faults(self):
         for app in ('ours','ours-source','macdown'):
             for attempts in (1,2,3):
@@ -259,6 +291,14 @@ class Local(unittest.TestCase):
         rounds.check_control(row, draws)
         self.assertNotEqual(row['outcome'], 'ok')
 
+    def test_draws_at_the_edge(self):
+        # Draws that tremble around the edge between two refreshes are all there, wherever the start fell.
+        for part in range(8):
+            draws = [(i, 1000+(i+part/8+(i%3-1)*.07)*1000/120) for i in range(-2, 603)]
+            row = dict(start_ms=1000, outcome='ok', frame_ids=[i for i, _ in draws])
+            rounds.check_control(row, draws)
+            self.assertEqual((row['draw_misses'], row['capture_misses'], row['outcome']), (0, 0, 'ok'))
+
     def test_catchup_and_resume(self):
         draws = [(i,1000+(i+1.1 if i%20 == 0 else i+.5)*1000/120) for i in range(600)]
         row = dict(start_ms=1000, outcome='ok', frame_ids=list(range(600)))
@@ -335,15 +375,18 @@ class Local(unittest.TestCase):
         self.assertEqual((len(data['runs']), 'stopped_rounds' in data), (8, False))
 
     def test_windows_checked_elsewhere(self):
-        """Only this step can be left out, only with a reason, and the last summary names it."""
+        """Only this step and scrolling can be left out, only with a reason, and the last summary names it."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             local.save(root/'ready.json',dict(recipe='same',commit='same'))
             with self.assertRaises((ValueError,OSError)):
                 steps.mark(root,'windows')
-            for name in ('open-1','scroll','diary'):
+            for name in ('open-1','open-2','diary'):
                 with self.assertRaises((ValueError,OSError)):
                     steps.mark(root,name,omitted='checked elsewhere')
+            with self.assertRaises((ValueError,OSError)):
+                steps.mark(root,'scroll')
+            steps.mark(root,'scroll',omitted='not run, no time left')
             steps.mark(root,'windows',omitted='checked elsewhere')
             steps.verify(root)
             self.assertEqual(local.load(root/'steps/windows')['omitted'],'checked elsewhere')

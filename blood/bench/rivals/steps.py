@@ -48,8 +48,8 @@ def receipt(directory, name, count=None, *, announce=False, raw=None, omitted=No
     if (name in ('open-1','open-2','scroll','windows') and diary.hosted() and ready.get('apps') == {}
             and ready.get('diary', {}).get('rehearsal')):
         return dict(marker, omitted='hosted diary rehearsal'), None
-    # Only the window checks can be left out of a run on a person's Mac, with the reason in the receipt.
-    if name == 'windows' and omitted:
+    # Only the window checks and scrolling can be left out of a run on a person's Mac, with the reason in the receipt.
+    if name in ('windows', 'scroll') and omitted:
         return dict(marker, omitted=omitted), None
     data = None
     if name in SETS:

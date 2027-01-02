@@ -400,7 +400,8 @@ static NSArray<NSValue *> *headings(CGImageRef frame, CGRect *middle, NSArray<NS
     NSMutableArray<NSValue *> *candidates = [NSMutableArray new], *body = [NSMutableArray new];
     BOOL scorecard = [word isEqual:@"Sunflower"];
     NSRegularExpression *phrases = [NSRegularExpression regularExpressionWithPattern:
-        @"(\\bSunflower\\s+by\\s+the\\s+water\\b)|(?:\\bA\\s+)?flower\\s+grows\\b"
+        // Vision can take the "fl" of some typefaces for "tl" or "ll".
+        @"(\\bSun[ftl]lower\\s+by\\s+the\\s+water\\b)|(?:\\bA\\s+)?flower\\s+grows\\b"
         options:NSRegularExpressionCaseInsensitive error:nil];
     for (VNRecognizedTextObservation *line in request.results) {
         VNRecognizedText *reading = [line topCandidates:1].firstObject;
@@ -520,7 +521,9 @@ static SCStream *startStream(SCWindow *window, Pictures *pictures, dispatch_queu
     config.width = MIN(MaxWidth, 2 * ceil(size.width * scale / 2));
     config.height = MIN(MaxHeight, 2 * ceil(size.height * scale / 2));
     config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-    config.minimumFrameInterval = CMTimeMake(1, scrolling || pictures.warm ? 120 : 60);
+    // Asking for 1/120 s makes macOS skip every picture that comes a moment early.
+    // Zero means every refresh of the screen.
+    config.minimumFrameInterval = scrolling ? kCMTimeZero : CMTimeMake(1, pictures.warm ? 120 : 60);
     if (pictures.warm) {
         // Keep the surface unchanged across the switch. No second setup interval.
         config.width = MaxWidth;

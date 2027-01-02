@@ -400,7 +400,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     // A cursor in front of the # is read as a bullet, and some editors write the level beside it.
     for (NSString *text in @[@"\u2022 Sunflower by the water\nA flower grows near the bank.",
                              @"1 # Sunflower by the water\nA flower grows near the bank.",
-                             @"h1 # Sunflower by the water\nA flower grows near the bank."]) {
+                             @"h1 # Sunflower by the water\nA flower grows near the bank.",
+                             @"Suntlower by the water\nA flower grows near the bank."]) {
         Pictures *pictures = [Pictures new];
         CMSampleBufferRef frame = sample(text, SCFrameStatusComplete);
         [pictures save:frame];
@@ -440,6 +441,21 @@ int main(int argc, char **argv) { @autoreleasepool {
         assert(([stats[@"still_share"] doubleValue] >= .02) == (misses >= 12));
         assert(fabs([stats[@"standstill_ms"] doubleValue] - misses*1000.0/Hz) < .001);
         assert([stats[@"empty_share"] doubleValue] == ((Ticks-misses+1)/2)/(double)Ticks);
+    }
+    // Pictures that tremble around the edge between two refreshes: none is missing, then every tenth.
+    for (int every = 0; every <= 10; every += 10) for (int part = 0; part < 8; part++) {
+        ScrollPictures *scroll = [ScrollPictures new];
+        NSMutableData *ink = [NSMutableData dataWithLength:5000];
+        uint8_t *p = ink.mutableBytes;
+        for (size_t i = 0; i < ink.length; i++) p[i] = (i % 3) ? 255 : 0;
+        NSData *blank = [NSMutableData dataWithLength:5000];
+        [scroll accept:ink at:0];
+        scroll.start = 100;
+        int shown = 0;
+        for (int i = 0; i <= Ticks; i++)
+            if (!every || i % every != 5)
+                [scroll accept:shown++%2 ? ink : blank at:100 + (i + part/8.)*1000/Hz + (i%3-1)*.6];
+        assert([scroll.result[@"still"] intValue] == (every ? Ticks/every : 0));
     }
     puts("Stand-in checks passed");
 } }

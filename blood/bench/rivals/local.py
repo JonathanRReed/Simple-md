@@ -305,6 +305,14 @@ def collect(data, measure, checkpoint):
             continue
         for attempt in range(3):
             row = measure(app, kind, mode, times.get((kind, app), 0))
+            if (is_diary and app == 'compare' and number == 0 and mode == 'word' and 'first_check' not in data
+                    and row.get('why') == 'a question from macOS itself'):
+                # macOS shows a window of its own while it checks a new copy for the first time.
+                # Nobody clicks anything. One more warm-up start, and a second window ends the app.
+                data['first_check'] = row
+                checkpoint()
+                time.sleep(30)
+                row = measure(app, kind, mode, 0)
             if row['outcome'] in ('input','not quiet'):
                 raise Pause('Mac in use, locked or asleep')
             row.update(round=number, app=app, kind=kind, mode=mode)
@@ -347,6 +355,20 @@ def collect(data, measure, checkpoint):
         checkpoint()
     if is_diary and diary.all_runs(data):
         data['outcome'] = 'ok'
+
+
+def close(data):
+    """The clock ended this set. Its whole rounds count, the same number for every app."""
+    through = data['complete_through']
+    if data['part'] != 'open' or not tables.LEAST <= through < data['rounds']:
+        raise SystemExit('Not enough whole rounds to close this set')
+    data.update(planned_rounds=data['rounds'], rounds=through)
+    data['order'] = [key for key in data['order'] if key[0] <= through]
+    rounds.ROUNDS = tables.ROUNDS = through
+    def measure(*_):
+        raise SystemExit('A launch is missing')
+    collect(data, measure, lambda: None)
+    data['summary'] = summarize(data)
 
 
 def summarize(data):
@@ -679,7 +701,7 @@ def clean(directory):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('state', 'prepare', 'run', 'clean'):
+    for name in ('state', 'prepare', 'run', 'clean', 'close'):
         sub = commands.add_parser(name)
         sub.add_argument('path', type=Path, metavar='FILE' if name == 'state' else 'DIR')
         if name == 'prepare':
@@ -709,6 +731,10 @@ def main():
         prepare_local(directory, args.apart.resolve(), args.diary_standins)
     elif args.command == 'clean':
         clean(directory)
+    elif args.command == 'close':
+        data = load(directory/'local.json')
+        close(data)
+        save(directory/'local.json', data)
     else:
         rounds.ROUNDS = tables.ROUNDS = args.rounds
         run(directory, args.app.resolve(), args.minutes, args.copies.resolve(), args.only, args.previews, args.part)
