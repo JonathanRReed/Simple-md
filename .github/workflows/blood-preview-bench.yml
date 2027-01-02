@@ -1,10 +1,12 @@
 name: Measure Finder preview speed
-# Runs only on GitHub-hosted Macs. Compares .txt, SimpleMD 0.5.0, and tiny
-# Objective-C/Swift Quick Look extensions across every preview API macOS offers.
+# Runs only on GitHub-hosted Macs. Builds SimpleMD.app with BloodPreview and
+# BloodThumbnail, measures sizes before/after, checks 0.5.0 coexistence on Mac 1,
+# captures Light/Dark Finder previews beside Read view, and times previews and thumbnails.
 on:
   push:
-    branches: [blood]
+    branches: [blood, t3/preview]
     paths: [blood/packaging/preview_bench/RUN]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,34 +17,52 @@ concurrency:
 
 jobs:
   measure:
-    name: Preview benchmark (Mac ${{ matrix.mac }})
+    name: Preview proof (Mac ${{ matrix.mac }})
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        mac: [1, 2]
+        include:
+          - {mac: '1', with_old: '--with-old'}
+          - {mac: '2', with_old: ''}
     env:
       PYTHONUTF8: '1'
+      MAC_SLOT_HELD: ci
       DOWNLOADS: ${{ github.workspace }}/downloads
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Prepare Blood toolchain
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/simplemd-blood-root"
+          echo "SIMPLEMD_BLOOD_ROOT=$root" >> "$GITHUB_ENV"
+          dest="$root/toolchain/blood-0.0.30-c28f09053/bin"
+          mkdir -p "$dest" "$root/cache"
+          archive="$RUNNER_TEMP/blood.tar.gz"
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz -o "$archive"
+          echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$dest"
+          cd blood && ./bloodw pkg fetch && ./app/alone pkg fetch
       - name: Get SimpleMD 0.5.0 from its public release
+        if: matrix.with_old != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download v0.5.0 -R "$GITHUB_REPOSITORY" -p 'SimpleMD-0.5.0-mac-arm64.dmg' -D downloads
-      - name: Verify benchmark sources and safety gates
-        run: python3 -Bu blood/packaging/preview_bench/check_bench.py
-      - name: Run Finder Quick Look benchmark
-        run: python3 -Bu blood/packaging/preview_bench/run_bench.py --out results --mac "${{ matrix.mac }}" --rounds 10
+      - name: Run offline preview & benchmark checks
+        run: |
+          blood/app/proof/preview_unit
+          python3 -Bu blood/packaging/preview_bench/check_bench.py
+      - name: Run Finder preview & thumbnail proof
+        run: python3 -Bu blood/packaging/preview_bench/run_bench.py --out results --mac "${{ matrix.mac }}" --rounds 10 ${{ matrix.with_old }}
       - name: Publish summary to job summary
         if: always() && hashFiles('results/summary.md') != ''
         run: cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: preview-bench-mac-${{ matrix.mac }}
+          name: preview-proof-mac-${{ matrix.mac }}
           path: results
           retention-days: 14

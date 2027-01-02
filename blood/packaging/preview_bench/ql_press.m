@@ -43,6 +43,7 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxFrames = 1200, MaxBytes = 96 * 1024 
 @property NSMutableArray<CapturedFrame *> *frames;
 @property CapturedFrame *baseline;
 @property size_t width, height, stride, bytes;
+@property double displayW, displayH;
 @property dispatch_semaphore_t readySem;
 @property (atomic) BOOL recording;
 @property (atomic) double pressTime;
@@ -123,7 +124,6 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxFrames = 1200, MaxBytes = 96 * 1024 
             return;
         }
 
-        // Ignore frames whose hardware display time predates the keypress.
         if (stamp < self.pressTime) {
             _baseline = frame;
             return;
@@ -147,7 +147,7 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxFrames = 1200, MaxBytes = 96 * 1024 
     }
 }
 
-- (CGImageRef)copyImageForFrame:(CapturedFrame *)frame {
+- (CGImageRef)copyImageForFrame:(CapturedFrame *)frame cropPoints:(CGRect)cropPts {
     @autoreleasepool {
         NSData *gray = [frame.bytes decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
         if (!gray || gray.length != _stride * _height) return NULL;
@@ -158,12 +158,24 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxFrames = 1200, MaxBytes = 96 * 1024 
                                        kCGRenderingIntentDefault);
         CGColorSpaceRelease(space);
         CGDataProviderRelease(provider);
-        return img;
+        if (!img || CGRectIsEmpty(cropPts) || _displayW <= 0 || _displayH <= 0) return img;
+
+        double sx = (double)_width / _displayW;
+        double sy = (double)_height / _displayH;
+        CGRect px = CGRectMake(floor((cropPts.origin.x - 20.0) * sx),
+                               floor((cropPts.origin.y - 20.0) * sy),
+                               ceil((cropPts.size.width + 40.0) * sx),
+                               ceil((cropPts.size.height + 40.0) * sy));
+        px = CGRectIntersection(px, CGRectMake(0, 0, _width, _height));
+        if (px.size.width < 100 || px.size.height < 100) return img;
+        CGImageRef cropped = CGImageCreateWithImageInRect(img, px);
+        CGImageRelease(img);
+        return cropped;
     }
 }
 
 - (BOOL)saveFrame:(CapturedFrame *)frame toPath:(NSString *)path {
-    CGImageRef img = [self copyImageForFrame:frame];
+    CGImageRef img = [self copyImageForFrame:frame cropPoints:CGRectZero];
     if (!img) return NO;
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
     CGImageRelease(img);
@@ -173,9 +185,9 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxFrames = 1200, MaxBytes = 96 * 1024 
 
 @end
 
-static NSString *ocrText(CGImageRef img) {
+static NSString *ocrText(CGImageRef img, BOOL accurate) {
     VNRecognizeTextRequest *req = [VNRecognizeTextRequest new];
-    req.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    req.recognitionLevel = accurate ? VNRequestTextRecognitionLevelAccurate : VNRequestTextRecognitionLevelFast;
     req.minimumTextHeight = 0.008;
     req.recognitionLanguages = @[@"en-US"];
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:img options:@{}];
@@ -188,20 +200,18 @@ static NSString *ocrText(CGImageRef img) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
-static BOOL textHasWords(NSString *text) {
+static BOOL textMatchesExpect(NSString *text, NSString *pat1, NSString *pat2) {
     if (!text.length) return NO;
-    BOOL h = [text rangeOfString:@"Harbor\\s+Beacon"
-                         options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
-    BOOL b = [text rangeOfString:@"stone\\s+pier"
-                         options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
-    return h && b;
+    BOOL m1 = [text rangeOfString:pat1 options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+    if (!m1) return NO;
+    if (!pat2.length) return YES;
+    return [text rangeOfString:pat2 options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
 }
 
 static BOOL textHasTag(NSString *text, NSString *tag) {
     if (!tag.length) return YES;
     if (!text.length) return NO;
     NSString *esc = [NSRegularExpression escapedPatternForString:tag];
-    // Allow OCR to introduce whitespace around hyphens.
     esc = [esc stringByReplacingOccurrencesOfString:@"\\-" withString:@"\\s*-\\s*"];
     return [text rangeOfString:esc options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
 }
@@ -231,6 +241,41 @@ static NSMutableDictionary<NSNumber *, NSDictionary *> *onScreenLargeWindows(voi
         if (wid) map[wid] = w;
     }
     return map;
+}
+
+static void saveColorScreenshot(SCDisplay *display, CGRect panelRect, NSString *path) {
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+    SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+    NSScreen *screen = NSScreen.screens.firstObject;
+    double scale = screen ? screen.backingScaleFactor : 1.0;
+    cfg.width = (size_t)(display.width * scale);
+    cfg.height = (size_t)(display.height * scale);
+    cfg.showsCursor = NO;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [SCScreenshotManager captureImageWithFilter:filter configuration:cfg completionHandler:^(CGImageRef img, NSError *e) {
+        if (img) {
+            CGImageRef outImg = CGImageRetain(img);
+            if (!CGRectIsEmpty(panelRect)) {
+                CGRect px = CGRectMake(floor(panelRect.origin.x * scale),
+                                       floor(panelRect.origin.y * scale),
+                                       ceil(panelRect.size.width * scale),
+                                       ceil(panelRect.size.height * scale));
+                px = CGRectIntersection(px, CGRectMake(0, 0, CGImageGetWidth(img), CGImageGetHeight(img)));
+                if (px.size.width >= 100 && px.size.height >= 100) {
+                    CGImageRef cropped = CGImageCreateWithImageInRect(img, px);
+                    if (cropped) {
+                        CGImageRelease(outImg);
+                        outImg = cropped;
+                    }
+                }
+            }
+            NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:outImg];
+            CGImageRelease(outImg);
+            [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+        }
+        dispatch_semaphore_signal(sem);
+    }];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
 }
 
 static void emitJSON(NSDictionary *dict) {
@@ -274,8 +319,9 @@ static int runUTType(const char *path) {
     return type ? 0 : 1;
 }
 
-static int runPress(NSString *variant, int pressNum, NSString *requireTag,
-                    double captureMs, NSString *saveLastPath, NSString *saveFirstPath) {
+static int runPress(NSString *variant, int pressNum, NSString *pat1, NSString *pat2,
+                    NSString *requireTag, double captureMs,
+                    NSString *saveLastPath, NSString *saveColorPath) {
     mach_timebase_info_data_t tb = timebaseInfo();
     NSMutableDictionary *out = [@{
         @"variant": variant ?: @"unknown",
@@ -334,6 +380,8 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
     cfg.queueDepth = 8;
 
     ScreenRecorder *rec = [ScreenRecorder new];
+    rec.displayW = display.width;
+    rec.displayH = display.height;
     dispatch_queue_t q = dispatch_queue_create("ql_press.capture", DISPATCH_QUEUE_SERIAL);
     SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:cfg delegate:rec];
     NSError *addErr = nil;
@@ -362,15 +410,15 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
         return 1;
     }
 
-    // Verify note words are NOT already visible before pressing Space.
-    CGImageRef baseImg = [rec copyImageForFrame:rec.baseline];
-    NSString *baseText = baseImg ? ocrText(baseImg) : nil;
+    // Fast baseline check: note words must NOT already be visible.
+    CGImageRef baseImg = [rec copyImageForFrame:rec.baseline cropPoints:CGRectZero];
+    NSString *baseText = baseImg ? ocrText(baseImg, NO) : nil;
     if (baseImg) CGImageRelease(baseImg);
-    if (textHasWords(baseText)) {
+    if (textMatchesExpect(baseText, pat1, pat2)) {
         out[@"outcome"] = @"already_visible";
         out[@"why"] = @"note words visible before keypress";
         if (saveLastPath.length) [rec saveFrame:rec.baseline toPath:saveLastPath];
-        postKey(53); // Escape to clear any stray panel
+        postKey(53);
         dispatch_semaphore_t stopSem = dispatch_semaphore_create(0);
         [stream stopCaptureWithCompletionHandler:^(NSError *e) { dispatch_semaphore_signal(stopSem); }];
         dispatch_semaphore_wait(stopSem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
@@ -399,7 +447,7 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
     postKey(49);
 
     NSNumber *panelWID = nil;
-    double panelMs = -1;
+    CGRect panelBounds = CGRectZero;
     double endAt = t0 + captureMs;
 
     while (nowMs() < endAt && !rec.failure) {
@@ -414,13 +462,13 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
                         [owner containsString:@"QuickLook"] ||
                         [owner containsString:@"Preview"]) {
                         panelWID = wid;
-                        panelMs = nowMs() - t0;
-                        CGRect r = CGRectZero;
-                        CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r);
+                        double panelMs = nowMs() - t0;
+                        CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &panelBounds);
                         out[@"panel_ms"] = @(panelMs);
                         out[@"panel_wid"] = wid;
                         out[@"panel_owner"] = owner;
-                        out[@"panel_bounds"] = @[@(r.origin.x), @(r.origin.y), @(r.size.width), @(r.size.height)];
+                        out[@"panel_bounds"] = @[@(panelBounds.origin.x), @(panelBounds.origin.y),
+                                                 @(panelBounds.size.width), @(panelBounds.size.height)];
                         break;
                     }
                 }
@@ -429,11 +477,16 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
         }
     }
 
-    // Stop capture and drain queue before closing panel and running OCR.
+    // Stop capture and drain queue.
     dispatch_semaphore_t stopSem = dispatch_semaphore_create(0);
     [stream stopCaptureWithCompletionHandler:^(NSError *e) { dispatch_semaphore_signal(stopSem); }];
     dispatch_semaphore_wait(stopSem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
     dispatch_sync(q, ^{ rec.recording = NO; });
+
+    // Optional full-color screenshot of the open Quick Look panel before closing it.
+    if (saveColorPath.length) {
+        saveColorScreenshot(display, panelBounds, saveColorPath);
+    }
 
     // Close Quick Look with Escape (key code 53) and confirm the panel is gone.
     postKey(53);
@@ -477,7 +530,6 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
         return 0;
     }
 
-    // Count distinct frames and find first visual change relative to baseline.
     NSUInteger distinct = 0;
     NSData *prevBytes = rec.baseline ? rec.baseline.bytes : nil;
     double firstChangeMs = -1;
@@ -495,17 +547,18 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
         [rec saveFrame:frames.lastObject toPath:saveLastPath];
     }
 
-    // OCR the last frame first.
+    // Fast cropped OCR for binary search; fall back to Accurate only if Fast misses on the last frame.
     NSMutableDictionary<NSData *, NSNumber *> *cache = [NSMutableDictionary new];
+    __block BOOL useAccurate = NO;
     BOOL (^frameHasWords)(NSUInteger, NSString **) = ^BOOL(NSUInteger idx, NSString **textOut) {
         CapturedFrame *f = frames[idx];
         if (!textOut && cache[f.bytes]) return cache[f.bytes].boolValue;
-        CGImageRef img = [rec copyImageForFrame:f];
+        CGImageRef img = [rec copyImageForFrame:f cropPoints:panelBounds];
         if (!img) return NO;
-        NSString *txt = ocrText(img);
+        NSString *txt = ocrText(img, useAccurate);
         CGImageRelease(img);
         if (textOut) *textOut = txt;
-        BOOL ok = textHasWords(txt);
+        BOOL ok = textMatchesExpect(txt, pat1, pat2);
         cache[f.bytes] = @(ok);
         return ok;
     };
@@ -513,6 +566,12 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
     NSString *lastText = nil;
     NSUInteger high = frames.count - 1;
     BOOL foundLast = frameHasWords(high, &lastText);
+    if (!foundLast) {
+        [cache removeAllObjects];
+        useAccurate = YES;
+        foundLast = frameHasWords(high, &lastText);
+    }
+    out[@"ocr_mode"] = useAccurate ? @"accurate" : @"fast";
     out[@"last_ocr_snippet"] = lastText.length > 400 ? [lastText substringToIndex:400] : (lastText ?: @"");
     if (!foundLast) {
         out[@"outcome"] = @"no_word";
@@ -524,7 +583,7 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
         out[@"tag_matched"] = @(textHasTag(lastText, requireTag));
     }
 
-    // Binary search for the first frame containing the words.
+    // Binary search over distinct frames (fast: ceil(log2(distinct)) Vision calls).
     NSUInteger low = 0;
     while (low < high) {
         NSUInteger mid = low + (high - low) / 2;
@@ -537,18 +596,6 @@ static int runPress(NSString *variant, int pressNum, NSString *requireTag,
         } else {
             low = mid + 1;
         }
-    }
-
-    // Check every earlier distinct frame in case of transient repaint/flash.
-    for (NSUInteger i = 0; i < low; i++) {
-        if (frameHasWords(i, NULL)) {
-            low = i;
-            break;
-        }
-    }
-
-    if (saveFirstPath.length) {
-        [rec saveFrame:frames[low] toPath:saveFirstPath];
     }
 
     double wordStamp = frames[low].stamp;
@@ -580,23 +627,27 @@ int main(int argc, char **argv) {
         if (argc >= 2 && !strcmp(argv[1], "--press")) {
             NSString *variant = @"unknown";
             int pressNum = 1;
+            NSString *pat1 = @"Harbor\\s+Beacon";
+            NSString *pat2 = @"stone\\s+pier";
             NSString *requireTag = nil;
-            double captureMs = 2800.0;
+            double captureMs = 1800.0;
             NSString *saveLast = nil;
-            NSString *saveFirst = nil;
+            NSString *saveColor = nil;
             for (int i = 2; i < argc; i++) {
                 if (!strcmp(argv[i], "--variant") && i + 1 < argc) variant = @(argv[++i]);
                 else if (!strcmp(argv[i], "--press-num") && i + 1 < argc) pressNum = atoi(argv[++i]);
+                else if (!strcmp(argv[i], "--expect1") && i + 1 < argc) pat1 = @(argv[++i]);
+                else if (!strcmp(argv[i], "--expect2") && i + 1 < argc) pat2 = @(argv[++i]);
                 else if (!strcmp(argv[i], "--require-tag") && i + 1 < argc) requireTag = @(argv[++i]);
                 else if (!strcmp(argv[i], "--capture-ms") && i + 1 < argc) captureMs = atof(argv[++i]);
                 else if (!strcmp(argv[i], "--save-last") && i + 1 < argc) saveLast = @(argv[++i]);
-                else if (!strcmp(argv[i], "--save-first") && i + 1 < argc) saveFirst = @(argv[++i]);
+                else if (!strcmp(argv[i], "--save-color") && i + 1 < argc) saveColor = @(argv[++i]);
                 else {
                     fprintf(stderr, "Unknown arg: %s\n", argv[i]);
                     return 2;
                 }
             }
-            return runPress(variant, pressNum, requireTag, captureMs, saveLast, saveFirst);
+            return runPress(variant, pressNum, pat1, pat2, requireTag, captureMs, saveLast, saveColor);
         }
         fprintf(stderr, "Usage: ql_press --check | --uttype PATH | --press ...\n");
         return 2;
