@@ -1199,14 +1199,208 @@ def replaced():
     leave()
 
 
+def picked():
+    """An MDX file through the Open dialog."""
+    path = put("Picked trip.mdx", "# Picked trip\n\n<Callout>Take the early boat.</Callout>\n")
+    start(NOTES/"Tour.md")
+    see("North Pier", 20)
+    keys("cmd", "o")
+    time.sleep(4)
+    look("open-dialog")
+    if mac:
+        keys("cmd", "shift", "g")
+        time.sleep(2)
+    write(str(path))
+    time.sleep(1.5)
+    look("open-typed")
+    keys("Return")
+    if mac:
+        time.sleep(2)
+        keys("Return")
+    note("an MDX file opens through the Open dialog", see("early boat", 20))
+    look("picked")
+    leave()
+
+
+def started(path, **more):
+    """The installed app with settings of its own in the environment."""
+    env = {k: str(v) for k, v in more.items()}
+    if mac:
+        run("open", "-n", "-a", APP, *[w for k, v in env.items() for w in ("--env", f"{k}={v}")], path)
+    else:
+        place = str(Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood/SimpleMD Blood.exe") if win else "simplemd-blood"
+        sp.Popen([place, str(path)], cwd=HOME, env={**os.environ, **env})
+
+
+def places():
+    """Where the README says the settings and the recovery copies are."""
+    config("autosave = false\n")
+    tries = [("XDG_CONFIG_HOME", HOME/"Other settings", "simplemd-blood")]
+    if win:
+        tries.append(("HOME", HOME/"Other home", ".config/simplemd-blood"))
+    for name, folder, inside in tries:
+        place = folder/inside
+        place.mkdir(parents=True)
+        (place/"config").write_text("autosave = false\n")
+        usual = fingerprint(SETTINGS)
+        path = put(f"Place {name}.md", "# Place\n\nA quiet line.\n")
+        started(path, **{name: folder})
+        see("quiet line", 20)
+        keys("cmd", "alt", "3")
+        time.sleep(1)
+        to_end()
+        write("\nUnsaved words")
+        time.sleep(1.5)
+        look(name)
+        kill()
+        kept = [str(f.relative_to(folder)) for f in place.rglob("*") if f.is_file()]
+        note(f"with {name} set, settings and recovery copies are there", any("drafts" in f for f in kept), files=kept[:12])
+        note(f"with {name} set, the usual folder stays as it was", fingerprint(SETTINGS) == usual)
+    config("")
+
+
+def terminal():
+    """The command as the README writes it, in a terminal that was opened after installing."""
+    (NOTES/"My note.md").write_text("# My note\n\nStarted from the terminal.\n")
+    bare = 'simplemd-blood "My note.md"'
+    if win:
+        line = ["powershell", "-NoProfile", "-Command", "$env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User'); "+bare]
+    elif mac:
+        said = run(APP/"Contents/MacOS/simplemd-blood", "--install-command")
+        export = [l.strip() for l in said.splitlines() if l.strip().startswith("export ")]
+        note("what the first command prints", None, said=said)
+        line = ["/usr/bin/env", "-i", f"HOME={HOME}", "TERM=xterm", "/bin/zsh", "-lc", "\n".join([*export, bare])]
+    else:
+        line = ["bash", "-lc", bare]
+    sp.Popen(line, cwd=NOTES)
+    note("the command opens the note", see("Started from the terminal", 20))
+    look("terminal")
+    leave()
+
+
+def button():
+    """Settings, the default app option."""
+    start(NOTES/"Tour.md")
+    see("North Pier", 20)
+    command("Choose Default Apps" if win else "Set Default for Markdown and MDX")
+    time.sleep(6)
+    shown = words(look("default-app"))
+    if win:
+        note("Windows opens Default apps", "default" in shown.lower(), shown=shown[:600])
+        write("SimpleMD")
+        time.sleep(3)
+        note("how SimpleMD is called there", None, shown=words(look("default-app-search"))[:600])
+        run("taskkill", "/F", "/IM", "SystemSettings.exe", check=False)
+    else:
+        for _ in range(3 if mac else 0):
+            # macOS asks once per kind of file.
+            if not (press("Use SimpleMD") or press("Change")):
+                break
+            time.sleep(2)
+            look("default-app-asked")
+        now = default_app()
+        note("SimpleMD is the default now", "SimpleMD.app" in now if mac else now.count("simplemd-blood") == 2, now=now)
+    leave()
+
+
+def mapped():
+    """A note on a mapped drive of another computer. Here the other computer is this one."""
+    if not win:
+        return
+    share = HOME/"Shared notes"
+    share.mkdir()
+    (share/"Far.md").write_text("# Far\n\nA note on the share.\n")
+    run("powershell", "-NoProfile", "-Command", f"New-SmbShare -Name walkshare -Path '{share}' -FullAccess Everyone")
+    run("net", "use", "Z:", r"\\localhost\walkshare")
+    far = Path("Z:/Far.md")
+    first_bytes = far.read_bytes()
+    for name in ("Z:\\Far.md", r"\\localhost\walkshare\Far.md"):
+        start(name)
+        time.sleep(6)
+        shown = words(look("network-drive"))
+        note("a note on a network drive doesn't open", "noteontheshare" not in squeeze(shown), path=name, shown=shown[:400])
+        kill()
+    note("the note on the drive is unchanged", far.read_bytes() == first_bytes, files=sorted(p.name for p in share.iterdir()))
+    run("net", "use", "Z:", "/delete", "/y", check=False)
+
+
+def full():
+    """No room for the recovery copy. The app has to say so, and saving the note has to work."""
+    if win:
+        return
+    room = Path(os.environ["RUNNER_TEMP"])/"small-disk"
+    room.mkdir()
+    if mac:
+        image = Path(os.environ["RUNNER_TEMP"])/"small.dmg"
+        run("hdiutil", "create", "-size", "6m", "-fs", "HFS+", "-volname", "small", image)
+        run("hdiutil", "attach", "-nobrowse", "-mountpoint", room, image)
+    else:
+        run("sudo", "mount", "-t", "tmpfs", "-o", f"size=2m,uid={os.getuid()},mode=700", "tmpfs", room)
+    (room/"simplemd-blood").mkdir()
+    (room/"simplemd-blood/config").write_text("autosave = false\n")
+    path = put("Full.md", "# Full\n\nA quiet line.\n")
+    started(path, XDG_CONFIG_HOME=room)
+    see("quiet line", 20)
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    for size in (65536, 1024, 1):
+        try:
+            with open(room/f"fill{size}", "wb", buffering=0) as f:
+                while f.write(b"x"*size):
+                    pass
+        except OSError:
+            pass
+    to_end()
+    write("\nWords without a recovery copy")
+    time.sleep(3)
+    shown = words(look("full-disk"))
+    note("the app says that it can't keep a recovery copy", "recoverycopy" in squeeze(shown), shown=shown[:600], free=shutil.disk_usage(room).free)
+    keys("cmd", "s")
+    time.sleep(2)
+    look("full-disk-saved")
+    note("saving still works", "Words without a recovery copy" in path.read_text(encoding="utf-8"))
+    kill()
+    run(*(["hdiutil", "detach", "-force", room] if mac else ["sudo", "umount", room]), check=False)
+
+
+def settings_remove():
+    """Installed apps, Uninstall: Windows runs the line the installer registered."""
+    if not win:
+        return
+    import winreg
+    kept = fingerprint(NOTES)
+    found = {}
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall") as top:
+        for i in range(winreg.QueryInfoKey(top)[0]):
+            with winreg.OpenKey(top, winreg.EnumKey(top, i)) as key:
+                try:
+                    found[winreg.QueryValueEx(key, "DisplayVersion")[0]] = [winreg.QueryValueEx(key, n)[0] for n in ("DisplayName", "UninstallString")]
+                except OSError:
+                    pass
+    note("SimpleMD 0.6.0 is in the list of installed apps", found.get("0.6.0", [""])[0] == "SimpleMD", found=found)
+    sp.Popen(found["0.6.0"][1])
+    place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
+    for i in range(6):
+        time.sleep(3)
+        look(f"uninstall-{i}")
+        if not (place/"SimpleMD Blood.exe").exists() and i:
+            break
+        keys("Return")
+    note("uninstalling removes the app", not (place/"SimpleMD Blood.exe").exists())
+    note("the notes and settings stay", fingerprint(NOTES) == kept and SETTINGS.exists())
+
+
 CASES = [("install", install), ("first", first), ("typing", typing), ("writing", writing), ("mdx", mdx), ("export", export), ("paper", paper),
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
-         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced)]
+         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced),
+         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("button", button),
+         ("settings-remove", settings_remove)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
-             dialogs="install dialogs", replace="install replaced")
+             dialogs="install dialogs", replace="install replaced",
+             rest="install picked places terminal mapped full button settings-remove")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue
