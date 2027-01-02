@@ -315,6 +315,7 @@ void sm_line(u32 text,u32 line,float x,float base,u32 decoration) {
     // marked run too, so the reader need not guess whether a gap is a space.
     const string &raw=job.actual;
     std::stable_sort(letters.begin(),letters.end(),[](auto &l,auto &r){return l.left<r.left;});
+    vector<bool> drawn(letters.size());
     size_t i=0;
     while (i<raw.size()) {
         bool space=strchr(" \t\r\n",raw[i]);
@@ -324,10 +325,17 @@ void sm_line(u32 text,u32 line,float x,float base,u32 decoration) {
         if (x1>x2) std::swap(x1,x2);
         auto first=std::lower_bound(letters.begin(),letters.end(),x1-.1f,[](auto &v,float x){return v.left<x;});
         job.write("/Span << /ActualText "+unicode(wide(raw.data()+i,end-i))+" >> BDC\n");
-        for (;first!=letters.end() && first->left<x2-.1f;++first) draw(*first,false);
+        for (;first!=letters.end() && first->left<x2-.1f;++first) {
+            draw(*first,false);
+            drawn[first-letters.begin()]=true;
+        }
         job.write("EMC\n");
         i=end;
     }
+    // A picture in the line takes room in the layout and none in the words, so the
+    // last places can lie before the last letters. Their words are already marked.
+    for (size_t j=0;j<letters.size();++j)
+        if (!drawn[j]) draw(letters[j],true);
 }
 void sm_heading(const u8 *text,size_t len,const u8 *name,size_t n,float y) {
     if (job.sheets.empty() || job.failed) return;

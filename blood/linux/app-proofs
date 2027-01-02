@@ -34,14 +34,14 @@ mode_place nav_controls nav_read night_edits night_pages note_routes outline_lev
 output_words paths picture_choices pin_paths profile_files reader_edits reader_keys review_keys
 selection_keys side_keys source_keys tab_keys tab_layout tab_panes table_keys
 vim_focus vim_reference welcome welcome_history window_state writing_bytes writing_edges writing_parity
-chart code_colors large printed run cli_export export_details github_writing github_articles image_budget
+chart code_colors large printed paper_picture run cli_export export_details github_writing github_articles image_budget
 daily_static daily_formulas formula_ink daily_mdx mdx_writing install_command import_settings scheme_open sidebar_frames
 daily_web night_clip night_desktop night_edit typed_again night_ex night_find night_fonts night_format night_launch
 night_motion panel_reveal night_navigation night_offer night_quick night_screen night_side night_source
 night_spelling night_tabs night_tracks night_vim night_vim_keys volumes split_actions split_tabs
 unsaved_close stream_draft missing_reader only_copy written_back picture_flush typed_while_naming picture_new_note ways_out compare_answers share_first change_marks watch_once unwritten_draft recovered_keep outside_cursor save_meets_change edit_while_saved git_writing
 """.split()
-names.extend(["home_grant", "save_parity", "large_passage", "split_sidebar", "read_actions", "read_style", "source_colors", "paper_picture"])
+names.extend(["home_grant", "save_parity", "large_passage", "split_sidebar", "read_actions", "read_style", "source_colors"])
 if sys.platform == "darwin":
     names.extend(["find_rounds", "profile_return", "settings_receiver", "tab_reload", "tab_rounds"])
 
