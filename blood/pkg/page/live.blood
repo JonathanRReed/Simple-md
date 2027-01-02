@@ -92,11 +92,9 @@ pub fn Page.display_place(p: Page, at: u64) -> u64 {
     at
 }
 
-priv fn live_style(t: Theme, level: u32, mono: bool) -> Style {
-    let heading = level != 0
-    let size = if mono { t.code_size } else if heading { t.size * t.heading(level).size } else { t.size }
-    Style { size, line: t.line, weight: if heading { 600 } else { 400 }, ink: solid(t.ink, 255), bits: 0,
-        face: if mono { 2 } else if t.github { 1 } else { t.reading_face }, code_face:t.code_face, tabular: false, track: if !t.github && heading && level <= 4 { -0.015 * size } else { 0.0 } }
+priv fn live_mono(t:Theme) -> Style {
+    Style { size:t.code_size,line:t.line,weight:400,ink:solid(t.ink,255),bits:0,
+        face:2,code_face:t.code_face,tabular:false,track:0.0 }
 }
 
 priv fn shaped(mut l: Live, t: Theme, style: Style, width: f32, anchored:bool=false) needs { Shaper } {
@@ -137,7 +135,6 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
     let kind = p.index.at(b.i).entry.kind.to_u32()
     let t: view Theme = p.theme
     let focus = construct(tree, line, at)
-    let level = 0u32
     let mono = false
     let alone = false
     let prefix = false
@@ -156,13 +153,12 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
             copy_shown(mut l.shown,src,b0,end)
             l.shown.add(c.bytes(pair.close,pair.after),pair.close,pair.after-pair.close,tag)
             copy_shown(mut l.shown,src,end,r.to)
-            shaped(mut l,t,live_style(t,0,false),p.width,true)
+            shaped(mut l,t,text_style(t,t.size,b.around.me),p.width,true)
             return l
         }
     }
     if focus is .None {
         if kind == markdown.HEADING {
-            tree.tokens(line.from, line.to) { token => if token.kind == markdown.HEADING { level = token.value & 7 } }
             prefix = true
         } else if kind == markdown.TABLE || kind == markdown.HTML {
             table = true
@@ -206,7 +202,7 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
         }
         l.shown.add(c.bytes(line.from, line.to), line.from, line.to - line.from, Look { to: 0, bits: 0 })
         if last_base > first_base && !l.shown.text.is_empty() {
-            let style = live_style(t,0,true)
+            let style = live_mono(t)
             style.size = t.code_size * 0.86
             let runs = runs_of(l.shown,0,l.shown.here(),style,t,[])
             let lines: Vec<Line> = []
@@ -244,7 +240,7 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
         l.shown.add(c.bytes(line.from, first), line.from, first - line.from, Look { to: 0, bits: MUTED })
         let original = l.caret
         l.prefix = true
-        let pstyle = live_style(t, 0, true)
+        let pstyle = live_mono(t)
         if kind == markdown.HEADING { pstyle.size = std.num.min(t.code_size * 1.15, r.height * 0.42) }
         shaped(mut l, t, pstyle, p.width)
         l.caret = original
@@ -284,7 +280,10 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
                 ink:if link { t.link } else { look.ink },role:if link { 8 } else { look.role } })
         if !accessory { copy_shown(mut l.shown, src, end, r.to) }
     }
-    let style = live_style(t, level, mono)
+    // The replacement line keeps its block's style, including the quote
+    // face and the heading's size, weight and tracking.
+    let style=if mono { live_mono(t) } else { text_style(t,t.size,b.around.me) }
+    if !mono && kind==markdown.HEADING { style=heading_style(style,t,b.around.me.leaf.value & 7) }
     if b.place >= p.len && !p.moved.is_empty() {
         style.size *= 0.9
         style.ink = solid(t.muted,255)
@@ -388,7 +387,7 @@ pub fn Page.focus(p: Page, tree: markdown.Tree, c: text.Content, at: u64) -> Liv
             let line = c.line_span(c.point_at(at).line)
             if line.to > line.from {
                 blank.shown.add(c.bytes(line.from,line.to),line.from,line.to-line.from,Look { to: 0, bits: 0 })
-                shaped(mut blank,p.theme,live_style(p.theme,0,true),p.width)
+                shaped(mut blank,p.theme,live_mono(p.theme),p.width)
             }
             return blank
         }
