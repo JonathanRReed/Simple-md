@@ -369,3 +369,186 @@ test "Live selects across wrapped link rows and returns to the same scrolled lin
         assert p.reading()==anchor
     }
 }
+
+test "Live shows literal spaces and tabs across blocks without changing Read or other blocks" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let cases=[
+            ("# Title", "# Title     ", "Title"),
+            ("Notes for agents.", "Notes for agents.     ", "Notes for agents."),
+            ("- Keep it short.", "- Keep it short.     ", "Keep it short."),
+            ("- [ ] Finish task.", "- [ ] Finish task.     ", "Finish task."),
+            ("> A quote.", "> A quote.     ", "A quote."),
+            ("Hello world", "Hello     world", "Hello world"),
+            ("Hello\tworld", "Hello\t\tworld", "Hello world"),
+            ("Notes\u{00A0}", "Notes\u{00A0}\u{00A0}\u{00A0}", "Notes\u{00A0}"),
+            ("Last line", "Last line     ", "Last line")
+        ]
+        for (before, after, read_plain) in cases {
+            let raw_before="$before\n\nSecond paragraph."
+            let raw_after="$after\n\nSecond paragraph."
+            let doc0=text.Document.open(std.bytes.of_str(raw_before),text.Options {})?
+            defer doc0.close()
+            let tree0=markdown.parse(raw_before,markdown.Options.github())
+            defer tree0.close()
+            let p0=new_page(tree0,doc0.text())
+            defer p0.forget_all()
+            while !p0.settle(tree0,doc0.text()) {}
+            if before=="Notes\u{00A0}" {
+                assert p0.blocks[0].laid.shown.plain(0,p0.blocks[0].laid.shown.here())==read_plain
+            }
+            p0.change(tree0,doc0.text(),p0.theme.for_writing(),560.0,700.0)
+            while !p0.settle(tree0,doc0.text()) {}
+            let second_y0=p0.blocks[1].laid.height
+            let pos0=if before=="Hello world" { 6u64 } else if before=="Hello\tworld" { 6u64 } else { before.len() }
+            let l0=p0.live_focus(tree0,doc0.text(),pos0)
+            defer l0.close()
+
+            let doc1=text.Document.open(std.bytes.of_str(raw_after),text.Options {})?
+            defer doc1.close()
+            let tree1=markdown.parse(raw_after,markdown.Options.github())
+            defer tree1.close()
+            let p1=new_page(tree1,doc1.text())
+            defer p1.forget_all()
+            // Read mode still drops trailing / collapses spaces.
+            while !p1.settle(tree1,doc1.text()) {}
+            if before!="Notes\u{00A0}" {
+                assert p1.blocks[0].laid.shown.plain(0,p1.blocks[0].laid.shown.here())==read_plain
+            }
+            p1.change(tree1,doc1.text(),p1.theme.for_writing(),560.0,700.0)
+            while !p1.settle(tree1,doc1.text()) {}
+            assert p1.blocks[1].laid.height==second_y0
+            let pos1=if after=="Hello     world" { 10u64 } else if after=="Hello\t\tworld" { 7u64 } else { after.len() }
+            let l1=p1.live_focus(tree1,doc1.text(),pos1)
+            defer l1.close()
+            assert l0.found && l1.found
+            assert l1.caret > l0.caret
+            // Click, selection, and VoiceOver stops agree with shown spaces.
+            assert l1.hit(l1.caret, l1.y + l1.height * 0.5) == .Some(pos1)
+            let (stops, xs) = p1.live_row_stops(l1, doc1.text(), 0.0)
+            assert stops.len() >= 2 && xs[xs.len() - 1] >= l1.caret - 0.5
+            p1.picked = .Some((pos0, pos1))
+            let pic = Picture.new()
+            p1.paint_live(l1, false, mut pic)
+            let has_sel = false
+            for q in pic.quads { if q.fill == solid(p1.theme.select, OPAQUE) { has_sel = true } }
+            assert has_sel
+        }
+    }
+    std.sync.Shared.with_mutex(state) { mut s => assert s.live==0 }
+}
+
+test "Live spaces before source break, in table cells, on empty lines and past column edge" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        // Middle of paragraph before source line break: 1 space shifts following word right, 2+ breaks cleanly.
+        let p_raw0="Alpha\nBeta"
+        let p_raw1="Alpha \nBeta"
+        let p_raw2="Alpha  \nBeta"
+        let d0=text.Document.open(std.bytes.of_str(p_raw0),text.Options {})?
+        let d1=text.Document.open(std.bytes.of_str(p_raw1),text.Options {})?
+        let d2=text.Document.open(std.bytes.of_str(p_raw2),text.Options {})?
+        defer d0.close(); defer d1.close(); defer d2.close()
+        let t0=markdown.parse(p_raw0,markdown.Options.github())
+        let t1=markdown.parse(p_raw1,markdown.Options.github())
+        let t2=markdown.parse(p_raw2,markdown.Options.github())
+        defer t0.close(); defer t1.close(); defer t2.close()
+        let p0=new_page(t0,d0.text()); let p1=new_page(t1,d1.text()); let p2=new_page(t2,d2.text())
+        defer p0.forget_all(); defer p1.forget_all(); defer p2.forget_all()
+        p0.change(t0,d0.text(),p0.theme.for_writing(),560.0,700.0)
+        p1.change(t1,d1.text(),p1.theme.for_writing(),560.0,700.0)
+        p2.change(t2,d2.text(),p2.theme.for_writing(),560.0,700.0)
+        while !p0.settle(t0,d0.text()) {}
+        while !p1.settle(t1,d1.text()) {}
+        while !p2.settle(t2,d2.text()) {}
+        let l0=p0.live_focus(t0,d0.text(),5)
+        let l1=p1.live_focus(t1,d1.text(),6)
+        let l2=p2.live_focus(t2,d2.text(),7)
+        defer l0.close(); defer l1.close(); defer l2.close()
+        assert l1.caret > l0.caret
+        assert l1.shown.plain(0,l1.shown.here()) == "Alpha  Beta"
+        assert l2.caret > l1.caret
+        assert l2.shown.plain(0,l2.shown.here()) == "Alpha  "
+
+        // Table cell (non-empty and empty).
+        let tb0="| a | b |\n| - | - |\n| one |  |"
+        let tb1="| a | b |\n| - | - |\n| one    |     |"
+        let td0=text.Document.open(std.bytes.of_str(tb0),text.Options {})?
+        let td1=text.Document.open(std.bytes.of_str(tb1),text.Options {})?
+        defer td0.close(); defer td1.close()
+        let tt0=markdown.parse(tb0,markdown.Options.github())
+        let tt1=markdown.parse(tb1,markdown.Options.github())
+        defer tt0.close(); defer tt1.close()
+        let tp0=new_page(tt0,td0.text()); let tp1=new_page(tt1,td1.text())
+        defer tp0.forget_all(); defer tp1.forget_all()
+        tp0.change(tt0,td0.text(),tp0.theme.for_writing(),560.0,700.0)
+        tp1.change(tt1,td1.text(),tp1.theme.for_writing(),560.0,700.0)
+        while !tp0.settle(tt0,td0.text()) {}
+        while !tp1.settle(tt1,td1.text()) {}
+        let one0=tb0.find("one")?+3
+        let one1=tb1.find("one")?+6
+        let cl0=tp0.live_focus(tt0,td0.text(),one0)
+        let cl1=tp1.live_focus(tt1,td1.text(),one1)
+        defer cl0.close(); defer cl1.close()
+        assert cl1.caret > cl0.caret && cl1.hit(cl1.caret, cl1.y + cl1.height * 0.5) == .Some(one1)
+        let ec0=tb0.len()-2
+        let ec1=tb1.len()-2
+        let el0=tp0.live_focus(tt0,td0.text(),ec0)
+        let el1=tp1.live_focus(tt1,td1.text(),ec1)
+        defer el0.close(); defer el1.close()
+        assert el1.caret > el0.caret
+
+        // Empty note & blank line between paragraphs.
+        let emp0=""
+        let emp1="     "
+        let ed0=text.Document.open(std.bytes.of_str(emp0),text.Options {})?
+        let ed1=text.Document.open(std.bytes.of_str(emp1),text.Options {})?
+        defer ed0.close(); defer ed1.close()
+        let et0=markdown.parse(emp0,markdown.Options.github())
+        let et1=markdown.parse(emp1,markdown.Options.github())
+        defer et0.close(); defer et1.close()
+        let ep0=new_page(et0,ed0.text()); let ep1=new_page(et1,ed1.text())
+        defer ep0.forget_all(); defer ep1.forget_all()
+        ep0.change(et0,ed0.text(),ep0.theme.for_writing(),560.0,700.0)
+        ep1.change(et1,ed1.text(),ep1.theme.for_writing(),560.0,700.0)
+        while !ep0.settle(et0,ed0.text()) {}
+        while !ep1.settle(et1,ed1.text()) {}
+        let bl0=ep0.live_focus(et0,ed0.text(),0)
+        let bl1=ep1.live_focus(et1,ed1.text(),5)
+        defer bl0.close(); defer bl1.close()
+        assert bl0.found && bl1.found && bl1.caret > bl0.caret
+
+        let mid="First\n\n     \n\nSecond"
+        let md=text.Document.open(std.bytes.of_str(mid),text.Options {})?
+        defer md.close()
+        let mt=markdown.parse(mid,markdown.Options.github())
+        defer mt.close()
+        let mp=new_page(mt,md.text())
+        defer mp.forget_all()
+        mp.change(mt,md.text(),mp.theme.for_writing(),560.0,700.0)
+        while !mp.settle(mt,md.text()) {}
+        let ml0=mp.live_focus(mt,md.text(),7)
+        let ml1=mp.live_focus(mt,md.text(),12)
+        defer ml0.close(); defer ml1.close()
+        assert ml0.found && ml1.found && ml1.caret > ml0.caret
+
+        // Spaces reaching column edge stay inside column and clip.
+        let long_s="Edge"
+        for _ in 0..120 { long_s.push_str(" ") }
+        let ld=text.Document.open(std.bytes.of_str(long_s),text.Options {})?
+        defer ld.close()
+        let lt=markdown.parse(long_s,markdown.Options.github())
+        defer lt.close()
+        let lp=new_page(lt,ld.text())
+        defer lp.forget_all()
+        lp.change(lt,ld.text(),lp.theme.for_writing(),320.0,500.0)
+        while !lp.settle(lt,ld.text()) {}
+        let ll=lp.live_focus(lt,ld.text(),long_s.len())
+        defer ll.close()
+        assert ll.found && ll.caret >= lp.left && ll.caret <= lp.left + lp.room.width + 0.5
+        assert ll.clip.w > 0.0
+    }
+    std.sync.Shared.with_mutex(state) { mut s => assert s.live==0 }
+}

@@ -397,8 +397,17 @@ extern "C" float smt_caret(u32 id, u32 i, u32 at) {
     if (!t || i >= t->lines.size())
         return 0;
     auto &line = t->lines[i];
-    if (at >= line.to)
-        return line.width;
+    if (at >= line.to) {
+        u32 start = t->units(layout_offset(&t->edges, line.from, 1));
+        u32 end = t->units(layout_offset(&t->edges, line.to, 0));
+        if (end <= start) return 0;
+        DWRITE_HIT_TEST_METRICS hit{};
+        float x = 0, y;
+        if (t->slices[i] < 0 && SUCCEEDED(t->layout->HitTestTextPosition(end - 1, TRUE, &x, &y, &hit)) &&
+            hit.length && std::isfinite(x))
+            return x;
+        return t->advances[end] - t->advances[start];
+    }
     DWRITE_HIT_TEST_METRICS hit{};
     float x = 0, y;
     u32 offset = t->units(layout_offset(&t->edges, std::max(line.from, at), 0));

@@ -57,7 +57,8 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             let l: view page.Live = p.editor.preview
             p.editor.source.link_rows(p.page,s.text(),l,p.editor.column)
             p.editor.geometry.clear()
-            c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret+p.left()], y: p.down() + l.y, h: l.height }]
+            let (stops, xs) = p.page.live_row_stops(l, s.text(), p.left())
+            c.rows = [ui.MacRow { stops, xs, y: p.down() + l.y, h: l.height }]
         } else {
             if p.editor.entering_source {
                 p.editor.mode_place=.Some(ModePlace { revision:p.revision,source:p.editor.source.top,reading:p.page.reading() })
