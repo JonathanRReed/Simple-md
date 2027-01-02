@@ -75,24 +75,26 @@ The [report](results/report.txt) and every start are in [results](results). By t
 
 ### The app we measured and the app you download
 
-We measured the signed Mac app from commit [`e202de0e`](https://github.com/JonathanRReed/Simple-md/commit/e202de0e5077a87e6340addb8fe02a9be837608c). The three files you download are all built from the later commit [`1c2a1f3f`](https://github.com/JonathanRReed/Simple-md/commit/1c2a1f3f269006c899a4797bab914bbadc456266). In between, three things changed in the Mac app. Command+Up and Command+Down now move the cursor, where they only scrolled before. After you close a dialog or a window you can go on typing without a click. The app also got its final name and version number, SimpleMD 0.6.0. Every Mac result for SimpleMD on this page comes from the first file, except the right column below.
+We measured the signed Mac app from commit [`e202de0e`](https://github.com/JonathanRReed/Simple-md/commit/e202de0e5077a87e6340addb8fe02a9be837608c). The Windows and Linux files you download are built from commit [`1c2a1f3f`](https://github.com/JonathanRReed/Simple-md/commit/1c2a1f3f269006c899a4797bab914bbadc456266). The Mac file comes from [`a3b24fa9`](https://github.com/JonathanRReed/Simple-md/commit/a3b24fa92030394d4e3a89d519e29a5454af72a3), which adds one repair that only concerns the Mac app. Every Mac result for SimpleMD on this page comes from the file we measured, except the right column below.
+
+Four things changed in the Mac app in between. Command+Up and Command+Down now move the cursor, where they only scrolled before. After you close a dialog or a window you can go on typing without a click. When you open a note from Finder and SimpleMD brings back several notes from last time, they all show at once, where macOS used to hold windows back for about five seconds. The app also got its final name and version number, SimpleMD 0.6.0.
 
 On January 2 we started the two files in turns, 12 times each with each note, on the same Mac. We decided beforehand that the two middle values may differ by 2 percent or by the spread of the middle half of the first file's starts, whichever is more.
 
 | Middle value | File we measured | File you download |
 | --- | ---: | ---: |
-| Opening the small note | 428 ms | 429 ms |
-| Opening the 5,000,000-byte note | 413 ms | 426 ms |
-| Memory 3 s after the window, small note | 53.8 MB | 53.6 MB |
-| Memory once settled, small note | 53.5 MB | 53.5 MB |
-| Memory 3 s after the window, 5,000,000-byte note | 81.0 MB | 80.8 MB |
-| Memory once settled, 5,000,000-byte note | 80.7 MB | 80.4 MB |
+| Opening the small note | 413 ms | 396 ms |
+| Opening the 5,000,000-byte note | 438 ms | 416 ms |
+| Memory 3 s after the window, small note | 53.7 MB | 53.6 MB |
+| Memory once settled, small note | 53.5 MB | 53.4 MB |
+| Memory 3 s after the window, 5,000,000-byte note | 80.7 MB | 80.3 MB |
+| Memory once settled, 5,000,000-byte note | 80.5 MB | 79.9 MB |
 
-One MB here is 1,000,000 bytes. The raw files count in MiB, which is 1,048,576 bytes.
+One MB here is 1,000,000 bytes. The raw files count in MiB, which is 1,048,576 bytes. One memory start of the first file has no value, because our tool couldn't read the list of programs.
 
-All six pairs were within the rule, so the published numbers stay those of the file we measured. Both files opened more slowly here than in the published run. macOS was busy with iCloud in the background at the time, which may be why, so compare these times only with each other. The installed size went from 5,812,306 to 5,812,406 bytes and the download from 2,458,381 to 2,459,794 bytes.
+All six pairs were within the rule, so the published numbers stay those of the file we measured. Both files opened more slowly here than in the published run and we don't know why, so compare these times only with each other. The installed size went from 5,812,306 to 5,812,518 bytes and the download from 2,458,381 to 2,461,030 bytes.
 
-We had made the same comparison on January 1 with a version in between that was never published. It opened the small note in 373 ms and the measured file took 388 ms, which was outside the rule. We don't know why, and we didn't use that result anywhere. Every start of both comparisons is in [download.json](results/download.json).
+We had made the same comparison twice before, with versions that were never published. Earlier on January 2 all six pairs were within the rule too. On January 1 the newer version opened the small note in 373 ms and the measured file took 388 ms, which was outside the rule. We don't know why, and we didn't use that result anywhere. Every start of all three comparisons is in [download.json](results/download.json).
 
 ## Typing
 
