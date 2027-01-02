@@ -5,7 +5,7 @@
 
 static NSString *folder,*scenario;
 static NSWindow *doc,*settings;
-static NSPopUpButton *reading;
+static NSPopUpButton *options;
 static NSInteger step;
 static NSTimeInterval deadline;
 static BOOL retriedAfterResize;
@@ -236,7 +236,7 @@ static BOOL advance(void) {
             documents++;
             if (!doc && !bar.hidden) {
                 doc=w;
-                reading=[bar valueForKey:@"reading"];
+                options=[bar valueForKey:@"gear"];
             }
         }
         NSStatusBarButton *candidate=view(w.contentView,@"NSStatusBarButton");
@@ -244,13 +244,13 @@ static BOOL advance(void) {
     }
     logState(@"documents=%ld panels=%ld policy=%ld key=%@ modal=%@ status=%@",
              (long)documents,(long)panels,(long)NSApp.activationPolicy,NSApp.keyWindow,NSApp.modalWindow,status);
-    if (reading) {
-        NSSegmentedControl *modes=[reading.superview valueForKey:@"modes"];
-        logState(@"doc=%@ file=%@ key=%d AaHidden=%d enabled modes=%d/%d/%d/%d",
-                 doc,doc.representedURL.lastPathComponent,doc.keyWindow,reading.hidden,
+    if (options) {
+        NSSegmentedControl *modes=[options.superview valueForKey:@"modes"];
+        logState(@"doc=%@ file=%@ key=%d optionsHidden=%d enabled modes=%d/%d/%d/%d",
+                 doc,doc.representedURL.lastPathComponent,doc.keyWindow,options.hidden,
                  [modes isEnabledForSegment:0],[modes isEnabledForSegment:1],
                  [modes isEnabledForSegment:2],[modes isEnabledForSegment:3]);
-        for (NSNumber *n in @[@97,@47,@46]) describe([reading.menu itemWithTag:n.integerValue],n.integerValue);
+        for (NSNumber *n in @[@97,@47,@46]) describe([options.menu itemWithTag:n.integerValue],n.integerValue);
     }
     if ([scenario isEqual:@"background"]) {
         if (!step) {
@@ -277,14 +277,14 @@ static BOOL advance(void) {
             quitFromStatus(status);
         } else return NO;
     } else if (!step) {
-        if (!doc || !doc.keyWindow || reading.hidden || ![reading.menu itemWithTag:97].enabled) return NO;
+        if (!doc || !doc.keyWindow || options.hidden || ![options.menu itemWithTag:97].enabled) return NO;
         CHECK(NSApp.activationPolicy==NSApplicationActivationPolicyRegular && documents==1);
-        NSView *bar=reading.superview;
+        NSView *bar=options.superview;
         logState(@"title=%@ toolbar=%@",NSStringFromRect(bar.superview.frame),NSStringFromRect(bar.frame));
         CHECK(NSHeight(bar.frame)==28 && NSHeight(bar.superview.frame)>=28);
         CHECK(capture(bar.superview,@"toolbar.png"));
     } else if ([scenario isEqual:@"editing"]) {
-        NSSegmentedControl *modes=[reading.superview valueForKey:@"modes"];
+        NSSegmentedControl *modes=[options.superview valueForKey:@"modes"];
         NSFileManager *files=NSFileManager.defaultManager;
         NSString *path=doc.representedURL.path;
         NSDictionary *info=path ? [files attributesOfItemAtPath:path error:nil] : nil;
@@ -309,11 +309,11 @@ static BOOL advance(void) {
             return NO;
         }
         logState(@"editing ready, required resize=%d",retriedAfterResize);
-        CHECK(capture(reading.superview.superview,@"enabled.png"));
+        CHECK(capture(options.superview.superview,@"enabled.png"));
         finish();
     } else if ([scenario hasPrefix:@"menu-"]) {
         if (step==1) {
-            dismiss(reading,[scenario hasSuffix:@"outside"]);
+            dismiss(options,[scenario hasSuffix:@"outside"]);
         } else {
             if (!closed) return NO;
             menuState();
@@ -326,10 +326,10 @@ static BOOL advance(void) {
         if (step==1) {
             // File menu commands become available only after the full read.
             // Export requires a reader, even when editing is unavailable.
-            NSMenuItem *item=[reading.menu itemWithTag:tag];
+            NSMenuItem *item=[options.menu itemWithTag:tag];
             if (!mainItem(NSApp.mainMenu,tag).enabled || !item.enabled) return NO;
-            CHECK(capture(reading.superview.superview,@"ready.png"));
-            press(reading.menu,tag);
+            CHECK(capture(options.superview.superview,@"ready.png"));
+            press(options.menu,tag);
         } else if (step==2) {
             NSSavePanel *save=(id)NSApp.modalWindow;
             if (![save isKindOfClass:NSSavePanel.class]) return NO;
@@ -357,7 +357,7 @@ static BOOL advance(void) {
         }
     } else if (step==1) {
         room=NSHeight(doc.screen.visibleFrame);
-        press(reading.menu,97);
+        press(options.menu,97);
     } else if (step==2) {
         if (!panel.keyWindow) return NO;
         CHECK(panels==1);
@@ -366,7 +366,7 @@ static BOOL advance(void) {
         [doc makeKeyAndOrderFront:nil];
     } else if (step==3) {
         if (!doc.keyWindow) return NO;
-        press(reading.menu,97);
+        press(options.menu,97);
     } else {
         if (!panel.keyWindow) return NO;
         logState(@"refocused=%d visible=%d count=%ld",panel==settings,settings.visible,(long)panels);

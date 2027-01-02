@@ -10,6 +10,7 @@ static BOOL testBoard;
 static NSView *titleStrip(NSWindow *window) { (void)window; return nil; }
 @interface TabWindow : NSObject
 @property (getter=isDocumentEdited) BOOL documentEdited;
+@property NSColor *backgroundColor;
 @end
 @implementation TabWindow
 @end
@@ -247,6 +248,7 @@ static void accessibility(void) {
             sm_tab(1,number.intValue,(const uint8_t *)path.UTF8String,strlen(path.UTF8String),flags,(const uint8_t *)"Day",3);
         }
         SmTabs *bar=tabsFor((id)owner);
+        assert([owner.backgroundColor isEqual:bar.paper]);
         assert(bar.accessibilityTabs.count==3 && bar.accessibilityValue==bar.tabs[1] && owner.documentEdited);
         assert([bar.tabs[0].accessibilityHelp hasPrefix:@"Pinned, 1 of 3, "]);
         for (NSUInteger i=0;i<3;i++) {
