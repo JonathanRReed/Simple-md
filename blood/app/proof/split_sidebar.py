@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
             run(*start[:2],f"menu {tag}","reader-idle",f"shot {out}/{axis}-small.png")
             continue
         run(*start,"menu 194",f"menu {tag}","sidebar 180",f"{axis} 50","at Crossing","at-right Journal",
-            f"sidebar-pane Crossing.md, {first} pane", "to 45 96","click","focused-reader "+str(a),
+            f"sidebar-pane Crossing.md, {first} pane", "picker-row Journal.md","click","focused-reader "+str(a),
             f"sidebar-pane Journal.md, {second} pane","at Crossing","click","focused-reader "+str(b),
             "at-right Journal","click","focused-reader "+str(a),"menu 194","sidebar 0",f"{axis} 50",
             "menu 194","sidebar 180","resize-tabs 255","sidebar 255","menu 189","key 9 0",
@@ -47,12 +47,12 @@ with tempfile.TemporaryDirectory() as tmp:
             "focused-reader "+str(a),f"sidebar-pane Journal.md, {second} pane","menu 7","quit?")
         run("size 1100 650","reader-idle","sidebar 265",f"{axis} 60","focused-reader "+str(a),
             f"sidebar-pane Journal.md, {second} pane","menu 101","split closed","sidebar 265","at Crossing",
-            "choices Crossing.md","selected-control Crossing.md")
+            "choices Crossing.md","selected-control Headings")
         spare=root/"Harbor.md"
         spare.write_text("# Harbor")
         (home/"tabs").unlink()
         run("size 1100 650",f"open {b}",f"open {a}",f"open {spare}","sidebar 265",f"menu {tag}",
-            "choices Crossing.md|Journal.md|Harbor.md","to 50 96","click","at Crossing","at-right Journal",
-            f"sidebar-pane Crossing.md, {first} pane","to 50 128","click","to 50 160","click",
+            "choices Crossing.md|Journal.md|Harbor.md","picker-row Crossing.md","click","at Crossing","at-right Journal",
+            f"sidebar-pane Crossing.md, {first} pane","picker-row Journal.md","click","picker-row Harbor.md","click",
             "at Crossing","at-right Harbor",f"sidebar-pane Harbor.md, {second} pane")
         print(first,second,"sidebar, focus, resize, drag, Zen, relaunch and close passed")

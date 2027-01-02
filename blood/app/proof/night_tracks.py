@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
         actions+=["menu 189","key 63232 0"]
         trace("tab",1100,160)
         clock(1400)
-        actions+=["folder-section North.md|South.md","click"]
+        actions+=["at-button Files","click","folder-section North.md|South.md","click"]
         trace("arrow",1400,150)
         steps=root/"steps"
         steps.write_text("\n".join(actions))
