@@ -2,9 +2,9 @@
 
 SimpleMD Blood is a Markdown editor for [Mac](#mac), [Windows](#windows) and [Linux](#linux). You can edit a note in Live Preview or put the source and the formatted page side by side. You can also open MDX files without running the code in them.
 
-![A ferry schedule and checklist in the light theme](pictures/light.png)
+![An AGENTS.md in the light theme, with rules and a table of commands](pictures/light.png)
 
-![A walking route in the dark theme, with the Markdown on the left and the diagram on the right](pictures/dark.png)
+![An ARCHITECTURE.md in the dark theme, with the Markdown on the left and the diagram on the right](pictures/dark.png)
 
 ## Download
 
