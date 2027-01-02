@@ -268,7 +268,7 @@ class SessionDriver:
         self.p.stdin.write(line + "\n")
         self.p.stdin.flush()
 
-    def sync(self, timeout: float = 25.0) -> None:
+    def sync(self, timeout: float = 60.0) -> None:
         self.send("ping")
         expect_line(self.p, "OK", timeout=timeout)
 
@@ -526,16 +526,18 @@ def record_take(
                 drv.wait(200)
                 drv.send("type 52 Drain active jobs before restarting the work")
                 drv.sync()
+                drafts = []
                 end = time.time() + 4.0
                 while time.time() < end:
                     drafts = list((docs / ".drafts").glob("draft-*.smd"))
                     if drafts and drafts[0].stat().st_size > 0:
                         break
                     time.sleep(0.02)
+                print(f"  [take f] drafts before SIGKILL: {len(drafts)}", flush=True)
                 time.sleep(0.25)
                 os.killpg(run.p.pid, signal.SIGKILL)
                 run.p.wait(timeout=5)
-                return {"killed_ns": clock_ns()}
+                return {"killed_ns": clock_ns(), "draft_count": len(drafts)}
 
             info1 = record_normal_window(
                 [exe, str(note)], env, folder / "part1", limit_sec=meta["limit_sec"], drive_fn=drive_f1
@@ -547,7 +549,7 @@ def record_take(
                 return {}
 
             info2 = record_normal_window(
-                [exe], env, folder / "part2", limit_sec=meta["limit_sec"], drive_fn=drive_f2
+                [exe, str(note)], env, folder / "part2", limit_sec=meta["limit_sec"], drive_fn=drive_f2
             )
             events.update(part1=info1, part2=info2)
         else:
@@ -649,8 +651,8 @@ def record_take(
                             "```",
                             "",
                         ],
-                        delay_ms=34,
-                        between_ms=70,
+                        delay_ms=22,
+                        between_ms=40,
                     )
                     drv.wait(1300)
                     return {}

@@ -61,10 +61,24 @@ static BOOL idle_ok(void) {
     return hid_idle_seconds() >= g_min_idle;
 }
 
-static BOOL frontmost_ok(pid_t pid) {
-    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
-    return front && front.processIdentifier == pid;
+static uint64_t now_ms(void) {
+    static mach_timebase_info_data_t tb;
+    if (!tb.denom) mach_timebase_info(&tb);
+    return (uint64_t)((__uint128_t)mach_absolute_time() * tb.numer / tb.denom / 1000000ull);
 }
+
+static uint64_t g_last_front_ms = 0;
+
+static BOOL frontmost_ok(pid_t pid) {
+    uint64_t t = now_ms();
+    if (g_last_front_ms && t - g_last_front_ms < 50) return YES;
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    BOOL ok = (front && front.processIdentifier == pid);
+    if (ok) g_last_front_ms = t;
+    return ok;
+}
+
+static void invalidate_front_cache(void) { g_last_front_ms = 0; }
 
 static BOOL window_frame_for_pid(pid_t pid, CGRect *mainOut, BOOL checkPoint, CGPoint pt) {
     CFArrayRef list = CGWindowListCopyWindowInfo(
@@ -150,6 +164,7 @@ static void do_move(CGPoint pt) {
 }
 
 static void do_glide(double wx, double wy, int ms, double arc) {
+    invalidate_front_cache();
     CGPoint p0 = g_cur;
     CGPoint p1 = to_screen(wx, wy);
     double dx = p1.x - p0.x, dy = p1.y - p0.y;
@@ -157,24 +172,30 @@ static void do_glide(double wx, double wy, int ms, double arc) {
     if (dist < 1.0) dist = 1.0;
     double cx = (p0.x + p1.x) * 0.5 + (-dy / dist) * arc;
     double cy = (p0.y + p1.y) * 0.5 + (dx / dist) * arc;
-    int steps = ms / 10;
+    int steps = ms / 25;
     if (steps < 8) steps = 8;
+    uint64_t t0 = now_ms();
     for (int i = 1; i <= steps; i++) {
         double t = (double)i / (double)steps;
         double u = t * t * (3.0 - 2.0 * t); // smoothstep ease-in-out
         double x = (1.0 - u) * (1.0 - u) * p0.x + 2.0 * (1.0 - u) * u * cx + u * u * p1.x;
         double y = (1.0 - u) * (1.0 - u) * p0.y + 2.0 * (1.0 - u) * u * cy + u * u * p1.y;
         do_move(CGPointMake(x, y));
-        usleep((useconds_t)((ms * 1000) / steps));
+        uint64_t target = t0 + (uint64_t)((ms * i) / steps);
+        uint64_t cur = now_ms();
+        if (target > cur) usleep((useconds_t)((target - cur) * 1000));
     }
 }
 
 static void do_click(double wx, double wy) {
+    invalidate_front_cache();
     CGPoint pt = to_screen(wx, wy);
     do_move(pt);
     sleep_checked_ms(40);
     CGEventRef down = CGEventCreateMouseEvent(g_src, kCGEventLeftMouseDown, pt, kCGMouseButtonLeft);
     CGEventRef up = CGEventCreateMouseEvent(g_src, kCGEventLeftMouseUp, pt, kCGMouseButtonLeft);
+    CGEventSetIntegerValueField(down, kCGMouseEventClickState, 1);
+    CGEventSetIntegerValueField(up, kCGMouseEventClickState, 1);
     post_session(down, YES, pt);
     usleep(55000);
     post_session(up, YES, pt);
@@ -183,28 +204,34 @@ static void do_click(double wx, double wy) {
 }
 
 static void do_key(CGKeyCode code, CGEventFlags flags) {
+    invalidate_front_cache();
     // Command, Shift and the others go down and up around the key, as on a keyboard. Without that, some shortcuts are ignored.
-    const struct { CGKeyCode code; CGEventFlags flag; } held[] = {
-        {55, kCGEventFlagMaskCommand}, {56, kCGEventFlagMaskShift}, {58, kCGEventFlagMaskAlternate}, {59, kCGEventFlagMaskControl}};
-    __block CGEventFlags now = 0;
+    const struct { CGKeyCode code; CGEventFlags flag; CGEventFlags dev; } held[] = {
+        {55, kCGEventFlagMaskCommand, kCGEventFlagMaskCommand | 0x8},
+        {56, kCGEventFlagMaskShift, kCGEventFlagMaskShift | 0x2},
+        {58, kCGEventFlagMaskAlternate, kCGEventFlagMaskAlternate | 0x20},
+        {59, kCGEventFlagMaskControl, kCGEventFlagMaskControl | 0x1}};
+    __block CGEventFlags now = kCGEventFlagMaskNonCoalesced;
     void (^press)(CGKeyCode, BOOL) = ^(CGKeyCode key, BOOL down) {
         CGEventRef e = CGEventCreateKeyboardEvent(g_src, key, down);
         CGEventSetFlags(e, now | (key == code ? CGEventGetFlags(e) & (kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad) : 0));
         post_session(e, NO, CGPointZero);
         CFRelease(e);
-        usleep(15000);
+        usleep(12000);
     };
-    for (int i = 0; i < 4; i++) if (flags & held[i].flag) { now |= held[i].flag; press(held[i].code, YES); }
+    for (int i = 0; i < 4; i++) if (flags & held[i].flag) { now |= held[i].dev; press(held[i].code, YES); }
     press(code, YES);
     usleep(10000);
     press(code, NO);
-    for (int i = 3; i >= 0; i--) if (flags & held[i].flag) { now &= ~held[i].flag; press(held[i].code, NO); }
+    for (int i = 3; i >= 0; i--) if (flags & held[i].flag) { now &= ~held[i].dev; press(held[i].code, NO); }
 }
 
 static void do_type(const char *utf8, int delay_ms) {
+    invalidate_front_cache();
     NSString *s = [NSString stringWithUTF8String:utf8];
     if (!s) return;
     for (NSUInteger i = 0; i < s.length; i++) {
+        uint64_t t0 = now_ms();
         UniChar ch = [s characterAtIndex:i];
         CGEventRef down = CGEventCreateKeyboardEvent(g_src, 0, true);
         CGEventRef up = CGEventCreateKeyboardEvent(g_src, 0, false);
@@ -213,11 +240,12 @@ static void do_type(const char *utf8, int delay_ms) {
         CGEventKeyboardSetUnicodeString(down, 1, &ch);
         CGEventKeyboardSetUnicodeString(up, 1, &ch);
         post_session(down, NO, CGPointZero);
-        usleep(12000);
+        usleep(8000);
         post_session(up, NO, CGPointZero);
         CFRelease(down);
         CFRelease(up);
-        sleep_checked_ms(delay_ms);
+        uint64_t elapsed = now_ms() - t0;
+        if (delay_ms > (int)elapsed) sleep_checked_ms(delay_ms - (int)elapsed);
     }
 }
 
