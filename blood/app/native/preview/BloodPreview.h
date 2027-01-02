@@ -1,0 +1,23 @@
+#import <AppKit/AppKit.h>
+#import <QuickLookUI/QuickLookUI.h>
+#import "PreviewColors.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface BloodPreview : NSViewController <QLPreviewingController>
+
+// Headless rendering helpers for local/CI proofs (no window required).
++ (nullable NSAttributedString *)renderAttributedStringForURL:(NSURL *)url
+                                                         dark:(BOOL)dark
+                                                   deadlineMs:(double)budgetMs
+                                                     maxWidth:(CGFloat)maxWidth
+                                                        error:(NSError **)error;
+
++ (nullable NSBitmapImageRep *)renderSnapshotForURL:(NSURL *)url
+                                               dark:(BOOL)dark
+                                               size:(NSSize)size
+                                              error:(NSError **)error;
+
+@end
+
+NS_ASSUME_NONNULL_END

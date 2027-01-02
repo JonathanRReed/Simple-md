@@ -1,0 +1,85 @@
+#!/bin/sh
+# Private-process verification of BloodPreview (Obj-C) and BloodThumbnail (Swift).
+# Never creates any .app or .appex bundle, never opens a window, never registers anything.
+# Zero third-party Python dependencies (pure stdlib + CoreGraphics/ImageIO).
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+blood="$(cd "$here/../.." && pwd)"
+files="$blood/app/native/preview"
+scratch=$(mktemp -d "$blood/build/preview-unit.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+pics="$blood/build/pictures"
+mkdir -p "$pics"
+
+plutil -lint -s "$files/Info.plist"
+plutil -lint -s "$files/Thumbnail.plist"
+plutil -lint -s "$files/preview.entitlements"
+plutil -lint -s "$files/thumbnail.entitlements"
+
+# Providers must never send filenames to unified logging.
+if grep -En 'Logger\(|os_log\(|NSLog\(|print\(' "$files"/*.swift "$files"/*.m "$files"/*.h 2>/dev/null; then
+    echo "Provider contains logging calls" >&2
+    exit 1
+fi
+
+python3 - "$files" <<'PY'
+from pathlib import Path
+import plistlib, sys
+
+files = Path(sys.argv[1])
+info = plistlib.loads((files / "Info.plist").read_bytes())
+assert info["CFBundleIdentifier"] == "com.jonathanrreed.simplemd-blood.preview"
+assert info["CFBundleExecutable"] == "BloodPreview" and info["LSMinimumSystemVersion"] == "13.0"
+ext = info["NSExtension"]
+assert ext["NSExtensionPointIdentifier"] == "com.apple.quicklook.preview"
+assert ext["NSExtensionPrincipalClass"] == "BloodPreview"
+attrs = ext["NSExtensionAttributes"]
+assert set(attrs["QLSupportedContentTypes"]) == {
+    "public.markdown", "net.daringfireball.markdown",
+    "com.jonathanreed.simplemd.mdx", "com.fluxmarkdown.mdx",
+}
+assert "QLIsDataBasedPreview" not in attrs and not attrs["QLSupportsSearchableItems"]
+
+thumb = plistlib.loads((files / "Thumbnail.plist").read_bytes())
+assert thumb["CFBundleIdentifier"] == "com.jonathanrreed.simplemd-blood.thumbnail"
+assert thumb["CFBundleExecutable"] == "BloodThumbnail"
+assert plistlib.loads((files / "preview.entitlements").read_bytes())["com.apple.security.app-sandbox"]
+assert plistlib.loads((files / "thumbnail.entitlements").read_bytes())["com.apple.security.app-sandbox"]
+PY
+
+# 1. Verify BloodPreview compiles & links cleanly as an extension executable (plain file, not a bundle)
+#    with ZERO Swift libraries, ZERO PDFKit, and ZERO WebKit.
+xcrun clang -O2 -fobjc-arc -Wall -Werror -target arm64-apple-macos13.0 \
+    -fapplication-extension -e _NSExtensionMain \
+    -framework Foundation -framework AppKit -framework QuickLookUI \
+    -framework CoreGraphics -framework CoreText -framework ImageIO \
+    "$files/BloodPreview.m" "$files/PreviewMarkdown.m" \
+    "$files/PreviewPictures.m" "$files/PreviewSource.m" \
+    -o "$scratch/BloodPreview-bin"
+strip -x "$scratch/BloodPreview-bin" 2>/dev/null || true
+libs=$(otool -L "$scratch/BloodPreview-bin")
+echo "$libs" | grep -q 'libswift' && { echo "ERROR: BloodPreview links Swift!" >&2; exit 1; }
+echo "$libs" | grep -q 'PDFKit' && { echo "ERROR: BloodPreview links PDFKit!" >&2; exit 1; }
+echo "$libs" | grep -q 'WebKit' && { echo "ERROR: BloodPreview links WebKit!" >&2; exit 1; }
+prev_bytes=$(stat -f%z "$scratch/BloodPreview-bin")
+prev_gz=$(gzip -c "$scratch/BloodPreview-bin" | wc -c | tr -d ' ')
+echo "BloodPreview binary: ${prev_bytes} bytes (${prev_gz} bytes gzipped), 0 Swift libs"
+
+# 2. Run Objective-C headless preview unit & pixel tests.
+xcrun clang -O2 -fobjc-arc -Wall -Werror -target arm64-apple-macos13.0 \
+    -framework Foundation -framework AppKit -framework QuickLookUI \
+    -framework CoreGraphics -framework CoreText -framework ImageIO \
+    "$files/BloodPreview.m" "$files/PreviewMarkdown.m" \
+    "$files/PreviewPictures.m" "$files/PreviewSource.m" \
+    "$blood/app/proof/PreviewCheck.m" \
+    -o "$scratch/preview-check"
+"$scratch/preview-check" "$scratch" "$pics" >"$scratch/log" 2>&1 || { cat "$scratch/log"; exit 1; }
+if grep -q KeepThisNamePrivate "$scratch/log"; then echo "Provider logged filename" >&2; exit 1; fi
+cat "$scratch/log"
+
+# 3. Run Swift headless thumbnail unit, pixel & timing tests.
+xcrun swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$blood/build/swift-cache" -parse-as-library \
+    "$files/RegularFile.swift" "$files/ThumbnailCard.swift" \
+    "$blood/app/proof/FinderSamples.swift" "$blood/app/proof/ThumbnailCheck.swift" \
+    -o "$scratch/thumb-check"
+"$scratch/thumb-check" "$scratch" "$pics"
