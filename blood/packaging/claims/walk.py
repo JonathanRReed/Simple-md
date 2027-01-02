@@ -1646,6 +1646,52 @@ def last_watch():
     config("")
 
 
+def no_keys():
+    """Settings didn't open in the walk after a full disk: both windows were there and none had the keyboard. Here with what came before it, one thing at a time."""
+    if not mac:
+        return
+    turn = int(os.environ["TURN"])
+    for i in range(6):
+        kill()
+        room = Path(os.environ["RUNNER_TEMP"])/f"room-{i}"
+        room.mkdir()
+        path = put(f"Room {i}.md", "# Room\n\nA quiet line.\n")
+        if turn == 1:    # another one with settings of its own, killed
+            started(path, XDG_CONFIG_HOME=room)
+            see("quiet line", 20)
+            kill()
+        elif turn == 2:  # the same, and words typed in it
+            started(path, XDG_CONFIG_HOME=room)
+            see("quiet line", 20)
+            keys("cmd", "alt", "3")
+            time.sleep(1)
+            write("Lantern ")
+            time.sleep(2)
+            kill()
+        elif turn == 3:  # a disk comes and goes
+            disk = small_disk()
+            time.sleep(1)
+            run("hdiutil", "detach", "-force", disk, check=False)
+        start(NOTES/"Tour.md")
+        see("North Pier", 20)
+        before = windows()
+        keys("cmd", ",")
+        time.sleep(2.5)
+        after = windows()
+        look(f"{turn}-{i}")
+        ok = shown_first(after) == "Settings"
+        later = ""
+        if not ok:
+            time.sleep(6)
+            later = windows()
+            keys("cmd", ",")
+            time.sleep(2)
+            later += "  AGAIN "+windows()
+            look(f"{turn}-{i}-again")
+        note(f"way {turn}, try {i}: Settings opens", ok, before=before, after=after, later=later)
+    kill()
+
+
 def settings_remove():
     """Installed apps, Uninstall: Windows runs the line the installer registered."""
     if not win:
@@ -1677,14 +1723,14 @@ CASES = [("install", install), ("first", first), ("typing", typing), ("writing",
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
          ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs), ("replaced", replaced),
-         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("fronts", fronts), ("settings-front", settings_front), ("last-time", last_time), ("last-wait", last_wait), ("last-watch", last_watch), ("button", button),
+         ("picked", picked), ("places", places), ("terminal", terminal), ("mapped", mapped), ("full", full), ("fronts", fronts), ("settings-front", settings_front), ("last-time", last_time), ("last-wait", last_wait), ("no-keys", no_keys), ("last-watch", last_watch), ("button", button),
          ("settings-remove", settings_remove)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
              dialogs="install dialogs", replace="install replaced",
              rest="install picked full button settings-remove",
-             fronts="install first fronts", settings="install first settings-front", last="install first last-time last-wait", watch="install first last-watch")
+             fronts="install first fronts", settings="install first settings-front", last="install first last-time last-wait", watch="install first last-watch", nokeys="install picked no-keys")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue
