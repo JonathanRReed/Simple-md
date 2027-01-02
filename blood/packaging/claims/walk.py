@@ -1647,48 +1647,39 @@ def last_watch():
 
 
 def no_keys():
-    """Settings didn't open in the walk after a full disk: both windows were there and none had the keyboard. Here with what came before it, one thing at a time."""
+    """After the app was killed, Settings opened behind the notes: it had the keyboard and nobody could see it. When does that happen?"""
     if not mac:
         return
-    turn = int(os.environ["TURN"])
-    for i in range(6):
-        kill()
-        room = Path(os.environ["RUNNER_TEMP"])/f"room-{i}"
-        room.mkdir()
-        path = put(f"Room {i}.md", "# Room\n\nA quiet line.\n")
-        if turn == 1:    # another one with settings of its own, killed
-            started(path, XDG_CONFIG_HOME=room)
-            see("quiet line", 20)
-            kill()
-        elif turn == 2:  # the same, and words typed in it
-            started(path, XDG_CONFIG_HOME=room)
-            see("quiet line", 20)
-            keys("cmd", "alt", "3")
-            time.sleep(1)
-            write("Lantern ")
-            time.sleep(2)
-            kill()
-        elif turn == 3:  # a disk comes and goes
-            disk = small_disk()
-            time.sleep(1)
-            run("hdiutil", "detach", "-force", disk, check=False)
+    end, settings, pause = [("quit", True, .5), ("quit", False, .5), ("kill", True, 6), ("kill", False, .5)][int(os.environ["TURN"])-1]
+    way = f"{end}, Settings {'open' if settings else 'closed'}, {pause} s later"
+    good = []
+    for i in range(9):
         start(NOTES/"Tour.md")
         see("North Pier", 20)
-        before = windows()
-        keys("cmd", ",")
-        time.sleep(2.5)
-        after = windows()
-        look(f"{turn}-{i}")
-        ok = shown_first(after) == "Settings"
-        later = ""
-        if not ok:
-            time.sleep(6)
-            later = windows()
+        if i:
+            keys("cmd", ",")
+            time.sleep(2.5)
+            after = windows()
+            good.append(shown_first(after) == "Settings")
+            if not good[-1]:
+                look(f"behind-{i}")
+            note(f"{way}, try {i}: Settings opens in front", good[-1], after=after)
+            if not settings:
+                keys("cmd", "w")
+                time.sleep(1)
+        elif settings:
             keys("cmd", ",")
             time.sleep(2)
-            later += "  AGAIN "+windows()
-            look(f"{turn}-{i}-again")
-        note(f"way {turn}, try {i}: Settings opens", ok, before=before, after=after, later=later)
+        if end == "quit":
+            keys("cmd", "q")
+            for _ in range(40):
+                if not alive():
+                    break
+                time.sleep(.2)
+        else:
+            kill()
+        time.sleep(pause)
+    note(f"{way}: every try", all(good), good=sum(good), of=len(good))
     kill()
 
 
