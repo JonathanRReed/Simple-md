@@ -1563,15 +1563,17 @@ def last_time():
             look(f"{turn}-{target}")
             keys("cmd", "alt", "3")
             time.sleep(1)
-            write("zqk")
+            write("Lantern ")
             time.sleep(1)
-            typed = "zqk" in squeeze(words(look(f"{turn}-{target}-typed")))
+            typed = "lantern" in squeeze(words(look(f"{turn}-{target}-typed")))
             keys("cmd", ",")
             time.sleep(2)
             after = windows()
-            ok = typed and shown_first(listed) == keyboard(listed) and shown_first(after) == "Settings"
+            # After a kill the list of open notes is an older one, so only the note asked for is certain.
+            wanted = {"first": "The first note", "second": "The second note", "another": "The another note"}.get(target) or ("The second note" if end == "quit" else shown_first(listed))
+            ok = typed and shown_first(listed) == wanted == keyboard(listed) and shown_first(after) == "Settings"
             good.append(ok)
-            note(f"{style}, {end}, then {target} ({turn}): the front window has the keyboard, and Settings opens", ok, typed=typed, listed=listed, after=after)
+            note(f"{style}, {end}, then {target} ({turn}): the right note is in front with the keyboard, and Settings opens", ok, typed=typed, listed=listed, after=after)
             kill()
             shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
     note(f"{style}, {end}: every try", all(good), good=sum(good), of=len(good))
@@ -1682,7 +1684,7 @@ PARTS = dict(writing="install first typing writing mdx export paper big beside r
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
              dialogs="install dialogs", replace="install replaced",
              rest="install picked full button settings-remove",
-             fronts="install first fronts", settings="install first settings-front", last="install first last-time", wait="install first last-wait", watch="install first last-watch")
+             fronts="install first fronts", settings="install first settings-front", last="install first last-time last-wait", watch="install first last-watch")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue
