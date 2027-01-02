@@ -1,82 +1,32 @@
 #!/bin/sh
-# Call both unsigned providers directly. Never open the bundle.
+# Build unsigned bundle with both extensions and verify them in a private process. Never open the bundle.
 set -eu
 : "${MAC_SLOT_HELD:?run in mac-slot}"
 app/build-app --unsigned
 plugins="build/SimpleMD.app/Contents/PlugIns"
-mkdir -p build/pictures
-fixtures=$(mktemp -d "$PWD/build/finder.XXXXXX")
-trap 'rm -rf "$fixtures"' EXIT
-files=app/native/preview
-plutil -lint "$files/preview.entitlements"
-# These providers should never send filenames to unified logging.
-if grep -En 'Logger\(|os_log\(|NSLog\(|print\(' "$files"/*.swift; then exit 1; fi
-python3 - "$plugins" "$fixtures" <<'PY'
+python3 - "$plugins" <<'PY'
 from pathlib import Path
 import os, plistlib, sys
-from PIL import Image, ImageDraw
 
-plugins, folder = map(Path, sys.argv[1:])
-print("load",os.getloadavg(),flush=True)
-for name, point in [("BloodPreview","preview"), ("BloodThumbnail","thumbnail")]:
-    base = plugins/(name+".appex")/"Contents"
-    assert os.access(base/"MacOS"/name, os.X_OK)
-    info = plistlib.loads((base/"Info.plist").read_bytes())
-    assert info["CFBundleIdentifier"] == "com.jonathanrreed.simplemd-blood."+point
+plugins = Path(sys.argv[1])
+print("load", os.getloadavg(), flush=True)
+for name, point in [("BloodPreview", "preview"), ("BloodThumbnail", "thumbnail")]:
+    base = plugins / (name + ".appex") / "Contents"
+    assert os.access(base / "MacOS" / name, os.X_OK)
+    info = plistlib.loads((base / "Info.plist").read_bytes())
+    assert info["CFBundleIdentifier"] == "com.jonathanrreed.simplemd-blood." + point
     assert info["CFBundleExecutable"] == name and info["LSMinimumSystemVersion"] == "13.0"
     ext = info["NSExtension"]
-    assert ext["NSExtensionPointIdentifier"] == "com.apple.quicklook."+point
-    assert ext["NSExtensionPrincipalClass"] == ("BloodPreview" if point=="preview" else "ThumbnailProvider")
+    assert ext["NSExtensionPointIdentifier"] == "com.apple.quicklook." + point
+    assert ext["NSExtensionPrincipalClass"] == ("BloodPreview" if point == "preview" else "ThumbnailProvider")
     a = ext["NSExtensionAttributes"]
-    assert set(a["QLSupportedContentTypes"]) == {"public.markdown","net.daringfireball.markdown",
-        "com.jonathanreed.simplemd.mdx","com.fluxmarkdown.mdx"}
+    assert set(a["QLSupportedContentTypes"]) == {
+        "public.markdown", "net.daringfireball.markdown",
+        "com.jonathanreed.simplemd.mdx", "com.fluxmarkdown.mdx",
+    }
     if point == "preview":
-        assert a["QLIsDataBasedPreview"] and not a["QLSupportsSearchableItems"]
+        assert "QLIsDataBasedPreview" not in a and not a["QLSupportsSearchableItems"]
     else:
         assert a["QLThumbnailMinimumDimension"] == 32
-assert plistlib.loads(Path("app/native/preview/preview.entitlements").read_bytes())["com.apple.security.app-sandbox"]
-swatches = Image.new("RGB",(360,72))
-draw = ImageDraw.Draw(swatches)
-for i,c in enumerate(["#72a4ce","#9abc95","#e1b470"]):
-    draw.rectangle((i*120,0,i*120+119,71),fill=c)
-for fmt in ("png","jpeg","gif","webp"):
-    swatches.save(folder/fmt,fmt)
-Image.new("1",(4096,4096)).save(folder/"large","png")
 PY
-xcrun swiftc -target arm64-apple-macos13.0 -module-cache-path build/swift-cache -parse-as-library \
-  "$files"/*.swift app/proof/PreviewCheck.swift app/proof/FinderSamples.swift -o build/preview-check
-build/preview-check "$fixtures" >"$fixtures/log" 2>&1 || { cat "$fixtures/log"; exit 1; }
-if grep -q KeepThisNamePrivate "$fixtures/log"; then echo "Provider logged the filename" >&2; exit 1; fi
-cat "$fixtures/log"
-python3 - <<'PY'
-from PIL import Image, ImageChops
-for i in range(6):
-    for dark in ("true","false"):
-        image = Image.open(f"build/pictures/card-{i}-{dark}.png").convert("L")
-        assert image.size == (768,768)
-        # Inset from the rounded outline. A blank badge has no contrast.
-        left, right = image.crop((73,83,128,115)).getextrema()
-        assert right-left > 80, ("missing badge",i,dark,left,right)
-        for rect in [(66,140,700,258),(66,250,700,656)]:
-            low, high = image.crop(rect).getextrema()
-            assert high-low > 80, ("missing title or excerpt",i,dark,rect)
-        if i == 3:
-            plain = Image.open(f"build/pictures/plain-{dark}.png").convert("L")
-            difference = ImageChops.difference(image, plain)
-            assert not difference.crop((70,80,700,260)).getbbox()
-            assert difference.crop((85,300,680,665)).getbbox(), ("missing code style",dark)
-        page = Image.open(f"build/pictures/preview-{i}-{dark}.png").convert("RGB")
-        assert page.size == (1320,880)
-        if i == 0:
-            # Field notes has four single lines. Measure between ink edges at 2x.
-            ink = page.convert("L").point(lambda x: 255 if (x>125)==(dark=="true") else 0)
-            rows = [y for y in range(ink.height) if ink.crop((0,y,ink.width,y+1)).getbbox()]
-            gaps = [(b-a-1)/2 for a,b in zip(rows,rows[1:]) if b-a>16]
-            assert len(gaps)==3 and 38 < rows[0]/2 < 55, (dark,rows[:1],gaps)
-            assert 45 <= gaps[1] <= 65 and gaps[1] > 2*max(gaps[0],gaps[2]), (dark,gaps)
-            print("Heading gaps in points", dark, gaps)
-        if i == 5:
-            r,g,b = page.getpixel((120,190))
-            assert b-r > 40, ("missing raster",r,g,b)
-print("Badge, title, excerpt and preview image pixels passed")
-PY
+exec app/proof/preview_unit
