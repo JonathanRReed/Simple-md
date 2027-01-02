@@ -98,7 +98,7 @@ test "marks repair fault 10: sidebar heading sync waits for a 180 ms pause while
         let tree = markdown.parse("# One\n\nBody.\n", markdown.Options.github())
         let papers: Vec<Paper> = []
         papers.push_linear(Paper { id: 1, doc: move doc, tree: move tree })
-        defer { while !papers.is_empty() { if move (try papers.pop_linear()) is .Ok(it) { let _ = try it.close() } } }
+        defer Vec.drain_with(move papers) { move it => { let _ = try it.close() } }
         p.picker.kind = TAB_LIST
         p.picker.docked = true
         p.editor.client = 1
