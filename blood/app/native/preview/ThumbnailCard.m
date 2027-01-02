@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-extern uint64_t sm_preview_thumb(const uint8_t *src, size_t len, uint32_t flags, uint8_t *out, size_t cap);
+extern uint64_t sm_preview_parse(const uint8_t *src, size_t len, uint32_t flags, uint8_t *out, size_t cap);
 extern int32_t blood_thread_enter(void);
 extern void blood_thread_leave(void);
 
@@ -46,33 +46,73 @@ static const NSUInteger SMThumbByteLimit = 64 * 1024;
     BOOL isMDX = [url.pathExtension.lowercaseString isEqualToString:@"mdx"];
     NSString *badge = isMDX ? @"MDX" : @"MD";
 
-    uint8_t wire[16384];
-    blood_thread_enter();
-    uint64_t n = sm_preview_thumb((const uint8_t *)data.bytes, data.length, isMDX ? 1u : 0u, wire, sizeof(wire));
-    blood_thread_leave();
+    const size_t wireCap = 65536;
+    uint8_t *wire = (uint8_t *)malloc(wireCap);
+    uint64_t n = 0;
+    if (wire) {
+        blood_thread_enter();
+        n = sm_preview_parse(data.bytes ? (const uint8_t *)data.bytes : (const uint8_t *)"",
+                             data.length, isMDX ? 1u : 0u, wire, wireCap);
+        blood_thread_leave();
+    }
 
     NSString *title = nil;
     NSMutableArray<SMThumbnailLine *> *lines = [NSMutableArray arrayWithCapacity:24];
 
-    if (n >= 8 && n <= sizeof(wire) &&
-        wire[0] == 'S' && wire[1] == 'M' && wire[2] == 'T' && wire[3] == 'H' && wire[4] == 1) {
+    if (wire && n >= 8 && n <= wireCap &&
+        wire[0] == 'S' && wire[1] == 'M' && wire[2] == 'P' && wire[3] == 'V' && wire[4] == 1) {
+        NSMutableString *cur = [NSMutableString new];
+        uint8_t curBlk = 0;
+        BOOL curIsCode = NO;
+        BOOL inBlock = NO;
         size_t pos = 8;
-        while (pos + 4 <= (size_t)n && lines.count < 24) {
+        while (pos + 8 <= (size_t)n && (title == nil || lines.count < 24)) {
             uint8_t kind = wire[pos];
-            uint8_t isCode = wire[pos + 1];
-            uint16_t rlen = (uint16_t)wire[pos + 2] | ((uint16_t)wire[pos + 3] << 8);
-            pos += 4;
-            if (pos + rlen > (size_t)n) break;
-            NSString *txt = [[NSString alloc] initWithBytes:wire + pos length:rlen encoding:NSUTF8StringEncoding];
+            uint8_t a = wire[pos + 1];
+            uint32_t rlen = (uint32_t)wire[pos + 4] |
+                            ((uint32_t)wire[pos + 5] << 8) |
+                            ((uint32_t)wire[pos + 6] << 16) |
+                            ((uint32_t)wire[pos + 7] << 24);
+            pos += 8;
+            if (rlen > (size_t)n - pos) break;
+            const uint8_t *payload = wire + pos;
             pos += rlen;
-            if (!txt.length) continue;
-            if (kind == 1 && !title) {
-                title = txt;
-            } else if (kind == 2) {
-                [lines addObject:[[SMThumbnailLine alloc] initWithText:txt isCode:(isCode != 0)]];
+
+            if (kind == 1) { // REC_BLOCK_START
+                if (a == 1 || a == 2 || a == 3 || a == 4 || a == 8 || a == 10 || a == 11) {
+                    [cur setString:@""];
+                    curBlk = a;
+                    curIsCode = (a == 3 || a == 11);
+                    inBlock = YES;
+                }
+            } else if (kind == 2 && inBlock && cur.length < 512) { // REC_RUN
+                NSString *s = [[NSString alloc] initWithBytes:payload length:rlen encoding:NSUTF8StringEncoding];
+                if (s.length) [cur appendString:s];
+            } else if (kind == 4 && inBlock && cur.length < 512) { // REC_BREAK
+                [cur appendString:@" "];
+            } else if (kind == 5 && inBlock) { // REC_BLOCK_END
+                inBlock = NO;
+                if (curIsCode) {
+                    for (NSString *cl in [cur componentsSeparatedByString:@"\n"]) {
+                        if (lines.count >= 24) break;
+                        NSString *c = cl.length > 256 ? [cl substringToIndex:256] : cl;
+                        [lines addObject:[[SMThumbnailLine alloc] initWithText:c isCode:YES]];
+                    }
+                } else {
+                    NSString *t = [cur stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                    if (t.length) {
+                        if (!title && curBlk == 2) {
+                            title = t.length > 180 ? [t substringToIndex:180] : t;
+                        } else if (lines.count < 24) {
+                            NSString *c = t.length > 256 ? [t substringToIndex:256] : t;
+                            [lines addObject:[[SMThumbnailLine alloc] initWithText:c isCode:NO]];
+                        }
+                    }
+                }
             }
         }
     }
+    free(wire);
 
     if (!title.length) {
         title = filename.length > 180 ? [filename substringToIndex:180] : filename;

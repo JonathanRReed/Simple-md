@@ -9,6 +9,7 @@ extern const NSUInteger SMPreviewByteLimit;
 // itself, allowing normal files inside symlinked parent directories like /tmp).
 NSData * _Nullable SMReadRegularFile(NSURL *url, NSUInteger limit, NSError **error);
 
+#ifndef SM_THUMBNAIL_ONLY
 @interface SMPreviewSource : NSObject
 @property (nonatomic, copy, readonly) NSData *utf8Bytes;
 @property (nonatomic, copy, readonly) NSString *text;
@@ -21,5 +22,6 @@ NSData * _Nullable SMReadRegularFile(NSURL *url, NSUInteger limit, NSError **err
                            limit:(NSUInteger)byteLimit
                            error:(NSError **)error;
 @end
+#endif
 
 NS_ASSUME_NONNULL_END

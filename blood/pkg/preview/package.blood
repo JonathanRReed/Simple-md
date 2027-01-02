@@ -8,6 +8,6 @@ Package {
         Dep { name: "text", source: .Path { path: "../text" } }
     ]
     ffi: Ffi {
-        symbols: ["sm_preview_parse", "sm_preview_thumb"]
+        symbols: ["sm_preview_parse"]
     }
 }

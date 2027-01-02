@@ -6,6 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface BloodPreview : NSViewController <QLPreviewingController>
 
+#ifdef SM_PREVIEW_TESTING
 // Headless rendering helpers for local/CI proofs (no window required).
 + (nullable NSAttributedString *)renderAttributedStringForURL:(NSURL *)url
                                                          dark:(BOOL)dark
@@ -22,6 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (CGFloat)currentScrollYForTesting;
 - (NSString *)currentRenderedStringForTesting;
 - (void)waitForBackgroundWorkForTesting;
+#endif
 
 @end
 

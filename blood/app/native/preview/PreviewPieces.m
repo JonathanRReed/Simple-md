@@ -426,7 +426,8 @@ NSAttributedString *SMBuildAttributedStringFromWire(const uint8_t *wire,
                 if (task == 1) prefix = @"☐ ";
                 else if (task == 2) prefix = @"☑ ";
                 else prefix = (rlen > 0) ? utf8StringFromBytes(payload, rlen) : @"• ";
-                NSDictionary *pa = runAttributes(task == 2 ? SMStyleLink : SMStyleMuted, SMBlkPara, 0, curQuoteDepth, curAlertKind, curPS, styles);
+                NSMutableDictionary *pa = [runAttributes(SMStyleMuted, SMBlkPara, 0, curQuoteDepth, curAlertKind, curPS, styles) mutableCopy];
+                if (task == 2) pa[NSForegroundColorAttributeName] = styles.accentColor;
                 [out appendAttributedString:[[NSAttributedString alloc] initWithString:prefix attributes:pa]];
                 blockHasContent = YES;
             } else if (a == SMBlkRule) {

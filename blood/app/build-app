@@ -40,7 +40,7 @@ build_extensions() {
     mkdir -p "$prev_contents/MacOS"
     cp "$src/Info.plist" "$prev_contents/Info.plist"
     plutil -lint -s "$prev_contents/Info.plist"
-    xcrun clang -Oz -fobjc-arc -Wall -Werror -target arm64-apple-macos15.0 \
+    xcrun clang -Oz -flto -fobjc-arc -fvisibility=hidden -fno-objc-exceptions -Wall -Werror -target arm64-apple-macos15.0 \
         -fapplication-extension -e _NSExtensionMain \
         -Wl,-dead_strip -Wl,-rpath,@loader_path/../../../../Frameworks \
         -framework Foundation -framework AppKit -framework QuickLookUI \
@@ -54,7 +54,7 @@ build_extensions() {
     mkdir -p "$thumb_contents/MacOS"
     cp "$src/Thumbnail.plist" "$thumb_contents/Info.plist"
     plutil -lint -s "$thumb_contents/Info.plist"
-    xcrun clang -Oz -fobjc-arc -Wall -Werror -target arm64-apple-macos15.0 \
+    xcrun clang -Oz -flto -fobjc-arc -fvisibility=hidden -fno-objc-exceptions -DSM_THUMBNAIL_ONLY -Wall -Werror -target arm64-apple-macos15.0 \
         -fapplication-extension -e _NSExtensionMain \
         -Wl,-dead_strip -Wl,-rpath,@loader_path/../../../../Frameworks \
         -framework Foundation -framework AppKit -framework QuickLookThumbnailing \

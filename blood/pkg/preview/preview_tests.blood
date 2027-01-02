@@ -156,16 +156,16 @@ test "deep nesting and long line and broken utf8" {
     assert extract_words(bout).contains("Hi")
 }
 
-test "thumbnail extracts title and code lines" {
+test "thumbnail wire projection extracts title and code lines" {
     let src = "---\ntitle: Ignored\n---\n\n# Birch Island Ferry\n\nFirst paragraph line.\n\n```python\ndef sail():\n    return 1\n```\n"
-    let buf = Vec.filled<u8>(8192, 0u8)
-    let n = preview_thumb(src, 0, mut buf)
-    assert n > 8
-    assert buf[0] == 'S' && buf[1] == 'M' && buf[2] == 'T' && buf[3] == 'H'
-    let raw = std.text.from_utf8_lossy(buf[8..n])
-    assert raw.contains("Birch Island Ferry")
-    assert raw.contains("First paragraph line.")
-    assert raw.contains("def sail():")
+    let out = parse_to_vec(src, 0, 16384)
+    assert out.len() > 8
+    assert out[0] == 'S' && out[1] == 'M' && out[2] == 'P' && out[3] == 'V'
+    let words = extract_words(out)
+    assert !words.contains("Ignored")
+    assert words.contains("Birch Island Ferry")
+    assert words.contains("First paragraph line.")
+    assert words.contains("def sail():")
 }
 
 test "matches markdown shown_text words" {
@@ -188,5 +188,54 @@ test "matches markdown shown_text words" {
                 assert got.contains(clean)
             }
         }
+    }
+}
+
+priv fn ascii_word_chars(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < b.len() {
+        let ch = b[i]
+        let is_w = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+        if !is_w { i += 1; continue }
+        let start = i
+        while i < b.len() {
+            let c = b[i]
+            if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { i += 1 } else { break }
+        }
+        if i - start >= 3 { out.push(s[start..i].clone()) }
+    }
+    out
+}
+
+test "repo notes match markdown shown_text word for word" {
+    provide { std.sys.Host } {
+        let list = std.sys.Env.var("PREVIEW_PARITY_FILES") ?? ""
+        if list == "" { return }
+        let checked: u64 = 0
+        for path in list.split("\n") {
+            let p = path.trim()
+            if p == "" { continue }
+            let raw = std.sys.Fs.read(p) catch { _ => assert false }
+            let is_mdx = p.ends_with(".mdx")
+            let opts = markdown.Options {
+                mdx: is_mdx,
+                frontmatter: looks_like_frontmatter(raw),
+                ..markdown.Options.github()
+            }
+            let out = parse_to_vec(raw, if is_mdx { FLAG_MDX } else { 0u32 }, 524288)
+            // Skip parity diff when a huge file hit our documented truncation limit.
+            if out.len() >= 8 && out[5] == 1u8 { checked += 1; continue }
+            let got = extract_words(out)
+            let tree = markdown.parse(raw, opts)
+            let expected = tree.shown_text(raw, 0, raw.len())
+            tree.close()
+            for w in ascii_word_chars(expected) {
+                assert got.contains(w)
+            }
+            checked += 1
+        }
+        assert checked > 0
     }
 }

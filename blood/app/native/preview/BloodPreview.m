@@ -175,7 +175,8 @@
 
 @interface SMPreviewRootView : NSView
 @property (nonatomic, copy, nullable) void (^onAppearanceChange)(BOOL dark);
-@property (nonatomic, copy, nullable) void (^onResize)(NSSize size);
+@property (nonatomic, copy, nullable) void (^onWillResizeOrLayout)(void);
+@property (nonatomic, copy, nullable) void (^onDidResizeOrLayout)(NSSize size);
 @end
 
 @implementation SMPreviewRootView
@@ -196,10 +197,15 @@
 }
 
 - (void)setFrameSize:(NSSize)newSize {
+    if (self.onWillResizeOrLayout) self.onWillResizeOrLayout();
     [super setFrameSize:newSize];
-    if (self.onResize) {
-        self.onResize(newSize);
-    }
+    if (self.onDidResizeOrLayout) self.onDidResizeOrLayout(newSize);
+}
+
+- (void)layout {
+    if (self.onWillResizeOrLayout) self.onWillResizeOrLayout();
+    [super layout];
+    if (self.onDidResizeOrLayout) self.onDidResizeOrLayout(self.bounds.size);
 }
 
 @end
@@ -219,7 +225,7 @@
 @property (nonatomic) BOOL currentDark;
 @property (nonatomic) BOOL hasRendered;
 @property (nonatomic) BOOL pinnedToTop;
-@property (nonatomic) BOOL programmaticScroll;
+@property (nonatomic) NSInteger programmaticScrollDepth;
 @end
 
 @implementation BloodPreview
@@ -284,6 +290,8 @@
     scroll.hasHorizontalScroller = NO;
     scroll.borderType = NSNoBorder;
     scroll.drawsBackground = YES;
+    scroll.automaticallyAdjustsContentInsets = NO;
+    scroll.contentInsets = NSEdgeInsetsZero;
     scroll.documentView = tv;
     scroll.contentView.postsBoundsChangedNotifications = YES;
 
@@ -313,12 +321,21 @@
             [strongSelf applyAppearanceDark:dark];
         }
     };
-    root.onResize = ^(NSSize size) {
+    root.onWillResizeOrLayout = ^{
+        __strong typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.programmaticScrollDepth++;
+    };
+    root.onDidResizeOrLayout = ^(NSSize size) {
         __strong typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
         [strongSelf updateInsetsForWidth:size.width];
+        strongSelf.textView.minSize = NSMakeSize(0.0, strongSelf.scrollView.contentSize.height);
         if (strongSelf.pinnedToTop) {
             [strongSelf scrollToTop];
+        }
+        if (strongSelf.programmaticScrollDepth > 0) {
+            strongSelf.programmaticScrollDepth--;
         }
     };
 
@@ -328,7 +345,7 @@
 
 - (void)clipBoundsDidChange:(NSNotification *)note {
     (void)note;
-    if (self.programmaticScroll) return;
+    if (self.programmaticScrollDepth > 0) return;
     if (self.scrollView.contentView.bounds.origin.y > 2.0) {
         self.pinnedToTop = NO;
     }
@@ -336,13 +353,14 @@
 
 - (void)scrollToTop {
     if (!self.scrollView || !self.textView) return;
-    self.programmaticScroll = YES;
+    self.programmaticScrollDepth++;
     if (self.textStorage.length > 0) {
         [self.layoutManager ensureLayoutForTextContainer:self.textContainer];
     }
+    [self.textView scrollRangeToVisible:NSMakeRange(0, 0)];
     [self.scrollView.contentView scrollToPoint:NSZeroPoint];
     [self.scrollView reflectScrolledClipView:self.scrollView.contentView];
-    self.programmaticScroll = NO;
+    self.programmaticScrollDepth--;
 }
 
 - (void)viewWillAppear {
@@ -405,15 +423,16 @@
     NSAttributedString *attr = SMRenderPreviewFromSource(source, isMDX, width, styles, pics);
 
     self.pinnedToTop = YES;
-    self.programmaticScroll = YES;
+    self.programmaticScrollDepth++;
     [self.textStorage beginEditing];
     [self.textStorage setAttributedString:attr];
     [self.textStorage endEditing];
     [self.textView setSelectedRange:NSMakeRange(0, 0)];
     [self.layoutManager ensureLayoutForTextContainer:self.textContainer];
+    [self.textView scrollRangeToVisible:NSMakeRange(0, 0)];
     [self.scrollView.contentView scrollToPoint:NSZeroPoint];
     [self.scrollView reflectScrolledClipView:self.scrollView.contentView];
-    self.programmaticScroll = NO;
+    self.programmaticScrollDepth--;
     self.hasRendered = YES;
 
     // Re-pin on the next runloop turn in case Quick Look resizes the host view
@@ -466,6 +485,7 @@
     }
 }
 
+#ifdef SM_PREVIEW_TESTING
 // MARK: - Headless Testing Helpers
 
 - (void)waitForBackgroundWorkForTesting {
@@ -520,5 +540,6 @@
     [vc.rootView cacheDisplayInRect:vc.rootView.bounds toBitmapImageRep:rep];
     return rep;
 }
+#endif
 
 @end

@@ -87,14 +87,6 @@ priv fn is_silent_tag(name: [u8]) -> bool {
     eq_icase(name, "svg") || eq_icase(name, "math")
 }
 
-priv fn is_void_tag(name: [u8]) -> bool {
-    eq_icase(name, "br") || eq_icase(name, "hr") || eq_icase(name, "img") ||
-    eq_icase(name, "input") || eq_icase(name, "meta") || eq_icase(name, "link") ||
-    eq_icase(name, "source") || eq_icase(name, "area") || eq_icase(name, "base") ||
-    eq_icase(name, "col") || eq_icase(name, "embed") || eq_icase(name, "param") ||
-    eq_icase(name, "track") || eq_icase(name, "wbr")
-}
-
 priv fn style_for_tag(name: [u8]) -> u8 {
     if eq_icase(name, "b") || eq_icase(name, "strong") || eq_icase(name, "th") { STYLE_BOLD }
     else if eq_icase(name, "i") || eq_icase(name, "em") || eq_icase(name, "var") || eq_icase(name, "cite") || eq_icase(name, "dfn") { STYLE_ITALIC }
@@ -197,10 +189,42 @@ priv struct WornTag {
     style: u8
 }
 
+priv fn push_uint_ascii(mut out: std.bytes.Bytes, v: u64) {
+    if v == 0 { out.push_byte('0'); return }
+    let tmp: [u8; 20] = [0; 20]
+    let n: u64 = 0
+    let x = v
+    while x > 0 && n < 20 {
+        tmp[n] = (48u64 + (x % 10)).to_u8()
+        x /= 10
+        n += 1
+    }
+    while n > 0 {
+        n -= 1
+        out.push_byte(tmp[n])
+    }
+}
+
+priv fn format_num_dot(n: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    push_uint_ascii(mut b, n)
+    b.push_byte('.')
+    b.push_byte(' ')
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+priv fn format_bracket_num(n: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte('[')
+    push_uint_ascii(mut b, n)
+    b.push_byte(']')
+    std.text.from_utf8_lossy(b.view_of())
+}
+
 priv struct State {
     w: Writer
     opts: markdown.Options
-    links: Map<u64, str>
+    links: Vec<(u64, str)>
     notes: Vec<u64>
     note_order: Vec<u64>
     tokens_seen: u64 = 0
@@ -263,7 +287,7 @@ priv fn State.new(cap: u64, opts: markdown.Options, input_truncated: bool) -> St
     State {
         w: Writer.new(cap, input_truncated),
         opts,
-        links: Map.new(),
+        links: [],
         notes: [],
         note_order: [],
         lists: [],
@@ -527,7 +551,9 @@ priv fn State.close_link_or_image(mut s: State, value: u32) {
             let skip: u64 = if o.picture { 2 } else { 1 }
             if cut > skip { key = markdown.label_key(o.raw.view_of()[skip..cut], s.opts.modern) }
         }
-        if s.links.get_view(key) is .Some(found) { url = found.to_owned() }
+        for (k, u) in s.links {
+            if k == key { url = u.clone(); break }
+        }
     }
     if o.picture {
         let alt = std.text.from_utf8_lossy(o.alt.view_of())
@@ -740,7 +766,8 @@ priv fn State.handle_inline(mut s: State, t: markdown.Token, d: [u8]) {
                 }
             }
             if num > 0 && !s.in_alt() {
-                s.push_styled("[$num]", s.current_style() | STYLE_SUP | STYLE_LINK)
+                let bnum = format_bracket_num(num)
+                s.push_styled(std.bytes.of_str(bnum), s.current_style() | STYLE_SUP | STYLE_LINK)
                 s.last_was_space = false
             } else {
                 s.append_text(d, false)
@@ -916,7 +943,7 @@ priv fn State.process_token(mut s: State, t: markdown.Token, source: [u8]) {
         s.item_task = (t.value & 3).to_u8()
         if !s.lists.is_empty() && s.lists[s.lists.len() - 1].ordered {
             let n = s.lists[s.lists.len() - 1].next_num
-            s.item_mark = "$n. "
+            s.item_mark = format_num_dot(n)
             s.lists[s.lists.len() - 1].next_num = n + 1
         } else {
             s.item_mark = "• "
@@ -939,7 +966,7 @@ priv fn State.process_token(mut s: State, t: markdown.Token, source: [u8]) {
         if digits {
             let idx = s.lists.len() - 1
             if s.lists[idx].next_num == 2 {
-                s.item_mark = "$n. "
+                s.item_mark = format_num_dot(n)
                 s.lists[idx].next_num = n + 1
             }
         }
@@ -1134,12 +1161,35 @@ pub fn parse_into(source: [u8], flags: u32, mut out: [u8]) -> u64 {
     let state = State.new(out.len(), opts, input_truncated)
 
     if tree.has_definitions() {
-        for def in tree.definitions(src) {
-            if def.unused { continue }
-            if def.note {
-                state.notes.push(def.key)
-            } else {
-                state.links.insert(def.key, def.url.clone())
+        // Lightweight definition scan (avoids pulling in `Tree.definitions` + `Map`).
+        let in_d = false
+        let d_label = std.bytes.Bytes.new()
+        let d_target = std.bytes.Bytes.new()
+        tree.tokens(0, src.len()) { t =>
+            let k = t.kind
+            if k == markdown.FOOT_MARK && t.to > t.from && t.to <= src.len() {
+                let fkey = markdown.note_key_of(src[t.from..t.to], opts)
+                let exists = false
+                for x in state.notes { if x == fkey { exists = true; break } }
+                if !exists && state.notes.len() < 256 { state.notes.push(fkey) }
+            } else if k == markdown.DEFINITION {
+                in_d = true
+                d_label.clear()
+                d_target.clear()
+            } else if k == markdown.DEFINITION_END {
+                if in_d && !d_label.is_empty() && state.links.len() < 512 {
+                    let lkey = markdown.label_key(d_label.view_of(), opts.modern)
+                    let exists = false
+                    for (ek, _) in state.links { if ek == lkey { exists = true; break } }
+                    if !exists {
+                        let u = markdown.decode(trim_slice(d_target.view_of()), opts)
+                        state.links.push((lkey, u))
+                    }
+                }
+                in_d = false
+            } else if in_d && t.to > t.from && t.to <= src.len() {
+                if k == markdown.LABEL && d_label.len() < 1024 { d_label.push_bytes(src[t.from..t.to]) }
+                else if k == markdown.TARGET && d_target.len() < 2048 { d_target.push_bytes(src[t.from..t.to]) }
             }
         }
     }
@@ -1163,125 +1213,8 @@ pub fn parse_into(source: [u8], flags: u32, mut out: [u8]) -> u64 {
 
 /// Parse Markdown/MDX bytes with `pkg/markdown` and write styled preview records
 /// into `out`. Returns bytes written (0 on invalid/tiny buffer).
+/// Used by both `BloodPreview.appex` and `BloodThumbnail.appex`.
 @export("sm_preview_parse")
 pub fn preview_parse(source: [u8], flags: u32, mut out: [u8]) -> u64 {
     parse_into(source, flags, mut out)
-}
-
-/// Extract a thumbnail card (first heading title + up to 24 visible body/code
-/// lines) using the exact same `pkg/markdown` reader.
-/// Wire format: 4-byte magic "SMTH", u8 version=1, u8 reserved=0, u16 count,
-/// then records: u8 kind (1=title, 2=line), u8 is_code (0/1), u16 len, UTF-8 bytes.
-@export("sm_preview_thumb")
-pub fn preview_thumb(source: [u8], flags: u32, mut out: [u8]) -> u64 {
-    if out.len() < 16 { return 0 }
-    // Parse into a temporary styled stream (capped tightly for thumbnails) and
-    // project directly into title + up to 24 visible lines so thumbnails and
-    // Finder previews share 100% of the same parsing, frontmatter, HTML, and MDX rules.
-    let tmp = Vec.filled<u8>(65536, 0u8)
-    let n = parse_into(source, flags, mut tmp)
-    if n < 8 { return 0 }
-    let stream = tmp[0..n]
-
-    let title = std.bytes.Bytes.new()
-    let has_title = false
-    let lines: Vec<(bool, std.bytes.Bytes)> = []
-    let cur = std.bytes.Bytes.new()
-    let cur_blk: u8 = 0
-    let cur_is_code = false
-    let in_block = false
-
-    let pos: u64 = 8
-    while pos + 8 <= n {
-        let kind = stream[pos]
-        let a = stream[pos + 1]
-        let rlen = stream[pos + 4].to_u64() |
-                   (stream[pos + 5].to_u64() << 8) |
-                   (stream[pos + 6].to_u64() << 16) |
-                   (stream[pos + 7].to_u64() << 24)
-        pos += 8
-        if pos + rlen > n { break }
-        let payload = stream[pos..pos + rlen]
-        pos += rlen
-
-        if kind == REC_BLOCK_START {
-            if a == BLK_HEADING || a == BLK_PARA || a == BLK_LIST_ITEM || a == BLK_CODE || a == BLK_MATH || a == BLK_TABLE_CELL || a == BLK_FOOTNOTE {
-                cur.clear()
-                cur_blk = a
-                cur_is_code = (a == BLK_CODE || a == BLK_MATH)
-                in_block = true
-            }
-        } else if kind == REC_RUN && in_block {
-            if cur.len() < 512 {
-                let take = std.num.min(payload.len(), 512 - cur.len())
-                cur.push_bytes(payload[0..take])
-            }
-        } else if kind == REC_BREAK && in_block {
-            if cur.len() < 512 { cur.push_byte(' ') }
-        } else if kind == REC_BLOCK_END && in_block {
-            in_block = false
-            if cur_is_code {
-                // Split code block into individual lines for thumbnail cards.
-                let view = cur.view_of()
-                let s0: u64 = 0
-                while s0 < view.len() && lines.len() < MAX_THUMB_LINES.to_u64() {
-                    let nl = std.bytes.find_byte(view, s0, view.len(), '\n')
-                    let seg = view[s0..nl]
-                    let lb = std.bytes.Bytes.new()
-                    lb.push_bytes(seg)
-                    lines.push((true, lb))
-                    s0 = if nl < view.len() { nl + 1 } else { view.len() }
-                }
-            } else {
-                let t = trim_slice(cur.view_of())
-                if !t.is_empty() {
-                    if !has_title && cur_blk == BLK_HEADING {
-                        let take = std.num.min(t.len(), 180u64)
-                        title.push_bytes(t[0..take])
-                        has_title = true
-                    } else if lines.len() < MAX_THUMB_LINES.to_u64() {
-                        let lb = std.bytes.Bytes.new()
-                        let take = std.num.min(t.len(), 256u64)
-                        lb.push_bytes(t[0..take])
-                        lines.push((false, lb))
-                    }
-                }
-            }
-            if has_title && lines.len() >= MAX_THUMB_LINES.to_u64() { break }
-        }
-    }
-
-    // Write compact thumbnail wire buffer.
-    let w = std.bytes.Bytes.new()
-    w.push_byte('S')
-    w.push_byte('M')
-    w.push_byte('T')
-    w.push_byte('H')
-    w.push_byte(1u8)
-    w.push_byte(0u8)
-    let total_recs = (if has_title { 1u64 } else { 0u64 }) + lines.len()
-    w.push_byte((total_recs & 255).to_u8())
-    w.push_byte(((total_recs >> 8) & 255).to_u8())
-
-    if has_title {
-        let tv = title.view_of()
-        w.push_byte(THUMB_TITLE)
-        w.push_byte(0u8)
-        w.push_byte((tv.len() & 255).to_u8())
-        w.push_byte(((tv.len() >> 8) & 255).to_u8())
-        w.push_bytes(tv)
-    }
-    for (is_code, lb) in lines {
-        let lv = lb.view_of()
-        if w.len() + 4 + lv.len() > out.len() { break }
-        w.push_byte(THUMB_LINE)
-        w.push_byte(if is_code { 1u8 } else { 0u8 })
-        w.push_byte((lv.len() & 255).to_u8())
-        w.push_byte(((lv.len() >> 8) & 255).to_u8())
-        w.push_bytes(lv)
-    }
-    let view = w.view_of()
-    let written = std.num.min(view.len(), out.len())
-    for i in 0..written { out[i] = view[i] }
-    written
 }

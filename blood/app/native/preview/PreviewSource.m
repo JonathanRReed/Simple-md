@@ -58,6 +58,7 @@ NSData *SMReadRegularFile(NSURL *url, NSUInteger limit, NSError **error) {
     return buf;
 }
 
+#ifndef SM_THUMBNAIL_ONLY
 // Trim a truncated buffer at the last complete UTF-8 scalar boundary when the
 // lookahead byte shows a valid multi-byte sequence was split by the byte cap.
 static NSUInteger utf8PrefixEnd(const uint8_t *bytes, NSUInteger size, NSUInteger totalCount) {
@@ -190,3 +191,4 @@ static NSString *decodeLossyUTF8(const uint8_t *bytes, NSUInteger len) {
 }
 
 @end
+#endif

@@ -9,7 +9,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Exported by shared libBloodPreview.dylib (built from blood/pkg/preview + pkg/markdown).
 extern uint64_t sm_preview_parse(const uint8_t *src, size_t len, uint32_t flags, uint8_t *out, size_t cap);
-extern uint64_t sm_preview_thumb(const uint8_t *src, size_t len, uint32_t flags, uint8_t *out, size_t cap);
 extern int32_t blood_thread_enter(void);
 extern void blood_thread_leave(void);
 
