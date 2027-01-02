@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess as sp
 import sys
+import threading
 import time
 import traceback
 
@@ -254,9 +255,19 @@ def install():
         note("installed size is 5.8 MB", size == 5812306, bytes=size)
     elif win:
         Path(str(package)+":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
-        os.startfile(package)
+        # The double click returns only when Windows has its answer to the warning about a downloaded file.
+        threading.Thread(target=os.startfile, args=(package,), daemon=True).start()
         time.sleep(6)
-        look("setup-after-double-click")
+        warned = words(look("setup-after-double-click"))
+        note("what Windows says about the file", None, shown=warned[:500])
+        if "more info" in warned.lower():
+            press("More info")
+            look("more-info")
+            press("Run anyway")
+        elif "security warning" in warned.lower() or "verif" in warned.lower():
+            press("Run", last=False) if not press("Run ") else None
+        time.sleep(4)
+        look("setup-after-the-warning")
         for i in range(8):
             if (Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood/SimpleMD Blood.exe").exists() and i > 1:
                 break
