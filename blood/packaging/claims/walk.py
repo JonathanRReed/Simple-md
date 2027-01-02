@@ -24,7 +24,7 @@ NOTES.mkdir(exist_ok=True)
 SETTINGS = HOME/".config/simplemd-blood"
 NAME = "SimpleMD Blood.exe" if win else "simplemd-blood"
 results, count, case_name = [], 0, ""
-SUMS = {"SimpleMD-Blood-macOS-arm64.dmg": "aacdcad938bdbea443efe0a02808b822c37542fbd86c9696a20fde4dc0f9a11b",
+SUMS = {"SimpleMD-Blood-macOS-arm64.dmg": "7dfc593ae74218ccd06fc7d98f16b8c894b69f1f6223af848e14e829722540da",
         "SimpleMD-Blood-Windows-x64-Setup.exe": "afb9d2cd8bad4208ebfd922febe37148d2daaf4808d957a6cd2e5805c33af21e",
         "SimpleMD-Blood-Linux-x64.deb": "3ce31f2f678597ca6ffc9bdc26accaa09825364f45a2b85ce6392ce27b52ee49"}
 
