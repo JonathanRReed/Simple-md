@@ -80,7 +80,8 @@ def test(folder,tool,mode,updated,dark=False,initial=before,count=3):
             with Image.open(frame) as im:
                 assert im.size==(2168,1408)
                 rgb=im.convert("RGB")
-                accent=max((n,c) for n,c in rgb.getcolors(100000) if c[0]-c[2]>60)[1]
+                controls=rgb.crop((0,1300,2168,1408))
+                accent=max((n,c) for n,c in controls.getcolors(100000) if c[0]-c[2]>60)[1]
             dest=out/(name+".png")
             subprocess.run([tool,frame,dest,"100e0c" if dark else "e8e0d5","ede7dc" if dark else "1d1b18",bytes(accent).hex(),str(int(dark)),"0",note.name],env=env,check=True)
         if proc.returncode: raise AssertionError((mode,log[-1200:]))
