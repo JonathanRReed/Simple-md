@@ -220,35 +220,21 @@ static void testLinearInlinePerformance(NSURL *folder) {
         CHECK(ms < 100.0, @"256 KB line of %@ took %.1f ms (limit 100 ms)", name, ms);
     }
 
-    // Verify ~2x linear scaling (128 KB -> 256 KB) for every delimiter and the mix.
-    // Measure pure parser time (independent of NSTextView wrapping) to confirm O(N) scaling.
+    // A line 16 times as long may take about 16 times as long. Quadratic work would take 256 times as
+    // long, so 48 leaves room for a busy Mac and none for the old fault. Pure parser time, best of three.
     SMPreviewStyleCache *styles = [SMPreviewStyleCache sharedForDark:NO];
     for (NSArray<NSString *> *spec in cases) {
-        NSString *pat = spec[1];
-        NSString *s64 = repeatPatternToBytes(pat, 64 * 1024);
-        NSString *s128 = repeatPatternToBytes(pat, 128 * 1024);
-        NSString *s256 = repeatPatternToBytes(pat, 256 * 1024);
-        double t64 = INFINITY, t128 = INFINITY, t256 = INFINITY;
-        for (int rep = 0; rep < 3; rep++) {
-            double a0 = SMPreviewNowMs();
-            SMMarkdownParser *p64 = [[SMMarkdownParser alloc] initWithBody:s64 isMDX:YES truncated:NO contentWidth:620 styles:styles pictures:nil];
-            [p64 parseNextWithCharBudget:NSUIntegerMax deadlineMs:a0 + 1000 timedOut:nil];
-            t64 = fmin(t64, SMPreviewNowMs() - a0);
-
-            double b0 = SMPreviewNowMs();
-            SMMarkdownParser *p128 = [[SMMarkdownParser alloc] initWithBody:s128 isMDX:YES truncated:NO contentWidth:620 styles:styles pictures:nil];
-            [p128 parseNextWithCharBudget:NSUIntegerMax deadlineMs:b0 + 1000 timedOut:nil];
-            t128 = fmin(t128, SMPreviewNowMs() - b0);
-
-            double c0 = SMPreviewNowMs();
-            SMMarkdownParser *p256 = [[SMMarkdownParser alloc] initWithBody:s256 isMDX:YES truncated:NO contentWidth:620 styles:styles pictures:nil];
-            [p256 parseNextWithCharBudget:NSUIntegerMax deadlineMs:c0 + 1000 timedOut:nil];
-            t256 = fmin(t256, SMPreviewNowMs() - c0);
+        NSString *bodies[2] = { repeatPatternToBytes(spec[1], 64 * 1024), repeatPatternToBytes(spec[1], 1024 * 1024) };
+        double best[2] = { INFINITY, INFINITY };
+        for (int rep = 0; rep < 3; rep++) for (int i = 0; i < 2; i++) {
+            double start = SMPreviewNowMs();
+            SMMarkdownParser *parser = [[SMMarkdownParser alloc] initWithBody:bodies[i] isMDX:YES truncated:NO contentWidth:620 styles:styles pictures:nil];
+            [parser parseNextWithCharBudget:NSUIntegerMax deadlineMs:start + 5000 timedOut:nil];
+            best[i] = fmin(best[i], SMPreviewNowMs() - start);
         }
-        double ratio = t256 / fmax(t128, 0.5);
-        CHECK(t256 < 60.0 && ratio < 2.8,
-              @"Non-linear scaling for '%@': 64K=%.1fms 128K=%.1fms 256K=%.1fms ratio=%.2fx",
-              pat, t64, t128, t256, ratio);
+        double ratio = best[1] / best[0];
+        CHECK(ratio < 48.0, @"Non-linear scaling for '%@': 64K=%.1fms 1M=%.1fms ratio=%.1fx", spec[1], best[0], best[1], ratio);
+        printf("  growth %-8s: %.1f times for 16 times the text\n", spec[0].UTF8String, ratio);
     }
 
     printf("Linear 256 KB lines passed (worst 256 KB prepare: %.1f ms, < 100 ms limit)\n", worst256);
