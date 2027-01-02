@@ -19,10 +19,13 @@ jobs:
       fail-fast: false
       matrix:
         system: [Mac]
-        part: [watch]
-        turn: [1, 2, 3, 4]
+        part: [writing, changes, dialogs, replace, rest, fronts, settings, last]
+        turn: [1]
         include:
-          - {system: Mac, runner: macos-26, artifact: signed-mac-image, run: 53257528598, old: SimpleMD-0.5.0-mac-arm64.dmg}
+          - {system: Mac, runner: macos-26, artifact: signed-mac-image, run: 53268724576, old: SimpleMD-0.5.0-mac-arm64.dmg}
+          - {system: Mac, part: last, turn: 2, runner: macos-26, artifact: signed-mac-image, run: 53268724576, old: SimpleMD-0.5.0-mac-arm64.dmg}
+          - {system: Mac, part: last, turn: 3, runner: macos-26, artifact: signed-mac-image, run: 53268724576, old: SimpleMD-0.5.0-mac-arm64.dmg}
+          - {system: Mac, part: last, turn: 4, runner: macos-26, artifact: signed-mac-image, run: 53268724576, old: SimpleMD-0.5.0-mac-arm64.dmg}
     defaults:
       run:
         shell: bash

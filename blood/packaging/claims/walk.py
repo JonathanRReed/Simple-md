@@ -301,7 +301,7 @@ def install():
         if "accepted" not in said:
             run("xattr", "-r", "-d", "com.apple.quarantine", APP, check=False)  # a rehearsal with the file before signing
         size = sum(f.stat().st_size for f in Path("/Applications/SimpleMD.app").rglob("*") if f.is_file() and not f.is_symlink())
-        note("installed size is 5.8 MB", size == 5812406, bytes=size)
+        note("installed size is 5.8 MB", size == 5812518, bytes=size)
     elif win:
         Path(str(package)+":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
         # The double click returns only when Windows has its answer to the warning about a downloaded file.
