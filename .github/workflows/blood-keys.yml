@@ -1,0 +1,57 @@
+name: Press the cursor keys on a Mac
+# Opens the Mac app in a window, presses every key that moves the cursor and reads where the next letter lands. Publishes nothing.
+# KEYS holds "signed RUN" or "plain RUN": which finished run the app comes from.
+on:
+  push:
+    branches: [blood]
+    paths: [blood/packaging/claims/KEYS]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: blood-keys
+  cancel-in-progress: true
+jobs:
+  keys:
+    name: Press the keys
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Read which app
+        id: app
+        run: |
+          read -r kind run < blood/packaging/claims/KEYS
+          [[ $kind =~ ^(signed|plain)$ && $run =~ ^[0-9]+$ ]]
+          [ "$kind" = signed ] && name=signed-mac-image || name=simplemd-blood-macos-arm64
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ steps.app.outputs.name }}
+          path: ${{ runner.temp }}/app
+          run-id: ${{ steps.app.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Press the keys
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/app"
+          if [ -f SimpleMD-Blood-macOS-arm64.zip ]; then
+            ditto -x -k SimpleMD-Blood-macOS-arm64.zip /Applications
+          else
+            mkdir "$RUNNER_TEMP/volume"
+            hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume" SimpleMD-Blood-macOS-arm64.dmg
+            ditto "$RUNNER_TEMP/volume/SimpleMD Blood.app" "/Applications/SimpleMD Blood.app"
+            hdiutil detach "$RUNNER_TEMP/volume"
+          fi
+          cd "$GITHUB_WORKSPACE/blood/packaging/claims"
+          clang -fobjc-arc -framework Cocoa hand.m -o "$RUNNER_TEMP/hand"
+          HAND="$RUNNER_TEMP/hand" python3 -Bu keys.py "/Applications/SimpleMD Blood.app" "$RUNNER_TEMP/keys"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: keys
+          path: ${{ runner.temp }}/keys
+          retention-days: 14
