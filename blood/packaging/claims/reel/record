@@ -673,10 +673,10 @@ def record_take(
                             "```",
                             "",
                         ],
-                        delay_ms=22,
-                        between_ms=40,
+                        delay_ms=18,
+                        between_ms=30,
                     )
-                    drv.wait(1100)
+                    drv.wait(900)
                     return {}
 
                 if take == "e":
@@ -712,35 +712,27 @@ def record_take(
                     return {}
 
                 if take == "h":
-                    # Save inside docs so SIMPLEMD_BLOOD_EDIT_ONLY authorizes the PDF destination.
-                    pdf_dir = docs / "pdf-out"
-                    pdf_dir.mkdir(exist_ok=True)
+                    # NSSavePanel already opens inside `docs` (inside SIMPLEMD_BLOOD_EDIT_ONLY)
+                    # with `RUNBOOK.pdf` prefilled, so Return saves directly to docs/RUNBOOK.pdf.
                     drv.wait(850)
                     open_palette_command(drv, "Dark")
                     drv.sync()
                     dark_ns = clock_ns()
-                    drv.wait(1150)
-                    drv.sync()
-                    # Open REAL Export as PDF dialog, navigate via Cmd+Shift+G into docs/pdf-out.
-                    dialog_open_ns = clock_ns()
-                    open_palette_command(drv, "Export as PDF")
-                    drv.wait(650)
-                    drv.key(KEY_G, FLAG_CMD | FLAG_SHIFT)  # Go to Folder inside NSSavePanel
-                    drv.wait(350)
-                    drv.send(f"type 14 {pdf_dir}")
-                    drv.wait(220)
-                    drv.key(KEY_RETURN)
-                    drv.wait(350)
-                    drv.key(KEY_RETURN)  # Confirm Save into docs/pdf-out/RUNBOOK.pdf
                     drv.wait(1200)
                     drv.sync()
+                    dialog_open_ns = clock_ns()
+                    open_palette_command(drv, "Export as PDF")
+                    drv.wait(850)
+                    drv.key(KEY_RETURN)  # Confirm Save into docs/RUNBOOK.pdf
+                    drv.wait(1300)
+                    drv.sync()
                     dialog_done_ns = clock_ns()
-                    drv.wait(3300)
+                    drv.wait(3600)
                     return {
                         "dark_ns": dark_ns,
                         "export_dialog_open_ns": dialog_open_ns,
                         "export_dialog_done_ns": dialog_done_ns,
-                        "pdf_dir": str(pdf_dir),
+                        "pdf_dir": str(docs),
                     }
                 return {}
 
@@ -753,8 +745,8 @@ def record_take(
                 events["saved_95"] = "95%" in disk_after
                 print(f"  [take b] disk after Save My Version has 95%: {events['saved_95']}", flush=True)
             if take == "h":
-                pdf_src = Path(info["pdf_dir"]) if info.get("pdf_dir") else (docs / "pdf-out")
-                pdfs = list(pdf_src.glob("*.pdf"))
+                pdf_src = Path(info["pdf_dir"]) if info.get("pdf_dir") else docs
+                pdfs = sorted(pdf_src.glob("*.pdf"))
                 print(f"  [take h] exported PDFs: {[p.name for p in pdfs]}", flush=True)
                 if pdfs:
                     out_pdf_dir = folder / "pdf-out"
