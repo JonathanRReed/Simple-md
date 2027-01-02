@@ -50,7 +50,7 @@ def test(folder,tool,mode,updated,dark=False,initial=before,count=3):
         shot("restored")
         rows.extend(["click","reader-idle","in-read",source(updated),"changes-count 3","undo-button hidden","open-removal 1","removal-state true true false"])
         shot("pair")
-        rows.extend(["key 27 0","notice-idle","at-button Mark Seen","click","reader-idle","changes-count 0",source(updated),"undo-button shown"])
+        rows.extend(["key 27 0","notice-idle","at-button 3 changes","click","at-button Mark Seen","click","reader-idle","changes-count 0",source(updated),"undo-button shown"])
         shot("cleared")
         rows.extend(["click","reader-idle","in-read","changes-count 3",source(updated),"menu 42","changes-count 0","undo-button shown"])
     elif mode=="boundary":
@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as tmp:
     later=after.replace("chart","graph")
     script=again/"steps"
     script.write_text("\n".join([f"open {note}","reader-idle",f"shot {again}/first.png","wait-for-writer","reader-idle",
-        "changes-count 3","at-button Mark Seen","click","changes-count 0",source(after),"undo-button shown",
+        "changes-count 3","at-button 3 changes","click","at-button Mark Seen","click","changes-count 0",source(after),"undo-button shown",
         f"shot {again}/second.png","wait-for-writer 2","reader-idle",source(later),"changes-count 1","undo-button hidden",
         "open-removal 0","removal-copy","say"])+"\n")
     with subprocess.Popen([exe,"--headless-drive",script],env=env,text=True,stderr=subprocess.PIPE) as proc:

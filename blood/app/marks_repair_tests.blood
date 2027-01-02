@@ -1,6 +1,6 @@
 namespace app
 
-test "marks repair fault 4 and 11: Mark Seen button uses pane-local hit box and hides in Edit and Source" {
+test "marks repair fault 4 and 11: change count uses pane-local hit box and hides in Edit and Source" {
     let state = std.sync.Shared.new_mutex(page.EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { page.Even(state) } {
@@ -9,8 +9,11 @@ test "marks repair fault 4 and 11: Mark Seen button uses pane-local hit box and 
         p.picker.kind = TAB_LIST
         p.picker.docked = true
         p.picker.width = 180.0
+        p.sidebar = 180.0
         assert p.left() == 180.0
-        p.draw_seen(box(0.0, 0.0, p.w, p.h))
+        let piece=page.DiffPiece {old_from:0,old_to:3,new_from:0,new_to:0,same:false}
+        p.changes.items.push(page.Change {piece,from:0,to:0})
+        p.draw_change_list(box(0.0, 0.0, p.w, p.h))
         assert p.buttons.len() == 1
         let b: view Press = p.buttons[0]
         // Stored in pane-local coordinates (14..119), so a click at x=220 pane-local never hits it.
@@ -21,7 +24,7 @@ test "marks repair fault 4 and 11: Mark Seen button uses pane-local hit box and 
         let ctrls = p.controls()
         let found = false
         for c in ctrls {
-            if c.label == "Mark Seen" {
+            if c.label == "1 change" {
                 assert c.at.x == 194.0
                 found = true
             }
@@ -136,4 +139,15 @@ test "marks repair screen-reader label: one of two words stays Deleted and group
     let g = page.diff_document_changes(std.bytes.of_str("Rain fell all day."), std.bytes.of_str("Snow covered every trail."), .None, .None, true)
     assert g.removals.len() == 1 && g.removals[0].grouped
     assert removal_label(g.removals[0]).starts_with("Changed: ")
+}
+
+test "changes list keeps the Mark Seen menu shortcut" {
+    let found=false
+    for item in menu_book(true).entries {
+        if item.tag==MARK_SEEN {
+            assert item.key=="M" && item.keys==(CMD | SHIFT) && item.label=="Mark Seen"
+            found=true
+        }
+    }
+    assert found
 }

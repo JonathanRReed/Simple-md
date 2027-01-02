@@ -171,6 +171,7 @@ priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
 /// Moves what moves by itself and makes the page complete for drawing.
 pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>) -> bool needs { page.Shaper } {
     let i = at ?? { return false }
+    if p.list.open { p.prepare_change_list(papers[i].content()) }
     if p.editor.client != 0 { return true }
     if p.source_view is .Some(viewer) {
         if p.locked && p.ready && viewer.revision==p.revision {
@@ -190,7 +191,13 @@ pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>) -> bool need
             let y = p.mouse.1 - down
             p.page.scroll_by(if y < 0.0 { y * 0.25 } else { (y - p.page.height) * 0.25 })
         }
+        // Allow the last mark to scroll above the open list.
+        let bottom=p.page.theme.bottom
+        if p.list.open && p.list.opened.is_some() {
+            p.page.theme.bottom=std.num.max(bottom,p.list.visible.to_f32()*ROW+164.0)
+        }
         while !p.page.settle(papers[i].syntax(), text) {}
+        p.page.theme.bottom=bottom
         p.heading_path(papers[i])
         // The first pass replaces height estimates near the end. Re-anchor
         // against those measured rows before publishing the frame.
@@ -248,6 +255,7 @@ fn Desk.follow_link(mut d: Desk,k: u64,papers: Vec<Paper>,jobs: std.sync.Channel
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
     if (ev.kind==7 || ev.kind==8) && d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
+    if d.panes[k].list_event(papers,d.office,ev) { return }
     if !d.panes[k].page.removals.is_empty() && d.panes[k].removal_event(mut d.office,ev) { return }
     if std.os.target_os()==1u8 && ev.kind==7 && ev.mods&15==1 && (ev.a==63232 || ev.a==63233) &&
         !d.panes[k].cursor_has_keys() && d.menu_for(k).page {
@@ -486,17 +494,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if ev.kind==4 && ev.b.to_f32()/16.0>=d.panes[k].h-FOOTER { d.panes[k].close_source_view() }
         else { return d.panes[k].source_view_event(ev) }
     }
-    if ev.kind==3 || ev.kind==4 {
-        if d.panes[k].undo_button(ev) { return }
-        let seen=for b in d.panes[k].buttons {
-            if b.act is .MarkSeen && b.at.holds(ev.a.to_f32()/16.0-d.panes[k].left(),ev.b.to_f32()/16.0) { break true }
-        } else { false }
-        if seen && (d.panes[k].picker.kind==0 || d.panes[k].picker.docked) {
-            let _=ui.WindowHost.set_cursor(host,1)
-            if ev.kind==4 && (ev.mods>>16)&3==0 { d.command(papers,MARK_SEEN,host,jobs) }
-            return
-        }
-    }
+    if (ev.kind==3 || ev.kind==4) && d.panes[k].undo_button(ev) { return }
     if (ev.kind==3 || ev.kind==4) && d.panes[k].change_button(papers,ev) { return }
     if d.panes[k].editor.client != 0 && ev.kind >= 3 && ev.kind <= 8 {
         if d.panes[k].editor.split && d.panes[k].editor.marked.at==ui.MAC_NONE && !d.panes[k].editor.search &&
@@ -813,6 +811,16 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
             let back=ev.mods & 2!=0 || ev.a==25
             if p.note.focus.is_none() && !p.page.removals.is_empty() && p.focus_removal(back) { return }
             if p.focus_note(back) { return }
+            if !p.list.open && !p.list.focus {
+                for b in p.buttons {
+                    if b.act is .ChangeCount {
+                        p.list.focus=true
+                        p.speak(p.change_count(),.Routine)
+                        p.dirty=true
+                        return
+                    }
+                }
+            }
         }
         if ev.a==13 && ev.mods==0 && p.page.control_at is .None {
             if p.picture_link() is .Some(url) { return p.follow(mut o,papers,url,0) }
@@ -1042,7 +1050,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     if p.outline.open && x < 0.0 && y >= p.down() { return p.outline_click(papers, y - p.down()) }
     let act: Option<Act> = .None
     for b in p.buttons {
-        if !b.at.holds(x,y) || b.act.is_removal() || b.act is .JumpChange { .. } { continue }
+        if !b.at.holds(x,y) || b.act.in_list() || b.act.is_removal() || b.act is .JumpChange { .. } { continue }
         if b.disabled { return }
         if p.find.open && y<p.down() { p.find.held_x=b.at.x; p.dirty=true }
         act=.Some(b.act.clone())
@@ -1098,7 +1106,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
             }
             .OpenRemoval { .. } | .CopyRemoval | .RestoreRemoval => ()
             .Undo => p.undo_taken()
-            .MarkSeen => p.clear_review()
+            .MarkSeen | .ChangeCount | .ChangeLine { .. } => ()
             .JumpChange { .. } => ()
         }
         return
