@@ -1647,45 +1647,35 @@ def last_watch():
 
 
 def no_keys():
-    """After the app was killed, Settings opened behind the notes: it had the keyboard and nobody could see it. When does that happen?"""
+    """On about half of the Macs, Settings opened behind the notes when it was open as the app ended. What makes the difference, and does ordering it once more help?"""
     if not mac:
         return
-    end, settings, pause = [("quit", True, 3), ("quit", True, 8), ("quit", True, 25), ("quit", True, .5)][int(os.environ["TURN"])-1]
-    watched = os.environ["TURN"] == "4"
-    if watched:
-        run("codesign", "--force", "--deep", "--sign", "-", "/Applications/SimpleMD.app")
-    way = f"{end}, Settings {'open' if settings else 'closed'}, {pause} s later"
-    good = []
-    for i in range(4 if watched else 7):
-        if watched:
-            again("--env", "GITHUB_ACTIONS_WATCH="+str(OUT/f"watch-settings-{i}"), "--env", "DYLD_INSERT_LIBRARIES="+os.environ["WATCH"], NOTES/"Tour.md")
+    saved = HOME/"Library/Saved Application State/com.jonathanrreed.simplemd-blood.savedState"
+    signed = False
+    for i, way in enumerate(["first", "plain", "plain", "forgotten", "forgotten", "plain", "watched", "watched", "again", "again", "again", "watched"]):
+        if way == "forgotten":
+            shutil.rmtree(saved, ignore_errors=True)
+        kept = sorted((f.name, f.stat().st_size) for f in saved.glob("*")) if saved.exists() else None
+        if way in ("watched", "again"):
+            if not signed:
+                run("codesign", "--force", "--deep", "--sign", "-", "/Applications/SimpleMD.app")
+                signed = True
+            again("--env", "GITHUB_ACTIONS_WATCH="+str(OUT/f"watch-{way}-{i}"), "--env", "DYLD_INSERT_LIBRARIES="+os.environ["WATCH"],
+                  *(["--env", "ORDER_AGAIN=1"] if way == "again" else []), NOTES/"Tour.md")
         else:
             start(NOTES/"Tour.md")
         see("North Pier", 20)
-        if i:
-            keys("cmd", ",")
-            time.sleep(2.5)
-            after = windows()
-            good.append(shown_first(after) == "Settings")
-            if not good[-1]:
-                look(f"behind-{i}")
-            note(f"{way}, try {i}: Settings opens in front", good[-1], after=after)
-            if not settings:
-                keys("cmd", "w")
-                time.sleep(1)
-        elif settings:
-            keys("cmd", ",")
-            time.sleep(2)
-        if end == "quit":
-            keys("cmd", "q")
-            for _ in range(40):
-                if not alive():
-                    break
-                time.sleep(.2)
-        else:
-            kill()
-        time.sleep(pause)
-    note(f"{way}: every try", all(good), good=sum(good), of=len(good))
+        time.sleep(1)
+        keys("cmd", ",")
+        time.sleep(2.5)
+        after = windows()
+        note(f"{i} {way}: Settings opens in front", None if shown_first(after) != "Settings" else True, after=after, kept=kept)
+        keys("cmd", "q")
+        for _ in range(40):
+            if not alive():
+                break
+            time.sleep(.2)
+        time.sleep(1)
     kill()
 
 
