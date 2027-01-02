@@ -1,0 +1,880 @@
+"""walk.py OUT: goes through the promises in the file people download, with the keyboard and the mouse, and keeps a
+picture of the whole screen after every step. GitHub's machines only. Every case goes on alone if another one fails."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess as sp
+import sys
+import threading
+import time
+import traceback
+
+from hands import click, clipboard, keys, linux, mac, read, run, screen, win, write
+
+OUT = Path(sys.argv[1]).resolve()
+OUT.mkdir(parents=True, exist_ok=True)
+FILES = Path(os.environ["DOWNLOADS"]).resolve()
+HOME = Path.home()
+NOTES = HOME/"Walk notes"
+NOTES.mkdir(exist_ok=True)
+SETTINGS = HOME/".config/simplemd-blood"
+NAME = "SimpleMD Blood.exe" if win else "simplemd-blood"
+results, count, case_name = [], 0, ""
+SUMS = {"SimpleMD-Blood-macOS-arm64.dmg": "7dfc593ae74218ccd06fc7d98f16b8c894b69f1f6223af848e14e829722540da",
+        "SimpleMD-Blood-Windows-x64-Setup.exe": "afb9d2cd8bad4208ebfd922febe37148d2daaf4808d957a6cd2e5805c33af21e",
+        "SimpleMD-Blood-Linux-x64.deb": "3ce31f2f678597ca6ffc9bdc26accaa09825364f45a2b85ce6392ce27b52ee49"}
+
+
+def note(what, ok=None, **more):
+    """One observation. ok is None for something only a person can judge from the picture."""
+    results.append(dict(case=case_name, what=what, ok=ok, **more))
+    print({True: "ok  ", False: "NO  ", None: "see "}[ok], case_name, "|", what, more or "", flush=True)
+
+
+def look(label):
+    global count
+    count += 1
+    image = screen()
+    image.save(OUT/f"{count:02d}-{case_name}-{label}.png")
+    return image
+
+
+def words(image=None):
+    return " ".join(t[0] for t in read(image or screen()))
+
+
+def squeeze(text):
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def see(text, limit=12):
+    """Waits until the words are on the screen."""
+    end = time.monotonic()+limit
+    while True:
+        found = words()
+        if squeeze(text) in squeeze(found):
+            return True
+        if time.monotonic() > end:
+            return False
+        time.sleep(.3)
+
+
+def press(text, last=True):
+    """Clicks the words on the screen, the way a person finds a button."""
+    boxes = [b for b in read(screen()) if squeeze(text) in squeeze(b[0])]
+    # A button's own word before a sentence that happens to contain it.
+    boxes = [b for b in boxes if squeeze(b[0]) == squeeze(text)] or boxes
+    if not boxes:
+        return False
+    found, left, top, right, bottom = boxes[-1 if last else 0]
+    low = found.lower().find(text.lower())
+    # Two buttons can be read as one line of text.
+    at = (low+len(text)/2)/max(1, len(found)) if low >= 0 else .5
+    click(left+(right-left)*at, (top+bottom)/2)
+    time.sleep(.6)
+    return True
+
+
+def alive():
+    if win:
+        running = run("tasklist", "/FO", "CSV", check=False).lower()
+        return any(f'"{name}"' in running for name in (NAME.lower(), "simplemd-blood.exe"))
+    return bool(run("pgrep", "-x", "simplemd-blood", check=False))
+
+
+def kill():
+    if win:
+        run("taskkill", "/F", "/IM", NAME, check=False)
+        run("taskkill", "/F", "/IM", "simplemd-blood.exe", check=False)
+    else:
+        run("pkill", "-9", "-x", "simplemd-blood", check=False)
+    time.sleep(.5)
+
+
+def start(path=None):
+    """Opens the installed app as Finder, a new terminal or the applications menu would."""
+    args = [str(path)] if path else []
+    if mac:
+        # The first time a Mac asks about an app from the internet, and open waits for the answer.
+        opening = sp.Popen(["open", "-a", "/Applications/SimpleMD Blood.app", *args])
+        for _ in range(20):
+            time.sleep(1)
+            if opening.poll() is not None:
+                break
+            if "downloadedfrom" in squeeze(words(screen())):
+                asked = squeeze(words(look("the-mac-asks")))
+                note("the Mac says that Apple checked the app", "applechecked" in asked)
+                press("Open")
+    elif win:
+        place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
+        sp.Popen([str(place/"bin/simplemd-blood.exe") if path else str(place/"SimpleMD Blood.exe"), *args], cwd=HOME)
+    elif path:
+        sp.Popen(["simplemd-blood", *args], cwd=HOME, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    else:
+        sp.Popen(["gtk-launch", "com.jonathanrreed.simplemd-blood"], cwd=HOME, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
+
+def to_end():
+    """The cursor at the end of the note. On a Mac, Command+Down only scrolls there in this version."""
+    if mac:
+        keys("cmd", "a")
+        time.sleep(.3)
+        keys("Right")
+    else:
+        keys("ctrl", "End")
+
+
+def front():
+    """Back to our window, as a click on its icon in the Dock does it. Edge's welcome page covers it on a new Windows."""
+    if mac and alive():
+        run("open", "-a", "/Applications/SimpleMD Blood.app")
+        time.sleep(1)
+    elif win:
+        import win32gui
+        run("taskkill", "/F", "/IM", "msedge.exe", check=False)
+        # After an export Windows shows the new file in its Explorer. Close that, as a person would.
+        found = []
+        win32gui.EnumWindows(lambda w, _: found.append((w, win32gui.GetClassName(w), win32gui.GetWindowText(w))) or True, None)
+        for w, kind, title in found:
+            if kind == "CabinetWClass":
+                win32gui.PostMessage(w, 16, 0, 0)
+        time.sleep(1)
+        for w, kind, title in found:
+            if title.endswith("| SimpleMD Blood") and win32gui.IsWindowVisible(w):
+                left, top, right, _ = win32gui.GetWindowRect(w)
+                click((left+right)/2, top+12)
+                break
+        time.sleep(.5)
+
+
+def leave():
+    if not alive():
+        return
+    front()
+    keys("cmd", "q")
+    for _ in range(40):
+        if not alive():
+            return
+        time.sleep(.2)
+    look("did-not-quit")
+    note("the app quits with the keyboard", False)
+    kill()
+
+
+def command(name):
+    """Any command by its visible name, through the command palette."""
+    keys("cmd", "shift", "p")
+    time.sleep(.7)
+    write(name)
+    time.sleep(.7)
+    look("palette")
+    keys("Return")
+    time.sleep(1)
+
+
+def whole():
+    """All words of the open note, through Select All and Copy in the source."""
+    clipboard("nothing copied")
+    keys("cmd", "alt", "3")
+    time.sleep(.8)
+    keys("cmd", "a")
+    time.sleep(.3)
+    keys("cmd", "c")
+    time.sleep(.8)
+    return clipboard().replace("\r\n", "\n")
+
+
+def replace(path, text):
+    """What an editor or an agent does: writes a new file and moves it over the note."""
+    other = path.with_name(path.name+".tmp")
+    other.write_bytes(text.encode())
+    for _ in range(20):
+        try:
+            return os.replace(other, path)
+        except PermissionError:
+            time.sleep(.05)
+    raise PermissionError(path)
+
+
+def put(name, text):
+    path = NOTES/name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode())
+    return path
+
+
+def config(text):
+    SETTINGS.mkdir(parents=True, exist_ok=True)
+    (SETTINGS/"config").write_text(text)
+
+
+def fingerprint(*places):
+    got = {}
+    for place in places:
+        for f in sorted(place.rglob("*")) if place.is_dir() else [place]:
+            if f.is_file():
+                try:
+                    got[str(f)] = hashlib.sha256(f.read_bytes()).hexdigest()
+                except OSError:
+                    pass
+    return got
+
+
+def default_app():
+    if mac:
+        return run(os.environ["HAND"], "handler", NOTES/"Tour.md")
+    if linux:
+        return " ".join(run("xdg-mime", "query", "default", kind, check=False) or "none" for kind in ("text/markdown", "text/mdx"))
+    import winreg
+    got = []
+    for suffix in (".md", ".mdx"):
+        for root, key, value in ((winreg.HKEY_CURRENT_USER, rf"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{suffix}\UserChoice", "ProgId"),
+                                 (winreg.HKEY_CLASSES_ROOT, suffix, None)):
+            try:
+                with winreg.OpenKey(root, key) as k:
+                    got.append(str(winreg.QueryValueEx(k, value)[0]))
+            except OSError:
+                got.append("none")
+    return " ".join(got)
+
+
+OLD_PLACES = ([HOME/".config/simplemd/config", HOME/"Library/Application Support/SimpleMD/settings.json"] if mac else
+              [HOME/".config/simplemd/config", Path(os.environ.get("APPDATA", HOME))/"SimpleMD/settings.json"])
+before = {}
+
+TOUR = """# Ferry to Birch Island
+
+The boat leaves **North Pier** at eight. Bring a coat.
+
+| Stop | Leaves | Returns |
+| --- | ---: | ---: |
+| North Pier | 18:30 | 20:10 |
+| Birch Island | 18:55 | 19:45 |
+
+The tide follows $h(t) = A \\cos(\\omega t)$ and
+
+$$\\int_0^1 x^2\\,dx = \\frac{1}{3}$$
+
+```python
+def tickets(people):
+    return people * 2  # there and back
+```
+
+```mermaid
+flowchart LR
+  Pier --> Cove
+  Cove --> Lighthouse
+  Lighthouse --> Pier
+```
+
+- [x] Buy tickets
+- [ ] Pack lunch
+"""
+
+
+def install():
+    package = FILES/next(n for n in SUMS if (FILES/n).exists())
+    got = hashlib.sha256(package.read_bytes()).hexdigest()
+    note("the file is the one people will download", got == SUMS[package.name], file=package.name, sha256=got, bytes=package.stat().st_size)
+    put("Tour.md", TOUR)
+    if not linux:
+        old_app()
+    before["default"] = default_app()
+    before["old"] = fingerprint(*OLD_PLACES)
+    if mac:
+        mark = f"0081;{int(time.time()):x};Safari;00000000-0000-0000-0000-000000000000"
+        run("xattr", "-w", "com.apple.quarantine", mark, package)
+        place = Path(os.environ["RUNNER_TEMP"])/"blood-volume"
+        place.mkdir()
+        run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", place, package)
+        note("the image holds the app and a way to Applications", (place/"SimpleMD Blood.app").exists() and (place/"Applications").exists())
+        run("ditto", place/"SimpleMD Blood.app", "/Applications/SimpleMD Blood.app")
+        run("hdiutil", "detach", place)
+        run("xattr", "-r", "-w", "com.apple.quarantine", mark, "/Applications/SimpleMD Blood.app")
+        said = run("spctl", "-a", "-vv", "-t", "exec", "/Applications/SimpleMD Blood.app", check=False)
+        note("Apple has checked the app", "accepted" in said and "Notarized" in said, said=said)
+        size = sum(f.stat().st_size for f in Path("/Applications/SimpleMD Blood.app").rglob("*") if f.is_file() and not f.is_symlink())
+        note("installed size is 5.8 MB", size == 5812306, bytes=size)
+    elif win:
+        Path(str(package)+":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
+        # The double click returns only when Windows has its answer to the warning about a downloaded file.
+        threading.Thread(target=os.startfile, args=(package,), daemon=True).start()
+        time.sleep(6)
+        warned = words(look("setup-after-double-click"))
+        note("what Windows says about the file", None, shown=warned[:500])
+        if "more info" in warned.lower():
+            press("More info")
+            look("more-info")
+            press("Run anyway")
+        elif "security warning" in warned.lower() or "verif" in warned.lower():
+            press("Run")
+        time.sleep(4)
+        look("setup-after-the-warning")
+        for i in range(8):
+            if (Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood/SimpleMD Blood.exe").exists() and i > 1:
+                break
+            keys("Return")
+            time.sleep(4)
+            look(f"setup-{i}")
+        if not (Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood/SimpleMD Blood.exe").exists():
+            note("the installer finishes by pressing Enter", False)
+            run("taskkill", "/F", "/IM", package.name, check=False)
+            run(package, "/S", limit=120)
+        place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
+        note("installs for this account", (place/"SimpleMD Blood.exe").exists())
+        note("is in the Start menu", (Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD Blood.lnk").exists())
+        kill()
+        fresh = run("powershell", "-NoProfile", "-Command",
+                    "$env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User'); simplemd-blood --version")
+        note("a new terminal knows the command", "simplemd-blood" in fresh, said=fresh)
+    else:
+        run("sudo", "apt-get", "install", "-y", package, limit=300)
+        note("a terminal knows the command", "simplemd-blood" in run("simplemd-blood", "--version"))
+        entry = Path("/usr/share/applications/com.jonathanrreed.simplemd-blood.desktop")
+        note("is in the applications menu", entry.exists())
+    note("the default editor is the same after installing", default_app() == before["default"], was=before["default"], now=default_app())
+
+
+def old_app():
+    """The real 0.5.0 beside it, opened once so that it has its own settings."""
+    if mac:
+        place = Path(os.environ["RUNNER_TEMP"])/"old-volume"
+        place.mkdir()
+        run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", place, FILES/"SimpleMD-0.5.0-mac-arm64.dmg", limit=120)
+        run("ditto", place/"SimpleMD.app", "/Applications/SimpleMD.app", limit=120)
+        run("hdiutil", "detach", place)
+        run("open", "-a", "/Applications/SimpleMD.app", NOTES/"Tour.md")
+    else:
+        run(FILES/"SimpleMD-0.5.0-win-x64.exe", "/S", limit=180)
+        places = [Path(os.environ["LOCALAPPDATA"])/"Programs", Path("C:/Program Files")]
+        found = [f for p in places for f in p.glob("*/SimpleMD.exe")]
+        before["old-exe"] = str(found[0]) if found else ""
+        note("SimpleMD 0.5.0 is installed", bool(found))
+        if found:
+            sp.Popen([str(found[0]), str(NOTES/"Tour.md")])
+    time.sleep(12)
+    look("old-app")
+    quit_old()
+    for place in OLD_PLACES:
+        if not place.exists():
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_text("# made by the check, must stay\n")
+
+
+def quit_old():
+    if mac:
+        run("osascript", "-e", 'quit app "SimpleMD"', check=False, limit=20)
+        time.sleep(2)
+        run("pkill", "-f", "/Applications/SimpleMD.app/", check=False)
+    else:
+        run("taskkill", "/F", "/IM", "SimpleMD.exe", check=False)
+    time.sleep(1)
+
+
+def first():
+    start(NOTES/"Tour.md")
+    time.sleep(4)
+    look("first")
+    note("a note opens", see("North Pier", 20))
+    text = squeeze(words(look("read-top")))
+    for part in ("Birch Island", "Leaves", "18:30", "def tickets"):
+        note(f"the page shows {part}", squeeze(part) in text)
+    image = screen()
+    click(image.width*.75, image.height*.6)
+    for _ in range(4):
+        keys("PageDown")
+        time.sleep(.5)
+    time.sleep(1)
+    bottom = squeeze(words(look("read-bottom")))
+    note("the diagram and the tasks are on the page", all(w in bottom for w in ("pier", "cove", "lighthouse", "packlunch")))
+    note("the diagram isn't shown as its source", "flowchartlr" not in bottom)
+    leave()
+
+
+def typing():
+    path = NOTES/"Tour.md"
+    start(path)
+    see("North Pier", 20)
+    for number, view in ((1, "live"), (2, "side"), (3, "source")):
+        keys("cmd", "alt", str(number))
+        time.sleep(1.2)
+        look(f"{view}-before")
+        to_end()
+        time.sleep(.4)
+        write(f"\n\nThe {view} view took this line.")
+        time.sleep(1)
+        look(f"{view}-typed")
+    keys("cmd", "s")
+    time.sleep(1.5)
+    text = path.read_text(encoding="utf-8")
+    for view in ("live", "side", "source"):
+        note(f"words typed in the {view} view are in the file", f"The {view} view took this line." in text)
+    note("nothing else in the note changed", text.startswith(TOUR.rstrip("\n")))
+    leave()
+
+
+def writing():
+    path = put("Walk.md", "# A walk\n")
+    start(path)
+    see("A walk", 20)
+    keys("cmd", "alt", "1")
+    time.sleep(1)
+    to_end()
+    write("\n\n## At the harbour\n\nBring the **blue** lamp.\n\n| Stop | Time |\n| --- | --- |\n| Pier | 18:30 |")
+    time.sleep(1)
+    look("live-while-writing")
+    to_end()
+    write("\n\nDone.")
+    time.sleep(1)
+    look("live-after")
+    keys("cmd", "alt", "2")
+    time.sleep(1)
+    to_end()
+    write("\n\n```mermaid\nflowchart LR\nPier --> Cove\nCove --> Lighthouse")
+    time.sleep(2)
+    look("diagram-while-writing")
+    keys("cmd", "s")
+    time.sleep(1.5)
+    print(path.read_text(encoding="utf-8"))
+    leave()
+
+
+def mdx():
+    ran = NOTES/"RAN.txt"
+    path = put("Trip.mdx", f"""import fs from 'fs'
+export const ran = fs.writeFileSync({json.dumps(str(ran))}, 'x')
+
+# Trip plan
+
+<Callout type="tip">Bring water.</Callout>
+
+<Weather city="Oslo" days={{3}} />
+
+Two and two is {{2 + 2}}.
+
+<script>document.title = "ran"; alert("ran")</script>
+
+The last line.
+""")
+    first_bytes = path.read_bytes()
+    start(path)
+    note("an MDX file opens like any other note", see("Trip plan", 20))
+    text = squeeze(words(look("read")))
+    note("the words inside a component are shown", "bringwater" in text)
+    note("a part that needs its own code has a label", "weather" in text)
+    keys("cmd", "alt", "2")
+    time.sleep(1.5)
+    look("side")
+    note("looking at it changed nothing", path.read_bytes() == first_bytes)
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    to_end()
+    write("\n\nThree and two is {3 + 2}.")
+    time.sleep(1)
+    keys("cmd", "s")
+    time.sleep(1.5)
+    look("written")
+    leave()
+    after = path.read_bytes()
+    note("the saved MDX file holds the old page and the new line", after.startswith(first_bytes.rstrip(b"\r\n")) and b"Three and two is {3 + 2}." in after)
+    start(path)
+    note("the MDX file opens again with the new line", see("Three and two", 20))
+    leave()
+    note("no code in it ran, also while writing", not ran.exists())
+
+
+def export():
+    path = put("Tour export.md", TOUR)
+    start(path)
+    see("North Pier", 20)
+    for kind, name in (("pdf", "Export as PDF"), ("html", "Export as HTML")):
+        # After an export the Mac shows the new file in the Finder.
+        front()
+        command(name)
+        time.sleep(1.5)
+        look(f"{kind}-dialog")
+        if win:
+            # The Windows dialog suggests no name.
+            write("Tour export")
+        keys("Return")
+        time.sleep(4)
+        look(f"{kind}-after")
+        made = [p for place in (NOTES, HOME, HOME/"Documents", HOME/"Desktop") if place.exists() for p in place.glob("*."+kind)]
+        note(f"the note is exported as {kind}", bool(made), files=[str(p) for p in made])
+        for p in made[:1]:
+            shutil.copy(p, OUT/f"exported.{kind}")
+            if kind == "pdf":
+                import pymupdf
+                with pymupdf.open(p) as pdf:
+                    text = "".join(page.get_text() for page in pdf)
+                    for i, page in enumerate(pdf):
+                        page.get_pixmap(dpi=100).save(OUT/f"exported-page-{i+1}.png")
+            else:
+                text = p.read_text(encoding="utf-8")
+                note("the exported page holds no script", "<script" not in text.lower())
+            note(f"the words are in the {kind}", all(w in text for w in ("North Pier", "18:30", "tickets(people)")))
+    leave()
+
+
+def paper():
+    """Every piece of a page on paper, looked at as a picture."""
+    exe = "/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" if mac else "/usr/bin/simplemd-blood" if linux else \
+        str(Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood/SimpleMD Blood.exe")
+    done = sp.run([sys.executable, "-B", str(Path(__file__).resolve().parents[2]/"app/proof/paper_picture.py"), exe, str(OUT/"paper")],
+                  capture_output=True, text=True, encoding="utf-8", timeout=120)
+    print(done.stdout, done.stderr)
+    note("every piece of a page is in the PDF", done.returncode == 0,
+         missing=[line for line in done.stdout.splitlines() if line.startswith("MISSING")], error=done.stderr[-300:] if done.returncode else "")
+
+
+def chosen():
+    """Somebody who has chosen an app for Markdown keeps it, whether they chose before or after installing ours."""
+    if not linux:
+        return
+    package = next(FILES.glob("*.deb"))
+    place = HOME/".local/share/applications"
+    place.mkdir(parents=True, exist_ok=True)
+    (place/"walk-editor.desktop").write_text("[Desktop Entry]\nType=Application\nName=Walk editor\nExec=true %f\nMimeType=text/markdown;text/mdx;\n")
+    want = "walk-editor.desktop walk-editor.desktop"
+    run("sudo", "apt-get", "remove", "-y", "simplemd-blood", limit=120)
+    for kind in ("text/markdown", "text/mdx"):
+        run("xdg-mime", "default", "walk-editor.desktop", kind)
+    note("another app is chosen", default_app() == want, now=default_app())
+    run("sudo", "apt-get", "install", "-y", package, limit=300)
+    note("the chosen app stays after installing", default_app() == want, now=default_app())
+    start(NOTES/"Tour.md")
+    time.sleep(4)
+    kill()
+    note("the chosen app stays after opening a note", default_app() == want, now=default_app())
+    run("sudo", "apt-get", "install", "--reinstall", "-y", package, limit=300)
+    note("the chosen app stays after installing again", default_app() == want, now=default_app())
+
+
+LUNCH = """# Lunch on Birch Island
+
+Meet me at the bakery at eleven. I'll pick up the sandwiches.
+
+There's a picnic table by the cove, just past the boat ramp.
+
+I'll bring the red blanket in case the table's taken.
+"""
+AFTER = (LUNCH.replace("eleven", "noon").replace("red blanket", "blanket")
+         .replace("There's a picnic", "Sam's coming too.\n\nThere's a picnic"))
+
+
+def dots(image):
+    """The middle of every small red dot on the page, top to bottom."""
+    import numpy
+    a = numpy.array(image).astype(int)
+    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    ys, xs = numpy.nonzero((r > 130) & (r-g > 45) & (r-b > 40) & (abs(g-b) < 45))
+    groups = []
+    for x, y in zip(xs, ys):
+        for group in groups:
+            if abs(group[0][0]-x) < 9 and abs(group[0][1]-y) < 9:
+                group.append((x, y))
+                break
+        else:
+            groups.append([(x, y)])
+    groups = [g for g in groups if 4 <= len(g) <= 200]
+    return sorted(((sum(p[0] for p in g)/len(g), sum(p[1] for p in g)/len(g)) for g in groups), key=lambda p: p[1])
+
+
+def agent():
+    path = put("Lunch.md", LUNCH)
+    start(path)
+    see("bakery at eleven", 20)
+    quiet = dots(look("before"))
+    replace(path, AFTER)
+    note("another program's new words appear in the open note", see("at noon", 8) and see("coming too", 4))
+    time.sleep(1)
+    image = look("changed")
+    # Window buttons can be red too: a dot that was there before the change isn't one.
+    fresh = [d for d in dots(image) if all(abs(d[0]-q[0]) > 6 or abs(d[1]-q[1]) > 6 for q in quiet)]
+    note("red dots show where words were taken out", len(fresh) >= 2, found=len(fresh))
+    line = next((t for t in read(image) if "blanketincase" in squeeze(t[0])), None)
+    # Smoothed letters have reddish edges. The dot hangs under the line, at its foot.
+    at = [d for d in fresh if line and line[1] < d[0] < line[3] and (line[2]+line[4])/2 < d[1] < line[4]+12]
+    at.sort(key=lambda d: -d[1])
+    note("the line that lost a word has a dot", bool(at), places=[[round(float(v)) for v in d] for d in at])
+    for dot in at[:3]:
+        click(*dot)
+        time.sleep(1)
+        look("dot-clicked")
+        if see("Restore", 1):
+            break
+    if at:
+        note("a click on the dot shows the word", see("Restore", 3) and see("red", 2))
+        clipboard("nothing")
+        note("Copy can be clicked", press("Copy"))
+        note("Copy takes the removed word", clipboard().strip() == "red", clipboard=clipboard()[:40])
+        look("copied")
+        if not see("Restore", 1):
+            click(*dot)
+            time.sleep(1)
+        note("Restore can be clicked", press("Restore"))
+        time.sleep(2.5)
+        look("restored")
+        note("the word is back on the page", see("red blanket", 4))
+        keys("cmd", "s")
+        time.sleep(1.5)
+        text = path.read_text(encoding="utf-8")
+        note("the file holds the word again and the agent's words", "red blanket" in text and "at noon" in text and "Sam's coming" in text, text=text)
+    leave()
+
+
+def both(label, settings):
+    config(settings)
+    path = put(f"Both {label}.md", "# Lunch\n\nMeet me at the bakery at eleven.\n")
+    start(path)
+    see("bakery at eleven", 20)
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    to_end()
+    keys("Up")
+    keys("cmd", "Right") if mac else keys("End")
+    time.sleep(.3)
+    write(" Bring tea")
+    replace(path, "# Lunch\n\nMeet me at the harbour at noon.\n")
+    time.sleep(3)
+    look("after-both-changed")
+    keys("cmd", "s")
+    time.sleep(2)
+    image = look("after-save")
+    note("the app says both changed the same line", None, shown=words(image)[:700])
+    command("Compare Versions")
+    time.sleep(1.5)
+    image = look("compare")
+    text = squeeze(words(image))
+    note("both versions are on the screen", "bringtea" in text and "harbour" in text, shown=words(image)[:900])
+    disk = path.read_text(encoding="utf-8")
+    note("nothing was overwritten without asking", disk == "# Lunch\n\nMeet me at the harbour at noon.\n" or ("harbour" in disk and "tea" in disk), disk=disk)
+    picked = press("Save My Version") or press("Keep My") or press("My Version")
+    time.sleep(2)
+    look("picked")
+    note("one version can be picked", picked, disk=path.read_text(encoding="utf-8"))
+    kill()
+    shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+    config("")
+
+
+def commit():
+    repo = NOTES/"repo"
+    repo.mkdir(exist_ok=True)
+    path = put("repo/Trip.md", "# Trip\n\nThe old boat is waiting.\n")
+    for args in (("init", "-b", "main"), ("add", "."), ("-c", "user.name=Walk", "-c", "user.email=walk@example.org", "commit", "-m", "Start")):
+        run("git", "-C", repo, *args)
+    path.write_bytes(b"# Trip\n\nThe new boat is waiting.\n")
+    start(path)
+    see("new boat", 20)
+    look("before")
+    command("Compare with Last Commit")
+    time.sleep(2.5)
+    image = look("after")
+    note("Compare with Last Commit marks the change", None, dots=len(dots(image)), shown=words(image)[:400])
+    leave()
+
+
+def crash(label, settings):
+    config(settings)
+    path = put(f"Crash {label}.md", "# Diary\n\nMonday was quiet.\n")
+    start(path)
+    see("Monday was quiet", 20)
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    to_end()
+    write("\nTuesday the lantern went out and")
+    time.sleep(.7)
+    look("before-the-crash")
+    kept = [f for f in (SETTINGS/"drafts").rglob("*") if f.is_file()] if (SETTINGS/"drafts").exists() else []
+    # It is written key by key, so the word itself isn't in it. That it holds them shows after the crash, when the note on disk doesn't.
+    note("a recovery copy is in the drafts folder", bool(kept), files=len(kept))
+    kill()
+    disk = path.read_text(encoding="utf-8")
+    note("the file when the app died", None, disk=disk)
+    start()
+    time.sleep(5)
+    look("opened-again")
+    if not see("lantern", 6):
+        start(path)
+        time.sleep(4)
+        look("note-opened-again")
+    text = whole()
+    look("words")
+    note("the words are there after the crash", "Tuesday the lantern went out and" in text, text=text[:300])
+    kill()
+    shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+    config("")
+
+
+def stale():
+    """An agent read the note, thought for a while and writes its older copy back over new words."""
+    old = "# Plan\n\nFirst we row to the island.\n"
+    path = put("Plan.md", old)
+    start(path)
+    see("row to the island", 20)
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    to_end()
+    write("Then we look for the lantern.")
+    keys("cmd", "s")
+    time.sleep(2)
+    note("the typed words were saved", "lantern" in path.read_text(encoding="utf-8"))
+    replace(path, old.replace("row", "sail"))
+    time.sleep(3)
+    image = look("older-copy-came-back")
+    note("the app tells that words were removed", None, shown=words(image)[:500])
+    keys("cmd", "z")
+    time.sleep(1.5)
+    look("after-undo")
+    text = whole()
+    note("Undo brings the words back", "lantern" in text, text=text[:200])
+    kill()
+    shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+
+
+def big():
+    """A 5 MB note: open, jump to the middle, type."""
+    lines, size, i = ["# Plant diary\n"], 0, 0
+    while size < 5_000_000:
+        i += 1
+        lines.append(f"## Plant, day {i}\n\nNo change. It is still looking at me.\n")
+        size += len(lines[-1])+1
+    text = "\n".join(lines)
+    path = put("Plant diary.md", text)
+    start(path)
+    note("a 5 MB note opens", see("Plant diary", 20), bytes=len(text))
+    look("open")
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    keys("cmd", "f")
+    time.sleep(.5)
+    write(f"Plant, day {i//2}")
+    time.sleep(1.5)
+    keys("Return")
+    time.sleep(1)
+    keys("Escape")
+    time.sleep(.5)
+    keys("cmd", "Right") if mac else keys("End")
+    write(" It moved.")
+    time.sleep(1)
+    look("typed-in-the-middle")
+    keys("cmd", "s")
+    time.sleep(3)
+    now = path.read_text(encoding="utf-8")
+    at = now.find("It moved.")
+    note("typing in the middle changes only that place", now.replace(" It moved.", "", 1) == text and at > len(text)//4, at=at)
+    leave()
+
+
+def dark():
+    start(put("Night.md", TOUR))
+    see("North Pier", 20)
+    command("Dark")
+    time.sleep(1)
+    image = look("dark")
+    w, h = image.size
+    middle = image.crop((w//4, h//4, w*3//4, h*3//4)).convert("L")
+    values = sorted(middle.getdata())
+    note("the page is dark", values[len(values)//2] < 90)
+    command("Light")
+    time.sleep(1)
+    look("light")
+    leave()
+
+
+def latest():
+    start(put("Night.md", TOUR))
+    see("North Pier", 20)
+    if linux:
+        run("xdg-settings", "set", "default-web-browser", "google-chrome.desktop", check=False)
+    if not win or see("Help", 2):
+        note("there is a Help menu", press("Help", last=False))
+        look("help-menu")
+        note("Get the Latest Version is in the Help menu", press("Get the Latest Version", last=False))
+    else:
+        command("Get the Latest Version")
+    time.sleep(14)
+    image = look("downloads-page")
+    note("the downloads page opens in the browser", None, shown=words(image)[:500])
+    kill()
+    for name in (("Safari",) if mac else ("msedge.exe", "firefox.exe", "chrome.exe") if win else ("firefox", "chrome")):
+        run("taskkill", "/F", "/IM", name, check=False) if win else run("pkill", "-f", name, check=False)
+
+
+def beside():
+    now = fingerprint(*OLD_PLACES)
+    if not linux:
+        note("the old app's settings are untouched", now == before["old"] and len(now) > 0, files=len(now))
+    note("the new app has its own settings folder", SETTINGS.exists(), files=sorted(p.name for p in SETTINGS.iterdir())[:20])
+    note("the default editor is still the same after using it", default_app() == before["default"], was=before["default"], now=default_app())
+    if not linux:
+        if mac:
+            run("open", "-a", "/Applications/SimpleMD.app", NOTES/"Tour export.md")
+        else:
+            sp.Popen([before["old-exe"], str(NOTES/"Tour export.md")])
+        start(NOTES/"Tour export.md")
+        time.sleep(9)
+        look("both-apps")
+        note("both apps run at the same time", alive() and bool(
+            run("pgrep", "-f", "/Applications/SimpleMD.app/Contents/MacOS", check=False) if mac else "SimpleMD.exe" in run("tasklist", check=False)))
+        quit_old()
+        leave()
+    if mac:
+        said = run("/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood", "--install-command")
+        found = re.findall(r"(/\S*simplemd-blood)", said)
+        note("the Terminal command gets installed", bool(found) and Path(found[0]).exists(), said=said)
+        before["command"] = found[0] if found else ""
+
+
+def remove():
+    kept = fingerprint(NOTES)
+    if mac:
+        shutil.rmtree("/Applications/SimpleMD Blood.app")
+        note("only its link is left to remove", not before.get("command") or Path(before["command"]).is_symlink())
+    elif win:
+        place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
+        run(place/"Uninstall.exe", "/S", check=False)
+        for _ in range(60):
+            if not place.exists():
+                break
+            time.sleep(.5)
+        note("uninstalling removes the app", not place.exists())
+    else:
+        run("sudo", "apt", "remove", "-y", "simplemd-blood", limit=120)
+        note("uninstalling removes the app and its command", not Path("/usr/bin/simplemd-blood").exists())
+    note("the notes are still there, unchanged", fingerprint(NOTES) == kept, files=len(kept))
+    note("the settings stay", SETTINGS.exists())
+    note("the default editor is the same after removing", default_app() == before["default"], now=default_app())
+
+
+CASES = [("install", install), ("first", first), ("typing", typing), ("writing", writing), ("mdx", mdx), ("export", export), ("paper", paper),
+         ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
+         ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
+         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen)]
+# Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
+PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
+             changes="install agent both both-manual commit crash crash-manual stale dark latest")
+for case_name, job in CASES:
+    if case_name not in PARTS[os.environ["PART"]].split():
+        continue
+    print("==", case_name, flush=True)
+    try:
+        job()
+    except Exception:
+        traceback.print_exc()
+        note("the case ran to its end", False, error=traceback.format_exc()[-500:])
+        try:
+            look("stopped")
+        except Exception:
+            pass
+        kill()
+(OUT/"results.json").write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
+bad = [r for r in results if r["ok"] is False]
+print(len(results), "observations,", len(bad), "not as promised")
+for r in bad:
+    print("NO", r["case"], r["what"])

@@ -395,13 +395,18 @@ uint64_t smt_word(const uint8_t *s, uint64_t len, unsigned at) {
     return U_SUCCESS(err) && start >= 0 && end >= 0 ? ((uint64_t)start << 32) | end : 0;
 }
 void smt_connect(void) {}
-void smt_draw(cairo_t *cr, unsigned id, unsigned line, double x, double y) {
+// As shapes, a PDF shows the text without offering it to copy.
+static void paint(cairo_t *cr, unsigned id, unsigned line, double x, double y, gboolean shapes) {
     Text *t = lookup(id);
     if (!t) return;
     PangoLayoutLine *l = line_at(id, line);
     if (l) {
         cairo_move_to(cr, x, y);
-        pango_cairo_show_layout_line(cr, l);
+        if (shapes) {
+            pango_cairo_layout_line_path(cr, l);
+            cairo_fill(cr);
+        } else
+            pango_cairo_show_layout_line(cr, l);
     }
     for (unsigned j = 0; j < t->ng; j++) {
         Glyph g = t->glyphs[j];
@@ -418,17 +423,16 @@ void smt_draw(cairo_t *cr, unsigned id, unsigned line, double x, double y) {
             cairo_matrix_scale(&matrix, -1, 1);
             cairo_set_font_matrix(cr, &matrix);
         }
-        cairo_show_glyphs(cr, &glyph, 1);
+        if (shapes) {
+            cairo_glyph_path(cr, &glyph, 1);
+            cairo_fill(cr);
+        } else
+            cairo_show_glyphs(cr, &glyph, 1);
         if (faces[g.font].flags & 8) cairo_restore(cr);
     }
 }
+void smt_draw(cairo_t *cr, unsigned id, unsigned line, double x, double y) { paint(cr, id, line, x, y, FALSE); }
+void smt_outline(cairo_t *cr, unsigned id, unsigned line, double x, double y) { paint(cr, id, line, x, y, TRUE); }
 #include "picture.inc"
 
 int smt_open_picture(const uint8_t *path, size_t n, float *size, size_t *bytes) { return picture(path, n, size, bytes); }
-void smt_outline(cairo_t *cr, unsigned id, unsigned line, double x, double base) {
-    PangoLayoutLine *l = line_at(id, line);
-    if (!l) return;
-    cairo_move_to(cr, x, base);
-    pango_cairo_layout_line_path(cr, l);
-    cairo_fill(cr);
-}

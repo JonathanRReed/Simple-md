@@ -1,0 +1,77 @@
+name: Start the released SimpleMD on Windows
+# Installs the released 0.5.0 on clean Windows machines, starts it without and with a note and keeps pictures. Publishes nothing.
+on:
+  push:
+    branches: [blood]
+    paths: [blood/packaging/claims/OLD-WINDOWS]
+permissions:
+  contents: read
+jobs:
+  start:
+    name: Start it on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025, windows-11-arm]
+    steps:
+      - name: Install, start, look
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory pictures | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          Add-Type -Namespace Win -Name Api -MemberDefinition @'
+          public delegate bool Each(System.IntPtr h, System.IntPtr p);
+          [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(Each e, System.IntPtr p);
+          [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+          [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n);
+          [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);
+          '@
+          function Look($name) {
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $i.Save("$PWD\pictures\$name.png")
+            $ours = @(Get-Process SimpleMD -ErrorAction SilentlyContinue | ForEach-Object Id)
+            $each = [Win.Api+Each]{ param($h, $p) $o = 0; [void][Win.Api]::GetWindowThreadProcessId($h, [ref]$o)
+              if ($ours -contains $o -and [Win.Api]::IsWindowVisible($h)) { $s = New-Object System.Text.StringBuilder 300; [void][Win.Api]::GetWindowText($h, $s, 300); Write-Host "$name window: '$s'" }
+              return $true }
+            [void][Win.Api]::EnumWindows($each, [IntPtr]::Zero)
+          }
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture | Format-List
+          gh release download v0.5.0 -R $env:GITHUB_REPOSITORY -p 'SimpleMD-0.5.0-win-x64.exe'
+          (Get-FileHash SimpleMD-0.5.0-win-x64.exe).Hash
+          Start-Process .\SimpleMD-0.5.0-win-x64.exe -ArgumentList '/S' -Wait
+          Start-Sleep 3
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs\*\SimpleMD.exe" | Select-Object -First 1
+          Write-Host "installed: $exe"
+          $ErrorActionPreference = 'Continue'
+          function Halt { Get-Process SimpleMD -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
+          function Begin($name, $with) {
+            $env:ELECTRON_ENABLE_LOGGING = ''
+            $p = if ($with) { Start-Process $exe -ArgumentList $with -PassThru } else { Start-Process $exe -PassThru }
+            foreach ($t in 5, 10) { Start-Sleep $t; Look "$name-$t" }
+            Write-Host "$name running: $(-not $p.HasExited) exit code: $($p.ExitCode) processes: $(@(Get-Process SimpleMD -ErrorAction SilentlyContinue).Count)"
+          }
+          Halt
+          Begin 'first-start'
+          Halt
+          Set-Content note.md "# A note`n`nSome words."
+          Begin 'with-a-note' "`"$PWD\note.md`""
+          [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 4; Look 'after-ok'
+          Write-Host "after OK: processes $(@(Get-Process SimpleMD -ErrorAction SilentlyContinue).Count)"
+          Halt
+          Begin 'start-after-a-note'
+          Halt
+          Begin 'same-note-again' "`"$PWD\note.md`""
+          Halt
+          exit 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: old-${{ matrix.runner }}
+          path: pictures
+          retention-days: 14

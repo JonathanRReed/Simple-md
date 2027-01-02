@@ -58,7 +58,7 @@ jobs:
         id: made
         if: hashFiles('blood/packaging/signed/image.json') != ''
         run: |
-          run=$(cat blood/packaging/signed/IMAGE)
+          run=$(cat blood/packaging/signed/IMAGE-RUN)
           [[ $run =~ ^[0-9]+$ ]]
           echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

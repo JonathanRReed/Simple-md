@@ -1,0 +1,51 @@
+stay 1000
+menu 59
+reader-idle
+say-status
+panel 120351
+invoke 70
+reader-idle
+stay 800
+key 124 1
+stay 200
+say-status
+type  B
+stay 104
+type a
+stay 52
+type c
+stay 52
+type k
+stay 52
+type o
+stay 52
+type f
+stay 52
+type f
+stay 52
+type  c
+stay 104
+type h
+stay 52
+type e
+stay 52
+type c
+stay 52
+type k
+stay 52
+type  p
+stay 104
+type a
+stay 52
+type s
+stay 52
+type s
+stay 52
+type e
+stay 52
+type d
+stay 52
+type .
+stay 52
+stay 1400
+say-status

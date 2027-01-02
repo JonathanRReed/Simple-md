@@ -18,7 +18,7 @@ bool ui_cpu_documents(void) {
 
 extern void blood_ui_prepare_documents(bool);
 extern void blood_ui_document_menus(void);
-extern void blood_ui_document_shortcuts(bool (*)(NSMenu *, NSEvent *));
+extern void blood_ui_document_shortcuts(int (*)(NSMenu *, NSEvent *));
 extern void blood_ui_suspend_document(uint64_t, bool);
 extern void blood_ui_capture_document(uint64_t);
 extern NSView *blood_ui_editor_view(uint64_t host);
@@ -229,21 +229,24 @@ static void installDropHandlers(Class view) {
 // AppKit can wait for a previous menu flash before dispatching a shortcut.
 // Route exact matches for Open, tab numbers and views to the same target.
 // Keep AppKit's menu order, layout fallbacks and responder-chain actions.
-static bool documentShortcut(NSMenu *menu, NSEvent *event) {
+// Command with Up or Down moves the cursor in order with the letters around it, so it stays out of the menu's queue.
+static int documentShortcut(NSMenu *menu, NSEvent *event) {
     NSEventModifierFlags mods=event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
     NSString *key=event.charactersIgnoringModifiers;
-    if (key.length!=1) return false;
+    if (key.length!=1) return 0;
     unichar c=[key characterAtIndex:0];
+    if ((c==NSUpArrowFunctionKey || c==NSDownArrowFunctionKey) &&
+        (mods & ~(NSEventModifierFlagFunction|NSEventModifierFlagNumericPad|NSEventModifierFlagCapsLock))==NSEventModifierFlagCommand) return 2;
     if (!(mods==NSEventModifierFlagCommand && (c=='o' || (c>='1' && c<='9'))) &&
-        !(mods==(NSEventModifierFlagCommand|NSEventModifierFlagOption) && c>='0' && c<='3')) return false;
+        !(mods==(NSEventModifierFlagCommand|NSEventModifierFlagOption) && c>='0' && c<='3')) return 0;
     for (NSMenuItem *item in menu.itemArray) {
         if (item.keyEquivalentModifierMask!=mods || ![item.keyEquivalent isEqual:key]) continue;
         if (item.target!=target || item.action!=@selector(pick:) || !item.enabled ||
-            (item.hidden && !item.allowsKeyEquivalentWhenHidden)) return false;
+            (item.hidden && !item.allowsKeyEquivalentWhenHidden)) return 0;
         [target pick:item];
-        return true;
+        return 1;
     }
-    return false;
+    return 0;
 }
 
 // Before the first window: files that Finder opens arrive while the app starts.

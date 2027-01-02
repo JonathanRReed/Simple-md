@@ -1,0 +1,83 @@
+name: Walk through the downloads
+# Installs the files people will download and uses them with keyboard and mouse. Keeps pictures. Publishes nothing.
+on:
+  push:
+    branches: [blood]
+    paths: [blood/packaging/claims/RUN]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: blood-claims
+  cancel-in-progress: false
+jobs:
+  walk:
+    name: Use the ${{ matrix.system }} download ${{ matrix.part }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [Mac, Windows, Linux]
+        part: [writing, changes]
+        include:
+          - {system: Mac, runner: macos-26, artifact: signed-mac-image, run: 53246677412, old: SimpleMD-0.5.0-mac-arm64.dmg}
+          - {system: Windows, runner: windows-latest, artifact: simplemd-blood-windows-x64, run: 53242231929, old: SimpleMD-0.5.0-win-x64.exe}
+          - {system: Linux, runner: ubuntu-24.04, artifact: simplemd-blood-linux-x86_64, run: 53242231929, old: ''}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: '1'
+      PART: ${{ matrix.part }}
+      DOWNLOADS: ${{ github.workspace }}/downloads
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: downloads
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - name: Get SimpleMD 0.5.0 from its release
+        if: matrix.old != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.5.0 -R "$GITHUB_REPOSITORY" -p '${{ matrix.old }}' -D downloads
+      - name: Install the tools
+        run: |
+          set -eu
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q
+            sudo apt-get install -yq --no-install-recommends xvfb openbox xdotool xclip imagemagick xdg-utils libgtk-3-bin dbus-x11
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m pip install --quiet pillow pywin32 rapidocr-onnxruntime pymupdf
+          else
+            # The text reader has no build for the newest Python yet.
+            python=$(ls -d "$RUNNER_TOOL_CACHE"/Python/3.12*/*/bin/python3 | head -1)
+            "$python" -m venv "$RUNNER_TEMP/venv"
+            "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow rapidocr-onnxruntime pymupdf
+            echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            clang -fobjc-arc -framework Cocoa blood/packaging/claims/hand.m -o "$RUNNER_TEMP/hand"
+            echo "HAND=$RUNNER_TEMP/hand" >> "$GITHUB_ENV"
+          fi
+      - name: Walk through the promises
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s '-screen 0 1680x1100x24' dbus-run-session -- bash -c '
+              openbox --sm-disable & sleep 1
+              python -Bu blood/packaging/claims/walk.py pictures'
+          else
+            python -Bu blood/packaging/claims/walk.py pictures
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: walk-${{ matrix.system }}-${{ matrix.part }}
+          path: pictures
+          retention-days: 14

@@ -1,0 +1,31 @@
+{
+  "a": {
+    "window": [
+      780,
+      480
+    ],
+    "dot_headless": [
+      59.5,
+      269.0
+    ],
+    "restore_headless": [
+      133.0,
+      296.8
+    ]
+  },
+  "c": {
+    "bytes": 5000000,
+    "middle_line": 120351,
+    "middle_byte": 2500185
+  },
+  "g": {
+    "window": [
+      780,
+      480
+    ],
+    "dot_headless": [
+      289.0,
+      211.5
+    ]
+  }
+}

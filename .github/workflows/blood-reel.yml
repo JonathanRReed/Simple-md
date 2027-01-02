@@ -1,0 +1,145 @@
+name: Rehearse the demo reel
+# Rehearses the eight demo reel takes on a hosted Mac and uploads the clips, logs and stills.
+on:
+  push:
+    branches: [blood]
+    paths: [blood/packaging/claims/reel/RUN]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: blood-reel
+  cancel-in-progress: true
+jobs:
+  rehearsal:
+    name: Rehearse the demo reel
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: signed-mac-image
+          path: ${{ runner.temp }}/app
+          run-id: 53246677412
+          github-token: ${{ github.token }}
+      - name: Install rehearsal tools
+        run: |
+          set -euo pipefail
+          need=()
+          command -v ffmpeg >/dev/null || need+=(ffmpeg)
+          command -v pdftoppm >/dev/null || need+=(poppler)
+          if [ "${#need[@]}" -gt 0 ]; then
+            brew install "${need[@]}"
+          fi
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Build rehearsal layout
+        run: |
+          set -euo pipefail
+          SRC="$GITHUB_WORKSPACE/blood/packaging/claims/reel"
+          WORK="$RUNNER_TEMP/reel-work"
+          mkdir -p "$WORK/signed-3" "$WORK/compare-3" "$WORK/video/record" "$WORK/video/reel/stills" "$WORK/video/reel/steps" "$WORK/video/reel/notes"
+          mkdir -p "$RUNNER_TEMP/volume"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume" "$RUNNER_TEMP/app/SimpleMD-Blood-macOS-arm64.dmg"
+          ditto "$RUNNER_TEMP/volume/SimpleMD Blood.app" "$WORK/signed-3/SimpleMD Blood.app"
+          hdiutil detach "$RUNNER_TEMP/volume"
+
+          cp "$SRC/heavy" "$WORK/heavy"
+          chmod +x "$WORK/heavy"
+          cp "$SRC/lib.py" "$WORK/compare-3/lib.py"
+          cp "$SRC/record" "$SRC/cut" "$SRC/steps_gen.py" "$WORK/video/reel/"
+          chmod +x "$WORK/video/reel/record" "$WORK/video/reel/cut" "$WORK/video/reel/steps_gen.py"
+          cp "$SRC/coords.json" "$WORK/video/reel/stills/coords.json"
+          cp "$SRC/steps/"* "$WORK/video/reel/steps/"
+          cp -R "$SRC/notes/"* "$WORK/video/reel/notes/"
+
+          xcrun clang -O2 -fobjc-arc -Wall -Wno-deprecated-declarations "$SRC/window.m" -o "$WORK/video/reel/window" \
+            -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreVideo \
+            -framework CoreGraphics -framework AppKit -framework Foundation
+          xcrun clang -O2 -fobjc-arc -Wall -Wno-deprecated-declarations "$SRC/drive.m" -o "$WORK/video/reel/drive" \
+            -framework ApplicationServices -framework CoreGraphics -framework AppKit -framework Foundation
+          xcrun clang -O2 -fobjc-arc -Wno-deprecated-declarations "$SRC/idle-person.m" -o "$WORK/video/record/idle-person" \
+            -framework Cocoa -framework IOKit
+          xcrun clang -O2 -fobjc-arc -Wno-deprecated-declarations "$SRC/quiet.m" -o "$WORK/compare-3/quiet" \
+            -framework CoreGraphics -framework Foundation -framework IOKit
+
+          python3 -B "$WORK/video/reel/notes/make-5mb.py" "$WORK/video/reel/notes/AGENT-LOG-5mb.md"
+          python3 -B "$WORK/video/reel/notes/make-git-repo.py" "$WORK/video/reel/notes/git-demo"
+
+          sha=$(shasum -a 256 "$WORK/signed-3/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" | awk '{print $1}')
+          echo "Launch binary sha256: $sha"
+          echo "REEL_LAUNCH_SHA256=$sha" >> "$GITHUB_ENV"
+          echo "REEL_WORK=$WORK" >> "$GITHUB_ENV"
+      - name: Run rehearsal
+        run: |
+          set +e
+          set -uo pipefail
+          WORK="$REEL_WORK"
+          OUT="$RUNNER_TEMP/reel-upload"
+          BATCH="$RUNNER_TEMP/reel-batch"
+          mkdir -p "$OUT/clips" "$OUT/logs" "$OUT/stills"
+
+          {
+            echo "=== Checks ==="
+            "$WORK/video/reel/window" --check || true
+            "$WORK/video/reel/drive" --check || true
+            "$WORK/video/reel/record" --dry-run || true
+            echo "=== Record ==="
+          } 2>&1 | tee "$OUT/logs/rehearsal.log"
+
+          t0=$(date +%s)
+          "$WORK/video/reel/record" --out "$BATCH" > "$OUT/logs/record.log" 2>&1
+          rec_rc=$?
+          t1=$(date +%s)
+          cat "$OUT/logs/record.log" | tee -a "$OUT/logs/rehearsal.log"
+          echo "Record finished in $((t1 - t0))s (exit $rec_rc)" | tee -a "$OUT/logs/rehearsal.log"
+
+          echo "=== Cut ===" | tee -a "$OUT/logs/rehearsal.log"
+          "$WORK/video/reel/cut" --no-captions "$BATCH" "$OUT/clips" > "$OUT/logs/cut.log" 2>&1
+          cut_rc=$?
+          cat "$OUT/logs/cut.log" | tee -a "$OUT/logs/rehearsal.log"
+          echo "Cut exit $cut_rc" | tee -a "$OUT/logs/rehearsal.log"
+
+          echo "=== Inspect outputs ===" | tee -a "$OUT/logs/rehearsal.log"
+          for d in "$BATCH"/take-*; do
+            [ -d "$d" ] || continue
+            name=$(basename "$d")
+            mkdir -p "$OUT/logs/$name"
+            for f in events.json window.json frames.csv app.log drive.log exported-page1.png part2-screen.png; do
+              [ -f "$d/$f" ] && cp "$d/$f" "$OUT/logs/$name/"
+            done
+            for sub in part1 part2; do
+              if [ -d "$d/$sub" ]; then
+                mkdir -p "$OUT/logs/$name/$sub"
+                for f in window.json frames.csv app.log drive.log; do
+                  [ -f "$d/$sub/$f" ] && cp "$d/$sub/$f" "$OUT/logs/$name/$sub/"
+                done
+              fi
+            done
+          done
+
+          for mp4 in "$OUT/clips/"*.mp4; do
+            [ -f "$mp4" ] || continue
+            base=$(basename "$mp4" .mp4)
+            info=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate:format=duration -of csv=p=0 "$mp4" | tr '\n' ' ')
+            echo "  $base: $info" | tee -a "$OUT/logs/rehearsal.log"
+            if [[ "$base" == clip-* ]]; then
+              ffmpeg -v error -i "$mp4" -vf "fps=2,scale=960:-1" "$OUT/stills/${base}-%03d.jpg" || true
+            fi
+          done
+
+          exit $((rec_rc != 0 ? rec_rc : cut_rc))
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: reel-rehearsal
+          path: ${{ runner.temp }}/reel-upload
+          retention-days: 7
+          if-no-files-found: warn

@@ -249,6 +249,11 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     let k = d.pane_of(0, host) ?? { return }
     if (ev.kind==7 || ev.kind==8) && d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
     if !d.panes[k].page.removals.is_empty() && d.panes[k].removal_event(mut d.office,ev) { return }
+    if std.os.target_os()==1u8 && ev.kind==7 && ev.mods&15==1 && (ev.a==63232 || ev.a==63233) &&
+        !d.panes[k].cursor_has_keys() && d.menu_for(k).page {
+        // The Mac's menu leaves these keys to the cursor in the note. Everywhere else they are still Top and Bottom.
+        return d.command(papers,if ev.a==63232 { TOP } else { BOTTOM },host,jobs)
+    }
     if ev.kind==7 && ev.mods&1!=0 && d.panes[k].picker.kind==0 && !d.panes[k].editor.search {
         let tag=physical_command(ev.b,ev.mods)
         if tag==0 && (ev.mods&15)==5 { tag = if ev.a==63233 { NEXT_CHANGE } else if ev.a==63232 { PREV_CHANGE } else { 0 } }
@@ -1304,6 +1309,12 @@ fn Pane.close_find(mut p: Pane) {
     p.dirty = true
 }
 
+/// Whether keys go to the cursor in the note, and not to a list, a search field or the page.
+fn Pane.cursor_has_keys(p: Pane) -> bool needs { Mac } {
+    p.editor.client!=0 && !(p.editor.search && Mac.field_action(p.host,0)!=0) && !p.outline.focus && p.source_view.is_none() &&
+        (p.picker.kind==0 || (p.picker.docked && !p.picker.focus))
+}
+
 fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.WindowHost, Mac, page.Shaper } {
     if mods & 1 != 0 { return }
     if !p.split.routing && (key == 63232 || key == 63276 || key == 63273) { p.pause_tail() }
@@ -1846,7 +1857,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         let i=paper_of(papers,p.reader_id()) ?? { return }
         return p.copy_reader(mut o,papers[i].syntax(),papers[i].content(),tag)
     }
-    if std.os.target_os()!=1u8 && p.editor.client!=0 && (tag==TOP || tag==BOTTOM) {
+    if p.editor.client!=0 && (std.os.target_os()!=1u8 || p.cursor_has_keys()) && (tag==TOP || tag==BOTTOM) {
         p.editor.commands.push(tag)
         return
     }
