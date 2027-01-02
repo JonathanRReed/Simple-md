@@ -92,7 +92,7 @@ test "marks repair fault 8: Files and Search Headings never overlap and low wind
 test "marks repair fault 10: sidebar heading sync waits for a 180 ms pause while typing" {
     let state = std.sync.Shared.new_mutex(page.EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
-    provide { page.Even(state) } {
+    provide { page.Even(state), std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
         let p = new_pane(1, ui.Window.headless(.Light), 1084.0, 704.0, page.Theme.make(false, 1.0))
         let doc = text.Document.open(std.bytes.of_str("# One\n\nBody.\n"), text.Options {})?
         let tree = markdown.parse("# One\n\nBody.\n", markdown.Options.github())
