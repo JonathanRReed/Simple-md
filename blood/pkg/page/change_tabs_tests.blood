@@ -57,3 +57,33 @@ test "an adjacent rewrite and replacement have independent restore targets" {
     assert "${first.restore_text}${after[first.replace_to..after.len()]}"=="Red boats cross the lake.\n\nRecord UTC on every chart.\n"
     assert a.removals[1].expected_text.trim()=="UTC"
 }
+
+test "marked text has no bar at the left and an added rule keeps one" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let before="Red boats cross the lake.\n\nUse local time.\n"
+        for (raw,bar) in [("New fixtures belong in a temporary directory.\n\nUse UTC.\n",false),("Red boats cross the lake.\n\n---\n\nUse local time.\n",true)] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.theme.inline_marks=true
+            let diff=diff_document_changes(std.bytes.of_str(before),std.bytes.of_str(raw),.None,.Some(tree),true)
+            p.marks=move diff.marks
+            p.word_marks=move diff.word_marks
+            p.removals=move diff.removals
+            p.changed=diff.span
+            assert !p.marks.is_empty()
+            while !p.settle(tree,doc.text()) {}
+            let pic=Picture.new()
+            p.paint(mut pic)
+            let found=for q in pic.quads {
+                if q.fill==solid(p.theme.added_ink(),OPAQUE) && q.at.w==p.theme.changes.bar() { break true }
+            } else { false }
+            assert found==bar
+        }
+    }
+}

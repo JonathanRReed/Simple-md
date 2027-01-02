@@ -715,8 +715,8 @@ fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bo
     let inside=p.removal_popup.is_some() && panel.holds(x,y)
     if p.removed.dragging || (inside && click && ((ev.mods>>16)&3)==0) {
         for line in p.stage.said {
-            if line.query!="removal" || (!p.removed.dragging && x>panel.x+line.width+12.0) { continue }
-            let j=std.num.clamp((y-panel.y-6.0)/18.0,0.0,(panel.h-12.0)/18.0-1.0)
+            if line.query!="removal" || (!p.removed.dragging && (x>panel.x+line.width+12.0 || y>panel.y+6.0+p.removed.rows*18.0)) { continue }
+            let j=std.num.clamp((y-panel.y-6.0)/18.0,0.0,p.removed.rows-1.0)
             let row=(p.removed.offset/18.0).to_u32()+j.to_u32()
             let at=page.Shaper.at(line.id,row,x-panel.x-10.0)
             if click { p.removed.anchor=at }

@@ -268,10 +268,12 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
             let z = b.place + std.num.min(size,m.to-b.from)
             // The inline underline already identifies the changed word.
             let mapped=has_word_mark_overlap(p.word_marks,m.from,m.to)
+            let drawn = out.quads.len()+out.over.len()
             if !mapped {
                 p.paint_range(b,y,clips,shifts,a,z,solid(p.theme.added_fill(),OPAQUE),false,mut out)
             }
-            if p.mark_tabs() && mapped { continue }
+            // The bar is left for a change without any words, such as a picture or a rule.
+            if p.mark_tabs() && (mapped || out.quads.len()+out.over.len()>drawn) { continue }
             let top = b.top_of(a)
             let real_bottom = if !b.laid.rows.is_empty() {
                 let last = b.laid.rows[b.laid.rows.len() - 1]
