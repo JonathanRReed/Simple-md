@@ -112,6 +112,13 @@ for note in notes:
     for view, number in VIEWS.items():
         hand((number, CMD | OPT))
         time.sleep(1.5)
+        picture(f"{note.path.stem}-{view}-opened")
+        note.place()
+        hand(("q", 0))
+        time.sleep(.5)
+        picture(f"{note.path.stem}-{view}-letter")
+        hand(("z", CMD))
+        time.sleep(.3)
         begin = note.typed().index("q")
         row = note.text.count("\n", 0, begin)
         print(f"== {note.path.stem}, {view} view, starts in line {row+1}: {note.text.split(chr(10))[row]!r} at {begin}", flush=True)
