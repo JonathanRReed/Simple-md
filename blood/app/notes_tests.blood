@@ -17,13 +17,10 @@ test "footnote hover waits 100 ms and leaves 180 ms to reach the popup" {
     assert n.due==0 && n.number==2 && n.body=="The ferry"
 }
 
-test "reader progress starts past 24 points of travel and clamps at the end" {
-    assert reading_bar(14.0,24.0,0.0,32.0,500.0) is .None
-    assert reading_bar(0.0,25.0,0.0,32.0,500.0) is .None
-    let bar=reading_bar(50.0,200.0,230.0,32.0,500.0) ?? { assert false; return }
-    assert bar.w==125.0 && bar.h==1.5 && bar.x==230.0 && bar.y==32.0
-    let end=reading_bar(210.0,200.0,0.0,32.0,500.0) ?? { assert false; return }
-    assert end.w==500.0
+test "the scroll mark fades only at the end and disappears without motion" {
+    assert scroll_alpha(1000,true)==255 && scroll_alpha(160,true)==255
+    assert scroll_alpha(80,true)==127 && scroll_alpha(0,true)==0
+    assert scroll_alpha(1,false)==255 && scroll_alpha(0,false)==0
 }
 
 test "reader counts restart after 350 ms idle" {

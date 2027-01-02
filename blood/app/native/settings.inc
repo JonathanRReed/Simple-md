@@ -67,11 +67,10 @@ void sm_default_button(uint32_t status) {
         registrationButton();
         if (defaultButton.tag==status && defaultButton.title.length) return;
         defaultButton.tag=status;
-        BOOL changed=defaultButton.hidden!=(status==0);
-        defaultButton.hidden=status==0;
+        BOOL changed=defaultButton.hidden!=(status<=1);
+        defaultButton.hidden=status<=1;
         defaultButton.enabled=status==2;
-        defaultButton.title=status==1 ? @"Default app for Markdown" :
-            status==3 ? @"Setting default…" : @"Set Default for Markdown and MDX";
+        defaultButton.title=status==3 ? @"Setting default…" : @"Set Default for Markdown and MDX";
         if (changed) refitGeneral();
     }
 }
@@ -155,7 +154,7 @@ static BOOL holdFonts;
 @property NSArray<NSControl *> *fields;
 @property NSTextField *notice, *sample;
 @property NSView *more;
-@property NSLayoutConstraint *minimumBodyHeight, *belowNotice, *fullHeight;
+@property NSLayoutConstraint *belowNotice, *fullHeight;
 @property NSButton *disclosure;
 @property NSMutableDictionary<NSNumber *,NSTextField *> *values;
 @end
@@ -221,18 +220,11 @@ static void refitGeneral(void) {
     NSRect frame=_window.frame;
     NSRect screen=(_window.screen ?: NSScreen.mainScreen).visibleFrame;
     CGFloat chrome=NSHeight(frame)-NSHeight(_window.contentView.bounds);
-    // Size the whole window, including its title bar. Keep General at
-    // launch height and grow it by the disclosed config controls.
-    CGFloat minimum=_groups.firstObject.hidden && !_opening ? 480 : 720;
-    if (!_groups.firstObject.hidden && !_more.hidden) minimum+=ceil(_more.fittingSize.height);
-    _minimumBodyHeight.constant=MAX(0,minimum-warning-chrome);
-    // On first display scroll the controls inside the requested frame.
-    // A wrapped notice or a remembered section can exceed that height.
-    CGFloat wanted=_opening ? 720 : ceil([scroll.documentView fittingSize].height+warning+chrome);
+    CGFloat wanted=ceil([scroll.documentView fittingSize].height+warning+chrome);
     CGFloat height=MIN(NSHeight(screen),wanted);
     if (height>chrome && (fabs(height-NSHeight(frame))>=0.5 || (_opening && NSWidth(frame)!=540))) {
         if (_opening) frame.size.width=540;
-        frame.origin.y=MAX(NSMinY(screen),NSMaxY(frame)-height);
+        frame.origin.y=MAX(NSMinY(screen),MIN(NSMaxY(screen),NSMaxY(frame))-height);
         frame.size.height=height;
         if (_window.isVisible && _duration && !sm_reduce_motion()) {
             [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
@@ -307,13 +299,12 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
 }
 - (instancetype)init {
     if (!(self = [super init])) return nil;
-    _window = [[SmSettingsWindow alloc] initWithContentRect:NSMakeRect(0,0,540,720)
+    _window = [[SmSettingsWindow alloc] initWithContentRect:NSMakeRect(0,0,540,360)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"Settings";
     _window.releasedWhenClosed = NO;
-    CGFloat chrome=NSHeight(_window.frame)-NSHeight(_window.contentView.bounds);
-    _window.contentMinSize = NSMakeSize(440,480-chrome);
+    _window.contentMinSize = NSMakeSize(440,120);
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     [_window standardWindowButton:NSWindowZoomButton].enabled = NO;
@@ -349,8 +340,6 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
     [_window.contentView addSubview:scroll];
     scroll.documentView = body;
     body.translatesAutoresizingMaskIntoConstraints = NO;
-    _minimumBodyHeight=[body.heightAnchor constraintGreaterThanOrEqualToConstant:0];
-    _minimumBodyHeight.active=YES;
     [body.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor].active = YES;
     [body.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor].active = YES;
     [body.centerXAnchor constraintEqualToAnchor:scroll.contentView.centerXAnchor].active = YES;
@@ -559,7 +548,13 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         [p fitControls];
         if (first) [p.window center];
         p.opening=NO;
-        if (open && !testBoard) [p.window makeKeyAndOrderFront:nil];
+        if (open && !testBoard) {
+            [p.window makeKeyAndOrderFront:nil];
+            // A restored document can finish ordering itself after Settings.
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (p.window.isVisible && p.window.isKeyWindow) [p.window orderFront:nil];
+            });
+        }
     }
 }
 

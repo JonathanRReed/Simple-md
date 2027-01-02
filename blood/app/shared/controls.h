@@ -53,7 +53,7 @@ static unsigned login_state;
 static int setting_rows(int section,const Setting **rows,unsigned handler) {
     int count=0;
     for (const Setting *o=options[section];o->label;o++) {
-        if ((o->field==LOGIN_ROW && !login_state) || (o->field==DEFAULT_ROW && !handler)) continue;
+        if ((o->field==LOGIN_ROW && !login_state) || (o->field==DEFAULT_ROW && handler<=1)) continue;
         rows[count++]=o;
     }
     return count;
@@ -125,18 +125,21 @@ static int desktop_key(int key,unsigned mods) {
     return key;
 }
 
+// Low toolbar bits come from Desk. Higher bits hold the page accent.
+static const int reading_commands[]={8,9,48,97,0,194,92,193,0,47,46};
 static const int mode_commands[]={187,59,84,51};
 static const char *const mode_labels[]={"Read","Live Preview","Side by Side","Source"};
 static const int mode_edges[]={0,50,150,250,314};
 typedef struct {
-    int width, count, first, modes, compact;
+    int width, count, first, modes, compact, left, reading, gear;
 } TabLayout;
 // Leave room for three readable titles before expanding the mode menu.
 static TabLayout tab_layout(int width,int tabs,int selected,int first,int ready) {
     int room=tabs?32+112*(tabs<3?tabs:3):0;
-    int compact=width<=679 || width<room+mode_edges[4]+12;
-    int modes=width-(ready?(compact?108:mode_edges[4]):0)-6;
-    int available=modes-32;
+    int left=(ready&4)?32:0,gear=width-34,reading=gear-38;
+    int compact=width<=679 || width<left+room+mode_edges[4]+78 || (tabs<=1 && (ready&8));
+    int modes=(ready&1)?reading-(compact?108:mode_edges[4]):gear;
+    int available=modes-32-left;
     int w=tabs?available/tabs:210;
     w=w<112?112:w>210?210:w;
     int count=available/w;
@@ -144,6 +147,6 @@ static TabLayout tab_layout(int width,int tabs,int selected,int first,int ready)
     if (first>tabs-count) first=tabs-count;
     if (first>selected) first=selected;
     if (first<selected-count+1) first=selected-count+1;
-    TabLayout l={w,count,first<0?0:first,modes,compact};
+    TabLayout l={w,tabs?count:0,first<0?0:first,modes,compact,left,reading,gear};
     return l;
 }

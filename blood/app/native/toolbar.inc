@@ -4,6 +4,7 @@
 __attribute__((visibility("hidden")))
 @interface SmModeCell : NSSegmentedCell
 @property BOOL highContrast;
+@property NSColor *accent;
 @end
 @implementation SmModeCell
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
@@ -32,7 +33,7 @@ __attribute__((visibility("hidden")))
     BOOL selected=[self isSelectedForSegment:index];
     BOOL enabled=[self isEnabledForSegment:index];
     if (selected) {
-        [(enabled ? NSColor.controlAccentColor : NSColor.quaternaryLabelColor) setFill];
+        [(enabled ? (self.accent ?: NSColor.controlAccentColor) : NSColor.quaternaryLabelColor) setFill];
         [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,0.5,1.5) xRadius:5.5 yRadius:5.5] fill];
         if (self.highContrast) {
             [NSColor.labelColor setStroke];
@@ -105,10 +106,11 @@ __attribute__((visibility("hidden")))
     CGFloat modesHeight, compactHeight;
 }
 @property SmModes *modes;
-@property NSButton *folder;
-@property NSPopUpButton *compact,*reading,*layout;
+@property NSButton *folder,*gear;
+@property NSPopUpButton *compact,*reading;
 @property NSArray<NSNumber *> *commands;
-@property BOOL hasTabs;
+@property BOOL hasTabs,empty,shortTitle;
+@property CGFloat inset;
 @property CGFloat tabRoom;
 @end
 
@@ -167,47 +169,42 @@ __attribute__((visibility("hidden")))
     [self addSubview:_modes];
     _compact=[self button:@"Mode" commands:_commands];
     compactHeight=_compact.fittingSize.height;
-    _reading=[self button:@"Aa" commands:@[@8,@9,@48,@97,@0,@47,@46]];
+    _reading=[self button:@"Aa" commands:@[@8,@9,@48,@97,@0,@194,@92,@193,@0,@47,@46]];
     _reading.accessibilityLabel=@"Reading Options";
-    _folder=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"folder" accessibilityDescription:nil]
+    _folder=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"sidebar.left" accessibilityDescription:nil]
         target:self action:@selector(choose:)];
     _folder.bordered=NO;
     _folder.tag=37;
     _folder.toolTip=_folder.accessibilityLabel=@"Files in This Folder";
     _folder.hidden=YES;
-    [self addSubview:_folder];
-    _layout=[self button:@"Layout" commands:@[@194,@92,@193,@0,@47,@46]];
+    _gear=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:nil]
+        target:self action:@selector(choose:)];
+    _gear.bordered=NO;
+    _gear.tag=97;
+    _gear.accessibilityLabel=_gear.toolTip=@"Settings";
+    [self addSubview:_gear];
     return self;
 }
 - (void)place:(CGFloat)width {
-    // One click changes the mode as long as the open tabs, up to three, keep
-    // a readable name. Then the four modes fold into a menu with the same commands.
-    CGFloat others=4+42+4+62+(_folder.hidden ? 0 : 30)+16;
-    BOOL compact=width<=679 || (self.hasTabs && width<self.tabRoom+NSWidth(_modes.frame)+others);
-    BOOL icons=self.hasTabs && width<550;
+    NSView *parent=self.superview;
+    if (_folder.superview!=parent) [parent addSubview:_folder];
+    set_frame(_folder,NSMakeRect(_inset,round((NSHeight(parent.bounds)-24)/2),26,24));
+    BOOL compact=width<=679 || (self.hasTabs ? width<self.tabRoom+368 : self.shortTitle);
+    BOOL icons=width<550;
     if (icons!=(_compact.imagePosition==NSImageOnly)) {
-        for (NSPopUpButton *button in @[_compact,_layout]) {
-            NSString *symbol=button==_compact ? @"book" : @"rectangle.split.2x1";
-            button.itemArray.firstObject.image=icons ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] : nil;
-            button.imagePosition=icons ? NSImageOnly : NSNoImage;
-        }
+        _compact.itemArray.firstObject.image=icons ? [NSImage imageWithSystemSymbolName:@"book" accessibilityDescription:nil] : nil;
+        _compact.imagePosition=icons ? NSImageOnly : NSNoImage;
     }
-    set_hidden(_modes,compact);
-    set_hidden(_compact,!compact);
-    set_hidden(_reading,width<=514);
-    // At narrow widths Layout is the only toolbar menu besides Mode.
-    for (NSMenuItem *item in _layout.itemArray) {
-        if (item.isSeparatorItem || item.tag==46 || item.tag==47) item.hidden=!_reading.hidden;
-    }
+    set_hidden(_modes,_empty || compact);
+    set_hidden(_compact,_empty || !compact);
+    set_hidden(_reading,_empty);
     NSView *control=compact ? (NSView *)_compact : _modes;
     CGFloat ch=compact ? compactHeight : modesHeight;
-    CGFloat size=icons ? 40 : compact ? (self.hasTabs ? 100 : 108) : NSWidth(_modes.frame);
+    CGFloat size=compact ? (icons ? 40 : 108) : 276;
     set_frame(control,NSMakeRect(0,round((28-ch)/2),size,ch));
     set_frame(_reading,NSMakeRect(size+4,2,42,24));
-    set_frame(_layout,NSMakeRect(size+(_reading.hidden ? 4 : 50),2,icons ? 40 : self.hasTabs ? 62 : 68,24));
-    NSView *parent=self.superview;
-    set_frame(_folder,NSMakeRect(NSMaxX(_layout.frame)+4,2,26,24));
-    CGFloat w=_folder.hidden ? NSMaxX(_layout.frame) : NSMaxX(_folder.frame);
+    set_frame(_gear,NSMakeRect(_empty ? 0 : NSMaxX(_reading.frame)+4,2,26,24));
+    CGFloat w=NSMaxX(_gear.frame);
     set_frame(self,NSMakeRect(NSWidth(parent.bounds)-w-8,round((NSHeight(parent.bounds)-28)/2),w,28));
 }
 @end
@@ -240,14 +237,27 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
                 last.tabsMinX==tabsMinX && last.tabsWidth==tabsWidth &&
                 NSEqualSizes(last.strip,parent.bounds.size)) return;
         }
-        set_hidden(bar,!(ready&1));
+        bar.empty=!(ready&1);
+        bar.shortTitle=!!(ready&8);
+        NSButton *zoom=[window standardWindowButton:NSWindowZoomButton];
+        bar.inset=NSMaxX([parent convertRect:zoom.bounds fromView:zoom])+12;
         set_hidden(bar.folder,!(ready&4));
         SmModeCell *cell=(SmModeCell *)bar.modes.cell;
+        if (bar->last.ready>>8 != ready>>8 || !cell.accent) {
+            cell.accent=[NSColor colorWithSRGBRed:((ready>>24)&255)/255. green:((ready>>16)&255)/255.
+                blue:((ready>>8)&255)/255. alpha:1];
+            bar.modes.needsDisplay=YES;
+        }
         if ([cell isKindOfClass:SmModeCell.class] && cell.highContrast!=!!(ready&2)) {
             cell.highContrast=!!(ready&2);
             bar.modes.needsDisplay=YES;
         }
         bar.hasTabs=hasTabs;
+        if (hasTabs) {
+            CGFloat start=bar.inset+(bar.folder.hidden ? 0 : 30);
+            tabRoom+=start-tabsMinX;
+            tabsMinX=start;
+        }
         bar.tabRoom=tabRoom;
         [bar place:width];
         // A keystroke repaints the page but usually leaves every control alone.
@@ -266,20 +276,17 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
         }
         if (bar->syncedRevision!=menuRevision) {
             bar->syncedRevision=menuRevision;
-            for (NSPopUpButton *button in @[bar.layout,bar.reading]) {
-                for (NSMenuItem *item in button.itemArray) {
-                    if (!item.tag) continue;
-                    NSMenuItem *base=find_item(NSApp.mainMenu,(int32_t)item.tag);
-                    if (![item.title isEqual:base.title]) item.title=base.title;
-                    if (item.state!=base.state) item.state=base.state;
-                }
+            for (NSMenuItem *item in bar.reading.itemArray) {
+                if (!item.tag) continue;
+                NSMenuItem *base=find_item(NSApp.mainMenu,(int32_t)item.tag);
+                if (![item.title isEqual:base.title]) item.title=base.title;
+                if (item.state!=base.state) item.state=base.state;
             }
         }
         if (hasTabs) {
-            CGFloat right=bar.hidden ? NSWidth(parent.bounds)-27 : NSMinX(bar.frame)-8;
-            CGFloat w=MAX(1,right-NSMinX(tabs.frame));
-            if (NSWidth(tabs.frame)!=w) {
-                [tabs setFrameSize:NSMakeSize(w,28)];
+            CGFloat w=MAX(1,NSMinX(bar.frame)-8-tabsMinX);
+            if (NSWidth(tabs.frame)!=w || NSMinX(tabs.frame)!=tabsMinX) {
+                tabs.frame=NSMakeRect(tabsMinX,NSMinY(tabs.frame),w,28);
                 [tabs reveal];
             }
             tabsWidth=NSWidth(tabs.frame);

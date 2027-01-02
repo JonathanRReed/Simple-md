@@ -81,7 +81,8 @@ pub const SOURCE_FOOT: f32 = 24.0
 priv fn source_color(t: Theme, kind: u32) -> u32 {
     match kind {
         markdown.CODE_TEXT | markdown.MATH_TEXT | markdown.INFO => t.string_ink
-        markdown.TARGET | markdown.LABEL | markdown.TASK_BOX => t.link
+        markdown.TARGET | markdown.LABEL => t.link
+        markdown.TASK_BOX => t.accent
         markdown.TEXT | markdown.PLAIN_CELL | markdown.SPACE => t.ink
         _ => t.muted
     }

@@ -111,7 +111,7 @@ fn Page.paint_text(p: Page, spelling: [text.Span], mut out: Picture) needs { Sha
         k += 1
     }
     if p.blocks.is_empty() && !p.marks.is_empty() && p.removals.is_empty() {
-        deletion(mut out,view_,p.left,16.0,p.theme.keyword)
+        deletion(mut out,view_,p.left,16.0,p.theme.deleted_ink())
     }
     if !p.show_deleted && !p.removals.is_empty() {
         let del_rgb = p.theme.deleted_ink()
@@ -158,14 +158,14 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, spelling: [text.Span
             for a in l.areas {
                 if a.key!=target.at { continue }
                 let rect=Rect { x:x+a.x,y:y+a.y,w:a.w,h:a.h }
-                out.quads.push(Quad { at:rect,clip:view_,fill:0,edge:solid(p.theme.link,OPAQUE),line:1.5,radii:[4.0;4] })
+                out.quads.push(Quad { at:rect,clip:view_,fill:0,edge:solid(p.theme.accent,OPAQUE),line:1.5,radii:[4.0;4] })
             }
         } else {
             for hit in l.hits {
                 if hit.what is .Sort { col } && col.at==target.at && col.index==target.column {
                     let i=hit.area.to_u64()
                     let rect=Rect { x:shifts[i]+hit.x,y:y+hit.y,w:hit.w,h:hit.h }
-                    out.quads.push(Quad { at:rect,clip:clips[i],fill:0,edge:solid(p.theme.link,OPAQUE),line:1.5,radii:[4.0;4] })
+                    out.quads.push(Quad { at:rect,clip:clips[i],fill:0,edge:solid(p.theme.accent,OPAQUE),line:1.5,radii:[4.0;4] })
                 }
             }
         }
@@ -174,7 +174,7 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, spelling: [text.Span
         for hit in l.hits {
             if hit.what is .Fold { at } && at==focused {
                 let rect=Rect { x:x+hit.x,y:y+hit.y,w:hit.w,h:hit.h }
-                out.quads.push(Quad { at:rect,clip:view_,fill:0,edge:solid(p.theme.link,OPAQUE),line:1.5,radii:[4.0,4.0,4.0,4.0] })
+                out.quads.push(Quad { at:rect,clip:view_,fill:0,edge:solid(p.theme.accent,OPAQUE),line:1.5,radii:[4.0,4.0,4.0,4.0] })
             }
         }
     }
@@ -233,20 +233,15 @@ pub fn Page.knob(p: Page) -> Option<Rect> {
         y = if start.1 { std.num.max(y, start.0) } else { std.num.min(y, start.0) }
         y = std.num.clamp(y, 2.0, 2.0 + track)
     }
-    .Some(Rect { x: p.width - 11.0, y, w: 8.0, h })
+    .Some(Rect { x: p.width - 6.0, y, w: 3.0, h })
 }
 
 fn Page.paint_bar(p: Page, mut out: Picture) {
-    if p.knob() is .Some(knob) {
-        let r = knob
-        let over = if p.mouse is .Some(m) { m.0 > p.width - 16.0 } else { false }
-        if !over && p.held_knob is .None {
-            if !p.show_scroll { return }
-            r.x+=4.0
-            r.w-=4.0
-        }
-        let radius = r.w*0.5
-        out.over.push(Quad { at: r, clip: Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }, fill: solid(p.theme.muted, if over { 255 } else { 194 }), edge: 0, line: 0.0, radii: [radius, radius, radius, radius] })
+    if p.show_scroll==0 && p.held_knob is .None { return }
+    if p.knob() is .Some(at) {
+        let clip=Rect { x:0.0,y:0.0,w:p.width,h:p.height }
+        let fill=solid(p.theme.muted,if p.held_knob.is_some() { 255 } else { p.show_scroll })
+        out.over.push(Quad { at,clip,fill,edge:0,line:0.0,radii:[1.5;4] })
     }
 }
 
@@ -266,14 +261,14 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
             if !p.removals.is_empty() { continue }
             if m.from < b.from || (m.from == b.from+size && m.from != p.len) { continue }
             let top = if m.from == p.len { b.laid.height } else { b.top_of(b.place + m.from-b.from) }
-            deletion(mut out,clips[0],p.left,y+top,p.theme.keyword)
+            deletion(mut out,clips[0],p.left,y+top,p.theme.deleted_ink())
         } else if m.to > b.from && m.from < b.from+size {
             let a = b.place + m.from.saturating_sub(b.from)
             let z = b.place + std.num.min(size,m.to-b.from)
             // Mapped word changes get ONLY the thin underline (no background box);
             // unmapped block changes get ONLY the light tint (no underline).
             if !has_word_mark_overlap(p.word_marks, m.from, m.to) {
-                p.paint_range(b,y,clips,shifts,a,z,solid(p.theme.select,OPAQUE),false,mut out)
+                p.paint_range(b,y,clips,shifts,a,z,solid(p.theme.added_fill(),OPAQUE),false,mut out)
             }
             let top = b.top_of(a)
             let real_bottom = if !b.laid.rows.is_empty() {
@@ -282,7 +277,7 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
             } else { b.laid.height }
             let bottom = if z == b.place+size { real_bottom } else { b.top_of(z-1)+p.theme.line }
             let at = Rect { x: std.num.max(p.left-10.0,1.0), y: y+top, w: 3.0, h: std.num.max(bottom-top,4.0) }
-            out.quads.push(Quad { at, clip: clips[0], fill: solid(p.theme.link,OPAQUE), edge: 0, line: 0.0, radii: [1.5,1.5,1.5,1.5] })
+            out.quads.push(Quad { at, clip: clips[0], fill: solid(p.theme.added_ink(),OPAQUE), edge: 0, line: 0.0, radii: [1.5,1.5,1.5,1.5] })
         }
     }
     // Thin underline for mapped word-level changes (no background box).
@@ -292,7 +287,7 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
         if wm.to > b.from && wm.from < b.from + size {
             let a = b.place + wm.from.saturating_sub(b.from)
             let z = b.place + std.num.min(size, wm.to - b.from)
-            p.paint_underline(b, y, clips, shifts, a, z, solid(p.theme.link, 210), mut out)
+            p.paint_underline(b, y, clips, shifts, a, z, solid(p.theme.added_ink(), 210), mut out)
         }
     }
     for k in p.matches_in(b.place, b.place + size) {

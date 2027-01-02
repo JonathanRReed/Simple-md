@@ -38,7 +38,6 @@ void sm_start(uint32_t testing) {
     if (!offscreen) follow_dark();
 }
 uint32_t sm_increase_contrast(void) { return getenv("SIMPLEMD_BLOOD_TEST_CONTRAST") != NULL; }
-uint32_t sm_always_scroll(void) { return 0; }
 uint32_t sm_reduce_motion(void) {
     if (offscreen) {
         const char *test=getenv("SIMPLEMD_BLOOD_TEST_REDUCE");
@@ -50,7 +49,15 @@ uint32_t sm_reduce_motion(void) {
     return !enabled;
 }
 uint64_t sm_seconds(void) { return time(NULL); }
-uint32_t sm_accent(void) { return offscreen && getenv("SIMPLEMD_BLOOD_TEST_ACCENT") ? 0xc04012 : 0x2468ce; }
+uint32_t sm_accent(void) {
+    if (offscreen && getenv("SIMPLEMD_BLOOD_TEST_ACCENT")) return 0xc04012;
+    if (offscreen || !gdk_screen_get_default()) return 0x2468ce;
+    g_autoptr(GtkStyleContext) context=gtk_style_context_new();
+    GdkRGBA color;
+    if (!gtk_style_context_lookup_color(context,"accent_bg_color",&color) &&
+        !gtk_style_context_lookup_color(context,"theme_selected_bg_color",&color)) return 0x2468ce;
+    return (unsigned)(255*color.red+.5)<<16 | (unsigned)(255*color.green+.5)<<8 | (unsigned)(255*color.blue+.5);
+}
 void sm_capture(uint64_t host) {}
 
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) { unavailable("Dictionary"); }

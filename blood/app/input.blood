@@ -985,7 +985,7 @@ priv fn Pane.toggle_pattern(mut p: Pane,mut o: Office) {
 }
 
 fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, shift: bool, clicks: u32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
-    if !p.split.routing && !p.outline.open && !p.find.open && p.rail.path!="" && p.rail.button.holds(x+p.left(),y) {
+    if !p.split.routing && !p.outline.open && !p.find.open && !(x<22.0 && p.has_rail()) && p.rail.path!="" && p.rail.button.holds(x+p.left(),y) {
         p.toggle_outline(papers)
         return Mac.picker(p.host,1)
     }
@@ -1346,7 +1346,6 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
         if (key==9 || key==25) && p.rail_key(papers[i],key,mods&2!=0 || key==25) { return }
         if (key==9 || key==25) && !p.reader_focus {
             p.reader_focus = true
-            p.reader_accent = Mac.accent()
             p.dirty = true
             return
         }
@@ -1556,7 +1555,6 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         let mode = tag==SOURCE || tag==LIVE || tag==SIDE || tag==EDIT
         if mode {
             d.panes[k].reader_focus=tag==EDIT && d.panes[k].editor.client!=0
-            if d.panes[k].reader_focus { d.panes[k].reader_accent=Mac.accent() }
             d.panes[k].hover=""
             d.panes[k].note=NotePopup {}
         }

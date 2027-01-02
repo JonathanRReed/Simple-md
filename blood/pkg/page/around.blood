@@ -272,8 +272,8 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         } else {
             let radius = em*0.53
             if step { x=std.num.max(0.0,x-em*1.4) }
-            else { out.marks.push(plain_mark(x+radius-0.75,y,1.5,bottom-y,solid(t.link,OPAQUE))) }
-            let disk = plain_mark(x,mid-radius,2.0*radius,2.0*radius,solid(t.link,OPAQUE))
+            else { out.marks.push(plain_mark(x+radius-0.75,y,1.5,bottom-y,solid(t.accent,OPAQUE))) }
+            let disk = plain_mark(x,mid-radius,2.0*radius,2.0*radius,solid(t.accent,OPAQUE))
             disk.radii = [radius,radius,radius,radius]
             out.marks.push(disk)
             let small = Style { size:em*0.7,face:1,weight:600,ink:solid(t.back,OPAQUE),..style }
@@ -369,7 +369,7 @@ priv fn alert_title(mut out: Laid, value: u32, x: f32, y: f32, em: f32, t: Theme
 
 priv fn draw_frame(mut out: Laid, f: Frame, r: Reach, t: Theme) {
     if f.kind==markdown.MDX_TAG && f.value==STEP_LINE {
-        out.marks.push(plain_mark(r.x+t.size*0.53-0.75,r.from,1.5,r.to-r.from,solid(t.link,OPAQUE)))
+        out.marks.push(plain_mark(r.x+t.size*0.53-0.75,r.from,1.5,r.to-r.from,solid(t.accent,OPAQUE)))
         return
     }
     if f.kind == markdown.MDX_TAG && f.value==0 {
@@ -394,10 +394,10 @@ priv fn draw_marker(mut out: Laid, f: Frame, list: Frame, x: f32, base: f32, sty
     let ink = solid(t.ink, OPAQUE)
     if f.kind == markdown.ITEM && f.value > 0 {
         let size = std.f32.round(em * 0.76)
-        let box = plain_mark(x - em * 1.4, std.f32.round(base - em * 0.33 - size / 2.0), size, size, if f.value == 2 { solid(t.link, OPAQUE) } else { solid(t.back, OPAQUE) })
+        let box = plain_mark(x - em * 1.4, std.f32.round(base - em * 0.33 - size / 2.0), size, size, if f.value == 2 { solid(t.accent, OPAQUE) } else { solid(t.back, OPAQUE) })
         box.task = true
         box.radii = [4.0, 4.0, 4.0, 4.0]
-        box.edge = if f.value == 2 { solid(t.link, OPAQUE) } else if t.family==3 { ink } else { solid(t.muted, OPAQUE) }
+        box.edge = if f.value == 2 { solid(t.accent, OPAQUE) } else if t.family==3 { ink } else { solid(t.muted, OPAQUE) }
         box.line = if t.family==3 { 2.0 } else { 1.0 }
         if f.value == 2 { out.icons.push(Icon { name: ICON_CHECK, x: box.x, y: box.y, size, rgba: solid(t.back, OPAQUE) }) }
         out.marks.push(box)
@@ -457,7 +457,7 @@ priv fn tab_row(mut out: Laid,row: TabRow,x: f32,y: f32,width: f32,s: Style,t: T
     for i in 0..row.panels.len() {
         let panel: view Panel = row.panels[i]
         let selected = row.selected==i
-        let ink = solid(if selected { t.link } else { t.muted },OPAQUE)
+        let ink = solid(if selected { t.accent } else { t.muted },OPAQUE)
         let style = Style { size:s.size*0.85,ink,face:1,..s }
         let n = out.labels.len()
         let w = put_label(mut out,panel.label,style,0.0,0.0,0,false)+18.0

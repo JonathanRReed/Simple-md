@@ -280,7 +280,7 @@ static void search_bar(Surface &s,u64 host,Canvas *c,int x,int y) {
         return;
     }
     c->fill(0,top,w+FIND_TOOLS,64,c->bar);
-    find_controls(c,w,top,f.replace,s.back,s.ink,(s.back&255)<140?0x98caff:0x225e96,
+    find_controls(c,w,top,f.replace,s.back,s.ink,s.accent,
                   c->muted,f.available,f.scoped,f.words,f.exact,f.regex);
     for (int i=0;i<2;i++) {
         int row=top+i*32;

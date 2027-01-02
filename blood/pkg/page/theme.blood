@@ -22,6 +22,8 @@ pub struct Theme {
     pub ink: u32
     pub muted: u32
     pub link: u32
+    pub custom_accent: Option<u32> = .None
+    pub accent: u32 = 0
     pub rule: u32
     pub code_back: u32
     pub table_back: u32
@@ -78,6 +80,7 @@ fn Theme.role_color(t: Theme, role: u8) -> u32 {
 
 @derive(Copy)
 pub struct Appearance {
+    pub system_accent:u32=0x2468ce
     pub family: u32 = 0
     pub github: bool = false
     pub reading_size: u32 = 19
@@ -89,10 +92,13 @@ pub fn Theme.styled(dark: bool, zoom: f32, a: Appearance) -> Theme needs { Shape
     let size = px.to_f32() * zoom
     let code_size: f32 = 14.0 * zoom
     let colors = palette(family,dark)
+    let accent=colors.resolve_accent(a.system_accent)
     let zero = Shaper.font(READING, size, 400, 0).zero
     let code_zero = Shaper.font("mono", code_size, 400, CODE_FONT).zero
     Theme {
         dark, zoom, github, family, reading_size: px
+        accent,select:mix(accent,colors.back,12)
+        link:if family==0 { colors.ink } else { colors.link }
         size, line: size * if github { 1.5 } else { 1.68 }
         code_size, code_line: code_size * 1.55
         measure: if github { 980.0 } else { zero * 58.0 }
@@ -103,14 +109,14 @@ pub fn Theme.styled(dark: bool, zoom: f32, a: Appearance) -> Theme needs { Shape
 }
 
 /// Paper, ink and accent for the native theme selector.
-pub fn swatches() -> Vec<u32> {
+pub fn swatches(system:u32) -> Vec<u32> {
     let out: Vec<u32> = []
     for dark in [false,true] {
         for family in 0..4u32 {
             let t = palette(family,dark)
             out.push(t.back)
             out.push(t.ink)
-            out.push(t.link)
+            out.push(t.resolve_accent(system))
         }
     }
     out
@@ -204,3 +210,44 @@ pub fn Theme.for_writing(t: Theme) -> Theme needs { Shaper } {
     live.measure=Shaper.font(live.prose_name(),live.size,400,0).zero*t.writing_width
     live
 }
+
+priv fn linear_channel(channel:u32) -> f64 {
+    let v=(channel & 255).to_f64()/255.0
+    if v<=0.04045 { v/12.92 } else { std.f64.pow((v+0.055)/1.055,2.4) }
+}
+
+priv fn brightness(rgb:u32) -> f64 {
+    0.05+0.2126*linear_channel(rgb>>16)+0.7152*linear_channel(rgb>>8)+0.0722*linear_channel(rgb)
+}
+
+// Keep the hue, mixing only as far towards white or black as necessary.
+pub fn Theme.resolve_accent(t:Theme,system:u32) -> u32 {
+    let ink=t.custom_accent ?? system
+    let paper=brightness(t.back)
+    let value=brightness(ink)
+    if value>=3.0*paper || paper>=3.0*value { return ink }
+    let end=if paper<0.23 { 0xffffffu32 } else { 0u32 }
+    let low=0u32
+    let high=100u32
+    while low+1<high {
+        let mid=(low+high)/2
+        let candidate=brightness(mix(end,ink,mid))
+        if candidate>=3.0*paper || paper>=3.0*candidate { high=mid } else { low=mid }
+    }
+    mix(end,ink,high)
+}
+
+pub fn Theme.underline_ink(t:Theme) -> u32 {
+    if t.family==0 { t.accent } else { t.link }
+}
+
+pub fn Theme.added_ink(t:Theme) -> u32 {
+    match t.family {
+        1 => if t.dark { 0x74cd92 } else { 0x226b3c }
+        2 => if t.dark { 0x84c8a0 } else { 0x306344 }
+        3 => if t.dark { 0x93efaa } else { 0x00551b }
+        _ => if t.dark { 0x92c89c } else { 0x366544 }
+    }
+}
+
+pub fn Theme.added_fill(t:Theme) -> u32 { mix(t.added_ink(),t.back,12) }

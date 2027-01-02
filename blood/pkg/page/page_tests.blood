@@ -376,8 +376,8 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         let has_highlight = false
         let has_gutter = false
         for q in pic.quads {
-            if q.fill == solid(p.theme.select, OPAQUE) && q.at.w > 10.0 { has_highlight = true }
-            if q.fill == solid(p.theme.link, OPAQUE) && q.at.w == 3.0 { has_gutter = true }
+            if q.fill == solid(p.theme.added_fill(), OPAQUE) && q.at.w > 10.0 { has_highlight = true }
+            if q.fill == solid(p.theme.added_ink(), OPAQUE) && q.at.w == 3.0 { has_gutter = true }
         }
         assert has_highlight && has_gutter
         // Empty document with a deletion mark still renders the deletion indicator.
@@ -392,7 +392,7 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         pe.paint(mut pic)
         let has_deletion = false
         for q in pic.over {
-            if q.fill == solid(pe.theme.keyword, OPAQUE) { has_deletion = true }
+            if q.fill == solid(pe.theme.deleted_ink(), OPAQUE) { has_deletion = true }
         }
         assert has_deletion
 
@@ -406,11 +406,11 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         p.paint(mut pic_u)
         let has_underline = false
         for q in pic_u.over {
-            if q.fill == solid(p.theme.link, 210) && q.at.h == 1.5 && q.at.w > 4.0 { has_underline = true }
+            if q.fill == solid(p.theme.added_ink(), 210) && q.at.h == 1.5 && q.at.w > 4.0 { has_underline = true }
         }
         let has_word_bg_box = false
         for q in pic_u.quads {
-            if q.fill == solid(p.theme.select, OPAQUE) && q.at.w > 4.0 { has_word_bg_box = true }
+            if q.fill == solid(p.theme.added_fill(), OPAQUE) && q.at.w > 4.0 { has_word_bg_box = true }
         }
         assert has_underline && !has_word_bg_box
         p.set_show_deleted(tree, doc.text(), true)
@@ -472,6 +472,16 @@ test "deleted text contrast is at least 4.5:1 across all eight palettes on paper
             for dark in [false, true] {
                 let t = Theme.styled(dark, 1.0, Appearance { family, github: false, reading_size: 19 })
                 let del = t.deleted_ink()
+                for paper in [t.back,t.code_back,t.table_back] {
+                    assert wcag_contrast(t.added_ink(),paper)>=4.5
+                }
+                for system in [t.back,0u32,0xffffffu32,0xcc3300u32,0x888888u32] {
+                    let resolved=t.resolve_accent(system)
+                    assert wcag_contrast(resolved,t.back)>=3.0
+                    if wcag_contrast(system,t.back)>=3.0 { assert resolved==system }
+                }
+                assert t.underline_ink()==if family==0 { t.accent } else { t.link }
+                if family==0 { assert t.link==t.ink }
                 assert wcag_contrast(del, t.back) >= 4.5
                 assert wcag_contrast(del, t.code_back) >= 4.5
                 assert wcag_contrast(del, t.table_back) >= 4.5

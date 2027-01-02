@@ -22,9 +22,9 @@ with tempfile.TemporaryDirectory() as tmp:
             folder.mkdir()
             palette="contrast" if style=="contrast" else "editorial"
             (folder/"config").write_text(f"appearance={mode}\ntheme-{mode}={palette}-{mode}\noutline-rail=true\n")
-            env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(folder),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
+            env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(folder),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu",SIMPLEMD_BLOOD_TEST_ACCENT="1")
             if style=="forced": env["SIMPLEMD_BLOOD_TEST_CONTRAST"]="1"
-            actions=[f"open {note}","reader-idle","rail-view start",f"shot {build}/rail-{name}.png",
+            actions=[f"open {note}","reader-idle","rail-view start","to 12 256",f"shot {build}/rail-{name}.png",
                      "menu 37","choices Bay.md|Coast.md",f"shot {build}/folder-{name}.png",
                      "key 27 0","menu 36","reader-idle",f"shot {build}/picker-{name}.png",
                      "key 63233 0",f"shot {build}/picker-next-{name}.png"]
@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
             image=Image.open(build/f"picker-forced-{mode}.png").convert("RGB")
             edge=point(400,150.5)
             assert edge==point(400,150)==point(154.5,166)==point(400,181)
-            assert edge==((0,65,168) if mode=="light" else (143,202,255))
+            assert edge==(192,64,18)
             assert point(400,151.5)==point(400,155)
             assert edge!=point(400,155) and edge!=point(400,182.5)
             image=Image.open(build/f"picker-next-forced-{mode}.png").convert("RGB")

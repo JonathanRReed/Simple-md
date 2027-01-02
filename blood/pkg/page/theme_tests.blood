@@ -187,11 +187,11 @@ test "nav.markers and code controls paint with the AA palette in every theme" {
                 let deleted=false
                 let buttons=0u64
                 for q in picture.quads {
-                    if q.at.w==3.0 && q.fill==solid(colors.link,OPAQUE) { added=true }
+                    if q.at.w==3.0 && q.fill==solid(p.theme.added_ink(),OPAQUE) { added=true }
                     if q.fill==solid(mix(colors.ink,colors.code_back,4),OPAQUE) { buttons+=1 }
                 }
                 for q in picture.over {
-                    if q.at.w==11.0 && q.at.h==3.0 && q.fill==solid(colors.keyword,OPAQUE) { deleted=true }
+                    if q.at.w==11.0 && q.at.h==3.0 && q.fill==solid(p.theme.deleted_ink(),OPAQUE) { deleted=true }
                 }
                 assert added && deleted && buttons==2 && fence.labels.len()==3
                 for label in fence.labels {

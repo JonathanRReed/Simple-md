@@ -19,7 +19,7 @@
 @property BOOL dragging, after, highContrast, overClose;
 @property id escapeMonitor;
 @property NSUInteger dropIndex;
-@property NSColor *paper, *ink;
+@property NSColor *paper, *ink, *accent;
 @property NSTrackingArea *tracking;
 @property NSButton *search;
 - (void)reveal;
@@ -372,7 +372,7 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
             [outline stroke];
         }
         if (self.focus==tab.number) {
-            [NSColor.keyboardFocusIndicatorColor setStroke];
+            [(self.accent ?: NSColor.keyboardFocusIndicatorColor) setStroke];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:7 yRadius:7] stroke];
         }
         NSRect title=NSInsetRect(r,0,6);
@@ -406,7 +406,7 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
     [NSGraphicsContext restoreGraphicsState];
     if (self.dragging && self.dropIndex<self.tabs.count && self.tabs[self.dropIndex].number!=self.pressed) {
         NSRect tab=[self visibleTab:self.dropIndex];
-        [NSColor.controlAccentColor setFill];
+        [(self.accent ?: NSColor.controlAccentColor) setFill];
         NSRectFill(NSMakeRect((self.after ? NSMaxX(tab) : NSMinX(tab))-1,3,2,22));
     }
     if (self.hover==self.count) [self highlightButton:NSMakeRect(NSWidth(self.bounds)-26,3,22,22)];
@@ -449,6 +449,7 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
         bar.count = count;
         bar.selected = selected;
         bar.paper = tabColor(back);
+        bar.accent = tabColor(sidebar>>8);
         bar.ink = tabColor(ink);
         bar.hidden = count<2 || titleStrip(w).hidden;
         bar.highContrast=!!(sidebar&2);

@@ -153,6 +153,7 @@ static void paint(Surface &s, HDC dc) {
     // The toolbar, Find and settings lie over the page. Join them out of sight, or every repaint
     // shows the bare page for a moment.
     int points = (s.zen ? 0 : 32) + (s.find.open ? 64 : 0);
+    if (s.tip) points+=28;
     int cover = s.settings ? std::max(height, s.h) : int(points * s.scale), rows = 0;
     int saved = SaveDC(dc);
     if (cover) {
@@ -165,6 +166,12 @@ static void paint(Surface &s, HDC dc) {
             Canvas canvas(s, joined);
             if (!s.zen) toolbar(s,0,&canvas,0);
             if (s.find.open) search_bar(s,0,&canvas,0,0);
+            if (s.tip && !s.zen) {
+                int left=s.tip==97?int(s.w/s.scale)-84:4;
+                int width=s.tip==97?80:150;
+                panel_box(&canvas,left,32,width,26,4,s.ink);
+                canvas.text(left,32,width,26,s.tip==97?L"Settings":L"Files in This Folder",canvas.back,true);
+            }
             if (s.settings) settings(s,0,&canvas,0,0);
         }
         BitBlt(dc, 0, 0, across, cover, joined, 0, 0, SRCCOPY);
@@ -338,6 +345,9 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
+    case WM_MOUSELEAVE:
+        if (s.tip) { s.tip=0; InvalidateRect(hwnd,nullptr,FALSE); }
+        break;
     case WM_RBUTTONDOWN:
         event(s,4,1<<16,point(GET_X_LPARAM(lp)),point(GET_Y_LPARAM(lp)));
         return 0;
@@ -348,6 +358,17 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
         bool down = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK;
         int px=int(x/s.scale),py=int(y/s.scale),top=s.zen?0:32;
+        int tip=0;
+        if (!s.settings && msg==WM_MOUSEMOVE && py>=0 && py<top) {
+            auto l=strip(s);
+            tip=px>=l.gear?97:px<l.left?37:0;
+        }
+        if (s.tip!=tip) {
+            s.tip=tip;
+            TRACKMOUSEEVENT leave{sizeof(TRACKMOUSEEVENT),TME_LEAVE,hwnd,0};
+            TrackMouseEvent(&leave);
+            InvalidateRect(hwnd,nullptr,FALSE);
+        }
         if (s.settings || (down && py<top+(s.find.open?64:0))) {
             if (down) {
                 SetFocus(hwnd);

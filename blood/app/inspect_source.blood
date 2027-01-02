@@ -91,7 +91,7 @@ fn Pane.draw_source_view(mut p: Pane) needs { page.Shaper } {
         let y=p.down()+r.y
         if y+pitch<p.down() || y>=p.h { continue }
         if r.line==0 && p.editor.source.folded(r.number) {
-            p.stage.symbol("chevron.right",left+3.0,y+6.0,11.0,page.solid(p.theme.link,255),clip,5,false)
+            p.stage.symbol("chevron.right",left+3.0,y+6.0,11.0,page.solid(p.theme.accent,255),clip,5,false)
         }
         if viewer.head>=r.from && viewer.head<=r.to {
             p.stage.quad(plain(box(left,y,clip.w,pitch),clip,page.solid(p.theme.select,255),0,0.0),false)

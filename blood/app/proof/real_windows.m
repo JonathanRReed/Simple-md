@@ -5,7 +5,7 @@
 
 static NSString *folder,*scenario;
 static NSWindow *doc,*settings;
-static NSPopUpButton *reading,*layout;
+static NSPopUpButton *reading;
 static NSInteger step;
 static NSTimeInterval deadline;
 static BOOL retriedAfterResize;
@@ -124,7 +124,7 @@ static void dismiss(NSPopUpButton *button,BOOL outside) {
     writing=doc.firstResponder;
     menuState();
     REQUIRE(writing && writing!=button);
-    NSInteger tag=button==reading ? 97 : 194;
+    NSInteger tag=[scenario hasPrefix:@"menu-aa-"] ? 97 : 194;
     [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) {
             NSMenu *menu=note.object;
@@ -159,7 +159,8 @@ static void dismiss(NSPopUpButton *button,BOOL outside) {
 static CGFloat room;
 static void inspectSettings(void) {
     NSRect screen=settings.screen.visibleFrame;
-    CGFloat wanted=MIN(720,room);
+    NSScrollView *controls=view(settings.contentView,@"NSScrollView");
+    CGFloat wanted=MIN(ceil(controls.documentView.fittingSize.height+NSHeight(settings.frame)-NSHeight(controls.frame)),room);
     logState(@"Settings frame=%@ expected=540 x %.2f min=%@ content=%@ screen=%@ scale=%.1f "
              "style=%lu zoomEnabled=%d collectionBehavior=%lu",
              NSStringFromRect(settings.frame),wanted,NSStringFromSize(settings.minSize),
@@ -168,7 +169,7 @@ static void inspectSettings(void) {
              (unsigned long)settings.collectionBehavior);
     CHECK(capture(settings.contentView,@"settings.png"));
     CHECK(settings!=doc && settings.keyWindow && settings.visible && doc.visible);
-    CHECK(NSEqualSizes(settings.minSize,NSMakeSize(440,480)));
+    CHECK(NSEqualSizes(settings.contentMinSize,NSMakeSize(440,120)));
     CHECK(NSWidth(settings.frame)==540 && NSHeight(settings.frame)==wanted);
     CHECK(!(settings.styleMask & NSWindowStyleMaskMiniaturizable));
     CHECK(![settings standardWindowButton:NSWindowZoomButton].enabled);
@@ -236,7 +237,6 @@ static BOOL advance(void) {
             if (!doc && !bar.hidden) {
                 doc=w;
                 reading=[bar valueForKey:@"reading"];
-                layout=[bar valueForKey:@"layout"];
             }
         }
         NSStatusBarButton *candidate=view(w.contentView,@"NSStatusBarButton");
@@ -313,8 +313,7 @@ static BOOL advance(void) {
         finish();
     } else if ([scenario hasPrefix:@"menu-"]) {
         if (step==1) {
-            BOOL aa=[scenario hasPrefix:@"menu-aa-"];
-            dismiss(aa ? reading : layout,[scenario hasSuffix:@"outside"]);
+            dismiss(reading,[scenario hasSuffix:@"outside"]);
         } else {
             if (!closed) return NO;
             menuState();

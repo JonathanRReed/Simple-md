@@ -137,7 +137,7 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         }
         let glide=std.os.target_os()==1u8 && d.office.settings.prefs.motion && Mac.reduce_motion()==0
         Mac.tabs(host,count,selected,d.panes[k].theme.back,d.panes[k].theme.ink,
-            (if d.office.settings.prefs.side_tabs() { 1u32 } else { 0 }) | (if d.panes[k].theme.family==3 { 2u32 } else { 0 }) | if glide { 4u32 } else { 0 })
+            (d.panes[k].theme.accent<<8) | (if d.office.settings.prefs.side_tabs() { 1u32 } else { 0 }) | (if d.panes[k].theme.family==3 { 2u32 } else { 0 }) | if glide { 4u32 } else { 0 })
         // Only AppKit draws a pinned tab narrow. The other two give every tab
         // the same width and mark a pin, so its whole name fits there.
         let pins: Vec<str>=[]

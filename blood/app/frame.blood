@@ -49,7 +49,7 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
         else { "${p.summary.checked}/$n tasks · ${(p.summary.checked*100+n/2)/n}%" }
     if label=="" && tasks=="" { return }
     let ink = page.solid(p.theme.muted,p.info_opacity)
-    let link = page.solid(p.theme.link,p.info_opacity)
+    let link = page.solid(p.theme.accent,p.info_opacity)
     let other=p.stage.measure_hint(time,ink)+p.stage.measure_hint(tasks,link)
     let room=std.num.max(60.0,p.w-other-72.0)
     if p.stage.measure_hint(label,ink)>room && p.count_range.0!=p.count_range.1 && p.selected_count.done {
@@ -96,7 +96,7 @@ fn Pane.start_action(mut p: Pane, r: page.Rect, label: str, key: str, symbol: st
     let muted = page.solid(p.theme.muted,255)
     let fill = if hot { p.theme.select } else { frame_color(p.theme) }
     p.stage.quad(plain(r,r,page.solid(fill,255),0,CORNER),false)
-    p.stage.symbol(symbol,r.x+PANEL,r.y+PANEL,FIELD,page.solid(p.theme.link,255),r,ICON,false)
+    p.stage.symbol(symbol,r.x+PANEL,r.y+PANEL,FIELD,page.solid(p.theme.accent,255),r,ICON,false)
     let _ = p.stage.say(label,r.x+36.0,r.y+25.0,LABEL,500,ink,r,false)
     let shortcut=shortcut_label(key)
     let width = p.stage.measure_hint(shortcut,muted)
@@ -176,14 +176,14 @@ fn Pane.start_offer(mut p: Pane, x: f32, top: f32, w: f32, muted: u32) needs { p
     if p.import_offer!="" {
         let rect=box(x,top,w-60.0,36.0)
         let skip=box(x+w-54.0,rect.y,54.0,36.0)
-        let _=p.stage.say(p.import_offer,x,rect.y+23.0,13.0,500,page.solid(p.theme.link,255),rect,false)
+        let _=p.stage.say(p.import_offer,x,rect.y+23.0,13.0,500,page.solid(p.theme.accent,255),rect,false)
         let _=p.stage.say("Skip",skip.x+20.0,skip.y+23.0,13.0,400,muted,skip,false)
         p.buttons.push(Press { at:rect,act:.ImportSettings })
         p.buttons.push(Press { at:skip,act:.SkipImport })
     } else {
         let setting=p.offer==.Pending
         let label=if setting { "Setting default…" } else { default_action_label() }
-        let color=if setting { muted } else { page.solid(p.theme.link,255) }
+        let color=if setting { muted } else { page.solid(p.theme.accent,255) }
         let width=p.stage.measure(label,13.0,500,color)
         let rect=box(x,top,std.num.min(w-72.0,width+INSET),36.0)
         let hide=box(x+w-60.0,rect.y,60.0,36.0)
@@ -208,8 +208,8 @@ fn Stage.row_state(mut s:Stage,t:page.Theme,row:page.Rect,clip:page.Rect,active:
     if !active && !focus && !hot && !pressed { return }
     let fill=if active { page.solid(t.select,255) }
         else if hot { page.solid(page.mix(t.ink,t.back,10),255) } else { 0 }
-    let edge=if pressed || (focus && !active) { page.solid(t.link,255) }
-        else if t.family==3 { page.solid(if active { t.link } else { t.muted },255) } else { 0 }
+    let edge=if pressed || (focus && !active) { page.solid(t.accent,255) }
+        else if t.family==3 { page.solid(if active { t.accent } else { t.muted },255) } else { 0 }
     let q=plain(row,clip,fill,edge,CORNER)
     if pressed || (focus && !active && t.family==3) { q.line=2.0 }
     s.quad(q,true)
@@ -227,7 +227,7 @@ fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: 
     } else { for i in 0..2u64 {
         let option = box(r.x+INSET+i.to_f32()*width,r.y+STEP,width,ROW)
         let on = files == (i==0)
-        if on { s.quad(plain(option,r,page.solid(t.back,255),if t.family==3 { page.solid(t.link,255) } else { 0 },CORNER),true) }
+        if on { s.quad(plain(option,r,page.solid(t.back,255),if t.family==3 { page.solid(t.accent,255) } else { 0 },CORNER),true) }
         let label = if i==0 { "Files" } else { "Outline" }
         let x = option.x+std.f32.floor((width-s.measure_hint(label,ink))*0.5)
         let fraction=if files { 1.0-s.control_mix } else { s.control_mix }
@@ -235,20 +235,20 @@ fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: 
         let _ = s.say(label,x,option.y+21.0,CAPTION,400,if on { color } else { muted },option,true)
     } }
     let field = box(r.x+INSET,r.y+40.0,r.w-16.0,ROW)
-    s.quad(plain(field,r,page.solid(t.back,255),if focus { page.solid(t.link,255) } else { 0 },CORNER),true)
+    s.quad(plain(field,r,page.solid(t.back,255),if focus { page.solid(t.accent,255) } else { 0 },CORNER),true)
     s.symbol("magnifyingglass",field.x+INSET,field.y+10.0,CAPTION,muted,field,ICON,true)
     let prompt = if files { "Filter files" } else if kind==TAB_LIST { "Filter tabs" } else { "Filter headings" }
     let w = s.say(if query=="" { prompt } else { query.clone() },field.x+28.0,field.y+21.0,CAPTION,400,if query=="" { muted } else { ink },field,true)
-    if focus && selected { s.quad(plain(box(field.x+28.0,field.y+7.0,w,18.0),field,page.solid(t.link,60),0,0.0),true) }
+    if focus && selected { s.quad(plain(box(field.x+28.0,field.y+7.0,w,18.0),field,page.solid(t.accent,60),0,0.0),true) }
     else if focus && kind==TAB_LIST {
         let caret=if query=="" { 26.0 } else { std.num.min(29.0+w,field.w-4.0) }
-        s.quad(plain(box(field.x+caret,field.y+8.0,1.0,16.0),field,page.solid(t.link,255),0,0.0),true)
+        s.quad(plain(box(field.x+caret,field.y+8.0,1.0,16.0),field,page.solid(t.accent,255),0,0.0),true)
     }
 }
 
-fn reading_bar(offset: f64,most: f64,x: f32,y: f32,width: f32) -> Option<page.Rect> {
-    if most<=24.0 || offset<=0.0 { return .None }
-    .Some(box(x,y,width*std.num.min(offset/most,1.0).to_f32(),1.5))
+// Keep the hit area independent of the scroll mark's opacity.
+fn scroll_alpha(left:u64,motion:bool) -> u32 {
+    if left==0 { 0 } else if !motion || left>=160 { 255 } else { (left*255/160).to_u32() }
 }
 
 fn count_deadline(due: u64,now: u64) -> u64 {

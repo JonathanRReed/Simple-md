@@ -17,7 +17,9 @@ struct Surface {
     FindPanel find;
     SettingsPanel sheet{};
     int first=0, mode=0;
-    bool settings=false, picking=false, toolbar=false, writable=false;
+    bool settings=false, picking=false, writable=false;
+    int toolbar=0,tip=0;
+    u32 accent=0x2468ce;
     u32 back=0xf8f6f0,ink=0x272726;
     int w, h;
     float scale;
@@ -626,7 +628,8 @@ void sm_toolbar(u64 host,u32 mode,u32 writable,u32 ready) {
     if (auto s=surface(host)) {
         s->mode=mode;
         s->writable=writable;
-        s->toolbar=ready&1;
+        s->toolbar=ready&15;
+        s->accent=ready>>8;
     }
 }
 }

@@ -411,6 +411,13 @@ static void drop(GtkWidget *widget, GdkDragContext *ctx, int x, int y, GtkSelect
     }
     gtk_drag_finish(ctx, accepted, FALSE, time);
 }
+extern const char *sml_tip(uint64_t,int,int) __attribute__((weak));
+static gboolean toolbar_tip(GtkWidget *widget,int x,int y,gboolean keyboard,GtkTooltip *tip,Surface *s) {
+    if (keyboard || !sml_tip) return FALSE;
+    const char *label=sml_tip(s->x.host,x/zoom(s),y/zoom(s));
+    if (label) gtk_tooltip_set_text(tip,label);
+    return label!=NULL;
+}
 static void create_window(Surface *s) {
     Native *x = &s->x;
     x->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -419,6 +426,10 @@ static void create_window(Surface *s) {
     gtk_container_add(GTK_CONTAINER(x->win), overlay);
     x->area = note_area_new(x->host);
     gtk_widget_set_can_focus(x->area, TRUE);
+    if (sml_tip) {
+        gtk_widget_set_has_tooltip(x->area,TRUE);
+        g_signal_connect(x->area,"query-tooltip",G_CALLBACK(toolbar_tip),s);
+    }
     gtk_container_add(GTK_CONTAINER(overlay), x->area);
     // The command list is painted by Blood. Give it a separate focus
     // owner so selection and IM events cannot reach the editor behind it.

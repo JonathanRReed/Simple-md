@@ -55,7 +55,6 @@ pub extern service Mac {
     fn update_label(label:[u8]) = "sm_update_label"
     fn update_install(restart:u32) -> u32 = "sm_update_install"
     fn seconds() -> u64 = "sm_seconds"
-    fn always_scroll() -> u32 = "sm_always_scroll"
     fn reduce_motion() -> u32 = "sm_reduce_motion"
     fn has_family(family:[u8]) -> u32 = "sm_has_family"
     fn increase_contrast() -> u32 = "sm_increase_contrast"
