@@ -65,7 +65,7 @@ int main(int argc,const char **argv) {
         [bar applyInk:ink accent:accent];
         bar.inset=82;
         bar.folder.hidden=NO;
-        NSColor *paper=rgb(dark?"181614":"f9f6f0");
+        NSColor *paper=rgb(dark?"322f2c":"f9f6f0");
         ((SmModeCell *)bar.modes.cell).paper=paper;
         if (getenv("FRAME_SIDEBAR")) { bar.folder.contentTintColor=accent; bar.folder.paper=paper; }
         bar.modes.selectedSegment=mode;

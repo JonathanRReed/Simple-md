@@ -404,7 +404,9 @@ priv fn lay_lines(mut out:Laid,from:u32,to:u32,x:f32,y:f32,width:f32,s:Style,ali
         if chip {
             // Never let a pathological chain of adjacent chips recurse
             // without bound. An oversized chip uses normal wrapped rows.
-            let cut=if depth<16 { code_break(out.shown,from,runs,lines,width,s,t) } else { from }
+            // A new typesetter would infer Latin direction from the code
+            // at the cut. Let the original paragraph own its bidi order.
+            let cut=if depth<16 && lines[0].flags & RIGHT_TO_LEFT==0 { code_break(out.shown,from,runs,lines,width,s,t) } else { from }
             if cut>from && cut<to {
                 Shaper.drop(id)
                 let next=lay_lines(mut out,from,cut,x,y,width,s,align,area,how,t,mut boxes,16)

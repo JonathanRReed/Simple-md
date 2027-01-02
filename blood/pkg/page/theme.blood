@@ -123,7 +123,7 @@ pub fn Theme.styled(dark: bool, zoom: f32, a: Appearance) -> Theme needs { Shape
     let accent=colors.resolve_accent(a.system_accent)
     let frame=if family==0 { if dark { 0x100e0cu32 } else { 0xe8e0d5 } }
         else if dark { mix(0,colors.back,28) } else { mix(colors.ink,colors.back,9) }
-    let sidebar=mix(frame,colors.back,50)
+    let sidebar=mix(frame,colors.back,if dark { 50 } else { 33 })
     let zero = Shaper.font(READING, size, 400, 0).zero
     let code_zero = Shaper.font("mono", code_size, 400, CODE_FONT).zero
     Theme {
@@ -289,6 +289,15 @@ priv fn readable_ink(ink:u32,back:u32,least:f64) -> u32 {
         if candidate>=least*paper || paper>=least*candidate { high=mid } else { low=mid }
     }
     mix(end,ink,high)
+}
+
+/// The active tab, mode and open sidebar button share one surface.
+pub fn Theme.active_field(t:Theme) -> u32 {
+    if t.dark { mix(t.ink,t.back,12) } else { t.back }
+}
+
+pub fn Theme.field_accent(t:Theme) -> u32 {
+    readable_ink(t.accent,t.active_field(),if t.family==3 { 7.0 } else { 4.5 })
 }
 
 pub fn Theme.sidebar_ink(t:Theme) -> u32 {

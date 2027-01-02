@@ -1413,8 +1413,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 side | if p.outline.open { 32u32 } else if p.picker.kind==SIBLINGS { 0u32 } else { 64u32 }
             } else { 0u32 }
             // The Mac uses the upper bytes of the writable flag for the selected pill.
-            let paper=if std.os.target_os()==1u8 { p.theme.back<<8 } else { 0u32 }
-            Mac.toolbar(p.host,mode,paper | (if edits { 1u32 } else { 0 }),(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }) | (if compact { 8u32 } else { 0 }) | mac_side | (p.theme.accent<<8))
+            let paper=if std.os.target_os()==1u8 { p.theme.active_field()<<8 } else { 0u32 }
+            Mac.toolbar(p.host,mode,paper | (if edits { 1u32 } else { 0 }),(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }) | (if compact { 8u32 } else { 0 }) | mac_side | (p.theme.field_accent()<<8))
         }
         // An empty page took the place of one that was drawn before the window showed.
         if fresh && visible && !p.ready && p.checking && p.words.0 == "" { d.office.unshown[turn].2 = false }

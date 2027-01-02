@@ -772,8 +772,9 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let focus=i==p.selected && p.focus && !p.scope_focus
         let pressed=p.tab_drag.source!=0 && p.tab_drag.source==item.host
         // The tab sidebar draws its moving focus outline after all the rows.
-        if p.kind==TAB_LIST && active && !pressed && t.family!=3 {
-            s.quad(plain(row,r,page.solid(t.back,255),0,CORNER),true)
+        if p.kind==TAB_LIST && active && !pressed {
+            let edge=if t.family==3 { page.solid(t.ink,255) } else { 0u32 }
+            s.quad(plain(row,r,page.solid(t.active_field(),255),edge,CORNER),true)
         } else { s.row_state(t,row,r,active || (!p.docked && focus),focus && p.kind!=TAB_LIST,p.hot_y==y,pressed) }
         if p.kind==TAB_LIST && item.tag==QUICK {
             let _=s.say(item.title,row.x+10.0,y+21.0,13.0,500,page.solid(t.accent,255),row,true)
@@ -799,7 +800,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         }
         previous = group
         if p.kind==TAB_LIST {
-            s.symbol(if item.pinned { "pin" } else { "doc.text" },r.x+16.0,y+9.0,14.0,if active { page.solid(t.accent,255) } else { muted },row,ICON,true)
+            s.symbol(if item.pinned { "pin" } else { "doc.text" },r.x+16.0,y+9.0,14.0,if active { page.solid(t.field_accent(),255) } else { muted },row,ICON,true)
         }
         let x = r.x+if grouped { 102.0 } else if marked || p.kind==TAB_LIST { 42.0 } else { 18.0 }
         let weight = if active && p.kind==TAB_LIST { 600u32 } else if active || (!p.docked && i==p.selected) { 500u32 } else { 400u32 }

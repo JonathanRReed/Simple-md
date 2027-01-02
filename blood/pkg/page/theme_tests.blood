@@ -264,7 +264,7 @@ test "a document carries its frame, sidebar, change marks and diagram colors" {
                 if family==0 {
                     assert t.frame==if dark { 0x100e0c } else { 0xe8e0d5 }
                 } else { assert t.frame==frame }
-                assert t.sidebar==mix(t.frame,t.back,50)
+                assert t.sidebar==mix(t.frame,t.back,if dark { 50 } else { 33 })
                 for shift in [0u32,8u32,16u32] {
                     let a=(t.frame>>shift)&255
                     let b=(t.back>>shift)&255
