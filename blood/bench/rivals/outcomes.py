@@ -46,6 +46,12 @@ def valid_3s(row):
     return finite_number(at) and finite_number(window) and 2999 <= at - window <= 3300
 
 
+def recorded_3s(row):
+    """A late reading leaves that app without a three-second result. It does not void the set."""
+    at, window = row.get('memory_3s_ms'), row.get('window_ms')
+    return finite_number(at) and finite_number(window) and (valid_3s(row) or at - window > 3300)
+
+
 def measured(row):
     mode = row['mode']
     if mode == 'scroll':
@@ -135,7 +141,7 @@ def validate_cells(data, cells, *, require_3s=None):
         elif m=='memory':
             if 'memory_mb' in row and not positive_number(row['memory_mb']):
                 raise ValueError(f'Invalid memory reading for {a}')
-            if (need_3s or 'memory_3s_mb' in row or 'memory_3s_ms' in row) and not valid_3s(row):
+            if (need_3s or 'memory_3s_mb' in row or 'memory_3s_ms' in row) and not recorded_3s(row):
                 raise ValueError(f'Invalid or missing 3 s memory reading for {a}')
     if retries or sorted(ends+stops,key=key)!=sorted(data.get('endings',[]),key=key):
         raise ValueError('Missing or inconsistent launch evidence')

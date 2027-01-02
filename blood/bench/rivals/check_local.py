@@ -1284,7 +1284,7 @@ class BothMemory(unittest.TestCase):
         steps.validate(d, 'open-1', 10)
         text = report.local_table(d)
         self.assertIn('2999 to 3300 ms', text)
-        # Missing memory_3s_ms, missing window_ms, non-finite/bool times, and outside 2999..3300 ms all fail.
+        # Missing memory_3s_ms, missing window_ms, non-finite/bool times and early ones fail. A late one leaves the app without a result.
         cases = (
             ('missing_3s_ms', lambda r: r.pop('memory_3s_ms')),
             ('missing_window_ms', lambda r: r.pop('window_ms')),
@@ -1301,8 +1301,11 @@ class BothMemory(unittest.TestCase):
                     target = next(r for r in d2['runs'] if r['app'] == app and r['kind'] == 'five'
                                   and r['mode'] == 'memory' and r['round'] == 4)
                     mutate(target)
-                    with self.assertRaisesRegex(ValueError, '3 s'):
+                    if label == 'too_late':  # costs this app its figure, and keeps the set
                         steps.validate(d2, 'open-1', 10)
+                    else:
+                        with self.assertRaisesRegex(ValueError, '3 s'):
+                            steps.validate(d2, 'open-1', 10)
                     out = report.local_table(d2)
                     self.assertNotIn('memory_3s_mb', d2['summary']['five'][app])
                     name = 'SimpleMD Blood' if app == 'ours' else 'MarkEdit'
