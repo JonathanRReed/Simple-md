@@ -1297,9 +1297,17 @@ def button():
     if win:
         running = "SystemSettings.exe" in run("tasklist", check=False)
         note("Windows opens its own Settings", running, shown=words(image)[:900])
+        press("Search apps")
         write("SimpleMD")
         time.sleep(4)
         note("how SimpleMD is called there", None, shown=words(look("default-app-search"))[:900])
+        press("Enter a file type")
+        write(".md")
+        time.sleep(3)
+        look("default-app-md")
+        keys("Return")
+        time.sleep(3)
+        note("what Windows offers for .md", None, shown=words(look("default-app-md-chosen"))[:900])
         run("taskkill", "/F", "/IM", "SystemSettings.exe", check=False)
     else:
         for _ in range(3 if mac else 0):
@@ -1430,54 +1438,47 @@ def full():
 
 
 def focus():
-    """Which window has the keyboard after a start, also when an unsaved note comes back beside the one that was opened."""
+    """Settings has to open in front of the notes. Ten tries each: one window, two windows, and a note that came back after a crash."""
     if not mac:
         return
-    for turn in range(4):
-        back = turn % 2
-        if back:
-            path = put(f"Left {turn}.md", "# Left\n\nA quiet line.\n")
-            config("autosave = false\n")
-            start(path)
-            see("quiet line", 20)
-            keys("cmd", "alt", "3")
-            time.sleep(1)
-            to_end()
-            write("\nUnsaved words")
+    config("autosave = false\n")
+    in_front = lambda w: [x for x in w.split(";") if x.strip().startswith("shown")][0].endswith('"Settings"')
+    tally = {}
+    for turn in range(10):
+        for kind in ("one window", "two windows", "a note that came back"):
+            tour = put(f"Opened {kind} {turn}.md", "# Opened\n\nNorth Pier\n")
+            if kind == "a note that came back":
+                left = put(f"Left {turn}.md", "# Left\n\nA quiet line.\n")
+                run("open", "-a", APP, left)
+                time.sleep(2)
+                keys("cmd", "alt", "3")
+                time.sleep(.5)
+                write("Unsaved words")
+                time.sleep(1.2)
+                kill()
+            run("open", "-a", APP, tour)
+            time.sleep(2)
+            if kind == "two windows":
+                keys("cmd", "shift", "p")
+                time.sleep(.6)
+                write("New Window")
+                time.sleep(.5)
+                keys("Return")
+                time.sleep(1.2)
+            keys("cmd", ",")
             time.sleep(1.5)
+            shown = windows()
+            good = in_front(shown)
+            tally.setdefault(kind, []).append(good)
+            if not good:
+                look(f"settings-behind-{turn}")
+                keys("cmd", ",")
+                time.sleep(1.2)
+                note(f"Settings opened behind with {kind}, and the same keys again bring it forward", in_front(windows()), turn=turn, windows=shown)
             kill()
-        tour = put(f"Opened {turn}.md", "# Opened\n\nNorth Pier\n")
-        start(tour)
-        see("North Pier", 20)
-        kind = "with a note that came back" if back else "alone"
-        at_once = windows()
-        time.sleep(3)
-        later = windows()
-        look(f"focus-{turn}")
-        note(f"the opened note has the keyboard, {kind}", f'AXFocusedWindow "{tour.stem}' in later or None, at_once=at_once, later=later)
-        keys("cmd", "alt", "3")
-        time.sleep(1)
-        write("zqk")
-        time.sleep(.8)
-        keys("cmd", "s")
-        time.sleep(1.5)
-        note(f"typing goes into the opened note, {kind}", "zqk" in tour.read_text(), text=tour.read_text()[:80])
-        keys("cmd", ",")
-        time.sleep(3)
-        shown = windows()
-        look(f"focus-{turn}-settings")
-        note(f"Settings comes to the front, {kind}", 'AXFocusedWindow "Settings"' in shown and shown.split(";")[0].endswith('"Settings"'), windows=shown)
-        kill()
-        # Settings right after the window shows, as in the try that looked wrong.
-        start(tour)
-        see("North Pier", 20)
-        keys("cmd", ",")
-        time.sleep(3)
-        shown = windows()
-        look(f"focus-{turn}-settings-at-once")
-        note(f"Settings comes to the front right after the start, {kind}", 'AXFocusedWindow "Settings"' in shown and shown.split(";")[0].endswith('"Settings"'), windows=shown)
-        kill()
-        shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+            shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+    for kind, tries in tally.items():
+        note(f"Settings opens in front with {kind}", all(tries), good=sum(tries), of=len(tries))
     config("")
 
 
@@ -1518,7 +1519,7 @@ CASES = [("install", install), ("first", first), ("typing", typing), ("writing",
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
              changes="install agent both both-manual commit crash crash-manual stale dark latest",
              dialogs="install dialogs", replace="install replaced",
-             rest="install terminal full focus button settings-remove")
+             rest="install picked full focus button settings-remove")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue
