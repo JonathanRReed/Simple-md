@@ -1650,11 +1650,17 @@ def no_keys():
     """After the app was killed, Settings opened behind the notes: it had the keyboard and nobody could see it. When does that happen?"""
     if not mac:
         return
-    end, settings, pause = [("quit", True, .5), ("quit", False, .5), ("kill", True, 6), ("kill", False, .5)][int(os.environ["TURN"])-1]
+    end, settings, pause = [("quit", True, 3), ("quit", True, 8), ("quit", True, 25), ("quit", True, .5)][int(os.environ["TURN"])-1]
+    watched = os.environ["TURN"] == "4"
+    if watched:
+        run("codesign", "--force", "--deep", "--sign", "-", "/Applications/SimpleMD.app")
     way = f"{end}, Settings {'open' if settings else 'closed'}, {pause} s later"
     good = []
-    for i in range(9):
-        start(NOTES/"Tour.md")
+    for i in range(4 if watched else 7):
+        if watched:
+            again("--env", "GITHUB_ACTIONS_WATCH="+str(OUT/f"watch-settings-{i}"), "--env", "DYLD_INSERT_LIBRARIES="+os.environ["WATCH"], NOTES/"Tour.md")
+        else:
+            start(NOTES/"Tour.md")
         see("North Pier", 20)
         if i:
             keys("cmd", ",")
