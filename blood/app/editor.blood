@@ -510,7 +510,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if !p.locked && p.editor.marked.at == ui.MAC_NONE {
             let cur_len = s.text().len()
             let cur_hash = content_hash(s.text())
-            let ok = rem.can_restore && !rem.restore_text.is_empty() &&
+            let ok = rem.can_restore && rem.restore_text != rem.expected_text &&
                 rem.replace_from <= rem.replace_to && rem.replace_to <= cur_len &&
                 cur_len == p.changes_len && cur_hash == p.changes_hash &&
                 s.text().bytes(rem.replace_from, rem.replace_to) == std.bytes.of_str(rem.expected_text)
@@ -709,9 +709,13 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         // The save goes on by itself. If it meets one more change, that one is read too.
         if s.failure is .None { p.editor.busy_checked = false }
         if update is .Some(u) {
+            let keep_changes = if p.editor.client == 0 || p.editor.split {
+                std.mem.replace(mut p.changes, page.ChangesOnDisk {})
+            } else { page.ChangesOnDisk {} }
             p.changed(s, old.text(), u)
             if s.words_taken() { p.tell_action(WORDS_TAKEN,.WordsTaken) }
             if p.editor.client == 0 || p.editor.split {
+                p.changes = move keep_changes
                 if !p.git_compare { p.changes.accept_trees(old.text(), s.text(), .None, .Some(s.tree())) }
                 if p.changes.span is .Some(_) {
                     p.changes_seen_since = 0
@@ -721,7 +725,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.page.marks = std.mem.take(mut p.changes.marks)
                 p.page.word_marks = std.mem.take(mut p.changes.word_marks)
                 p.page.removals = std.mem.take(mut p.changes.removals)
-                if p.page.show_deleted { p.page.forget_all() }
+                if p.page.show_deleted || p.page.mark_tabs() { p.page.forget_all() }
                 p.changes_hash = content_hash(s.text())
                 p.changes_len = s.text().len()
                 p.page.mark_index = .None

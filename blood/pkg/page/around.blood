@@ -280,7 +280,8 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
             let _ = put_label(mut out,"${out.shown.step}",small,x+em*0.3,mid+em*0.25,0,false)
         }
     }
-    if bottom == y && me.leaf.kind != 2 && me.leaf.kind != markdown.RULE {
+    if bottom == y && me.leaf.kind != 2 && me.leaf.kind != markdown.RULE &&
+        out.shown.block_deleted.is_empty() && out.deleted_hits.is_empty() {
         // Nothing to see, like a comment: it takes no room.
         let gone = move out
         gone.drop()

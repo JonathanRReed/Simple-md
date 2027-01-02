@@ -266,13 +266,13 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
         } else if m.to > b.from && m.from < b.from+size {
             let a = b.place + m.from.saturating_sub(b.from)
             let z = b.place + std.num.min(size,m.to-b.from)
-            // The inline underline already identifies the changed word.
-            let mapped=has_word_mark_overlap(p.word_marks,m.from,m.to)
+            // Only let a word mark suppress block paint when it actually covers visible text in this block.
+            let mapped = p.has_visible_word_mark(b, m.from, m.to)
             let drawn = out.quads.len()+out.over.len()
             if !mapped {
                 p.paint_range(b,y,clips,shifts,a,z,solid(p.theme.added_fill(),OPAQUE),false,mut out)
             }
-            // The bar is left for a change without any words, such as a picture or a rule.
+            // The bar is left for a change without any words, such as a picture, rule or hidden sign.
             if p.mark_tabs() && (mapped || out.quads.len()+out.over.len()>drawn) { continue }
             let top = b.top_of(a)
             let real_bottom = if !b.laid.rows.is_empty() {
@@ -308,6 +308,28 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
 }
 
 fn Page.block_len(p: Page, b: Block) -> u64 { p.index.at(b.i).entry.len }
+
+fn Page.has_visible_word_mark(p: Page, b: Block, from: u64, to: u64) -> bool {
+    if p.word_marks.is_empty() { return false }
+    let size = p.block_len(b)
+    let lo: u64 = 0
+    let hi = p.word_marks.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if p.word_marks[mid].to <= from { lo = mid + 1 } else { hi = mid }
+    }
+    while lo < p.word_marks.len() && p.word_marks[lo].from < to {
+        let wm = p.word_marks[lo]
+        if wm.to > b.from && wm.from < b.from + size {
+            let a = b.place + wm.from.saturating_sub(b.from)
+            let z = b.place + std.num.min(size, wm.to - b.from)
+            let (sa, sz) = p.shown_range(b, a, z)
+            if sz > sa { return true }
+        }
+        lo += 1
+    }
+    false
+}
 
 pub fn has_word_mark_overlap(word_marks: [Match], from: u64, to: u64) -> bool {
     if word_marks.is_empty() { return false }

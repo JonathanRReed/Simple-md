@@ -1,0 +1,139 @@
+namespace app
+
+test "marks repair fault 4 and 11: Mark Seen button uses pane-local hit box and hides in Edit and Source" {
+    let state = std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let p = new_pane(1, ui.Window.headless(.Light), 1084.0, 704.0, page.Theme.make(false, 1.0))
+        p.ready = true
+        p.picker.kind = TAB_LIST
+        p.picker.docked = true
+        p.picker.width = 180.0
+        assert p.left() == 180.0
+        p.draw_seen(box(0.0, 0.0, p.w, p.h))
+        assert p.buttons.len() == 1
+        let b: view Press = p.buttons[0]
+        // Stored in pane-local coordinates (14..119), so a click at x=220 pane-local never hits it.
+        assert b.at.x == 14.0 && b.at.w == 105.0
+        assert !b.at.holds(220.0, 680.0)
+        assert b.at.holds(50.0, 680.0)
+        // Controls expose it in window coordinates (194..299).
+        let ctrls = p.controls()
+        let found = false
+        for c in ctrls {
+            if c.label == "Mark Seen" {
+                assert c.at.x == 194.0
+                found = true
+            }
+        }
+        assert found
+
+        // Fault 11: shows_marks is true in Read and Split, false in Edit (Live) and Source.
+        assert p.shows_marks()
+        p.editor.client = 1
+        p.editor.live = false
+        p.editor.split = false
+        assert !p.shows_marks()
+        p.editor.live = true
+        assert !p.shows_marks()
+        p.editor.live = false
+        p.editor.split = true
+        assert p.shows_marks()
+    }
+}
+
+test "marks repair fault 5: review undo is only available where marks are shown" {
+    let state = std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let p = new_pane(1, ui.Window.headless(.Light), 1084.0, 704.0, page.Theme.make(false, 1.0))
+        p.revision = 3
+        p.review = Review { phase: .Cleared, revision: 3 }
+        p.toast = "Marks cleared"
+        assert p.review_undo_available()
+        // In Source or Edit (Live), review undo must yield to text Cmd+Z.
+        p.editor.client = 1
+        p.editor.live = false
+        p.editor.split = false
+        assert !p.review_undo_available()
+        p.editor.live = true
+        assert !p.review_undo_available()
+        // In Split preview, marks are shown so review undo is available until the next edit.
+        p.editor.live = false
+        p.editor.split = true
+        assert p.review_undo_available()
+        p.revision = 4
+        assert !p.review_undo_available()
+    }
+}
+
+test "marks repair fault 8: Files and Search Headings never overlap and low windows hide undrawn tabs" {
+    for w in [150.0f32, 180.0, 220.0, 320.0] {
+        let g = Picker { kind: TAB_LIST, docked: true, width: w }
+        g.items.push(Choice { title: "a.md", hint: "", host: 1 })
+        g.items.push(Choice { title: "b.md", hint: "", host: 2 })
+        g.filter()
+        g.section.path = "/notes"
+        g.navigation.rows.push(0)
+        let r = g.frame(1084.0, 704.0, 0.0)
+        let files = g.section_button(r, true)
+        let search_x = r.x + r.w - 38.0
+        assert files.x + files.w <= search_x
+    }
+    let g2 = Picker { kind: TAB_LIST, docked: true, width: 180.0 }
+    g2.items.push(Choice { title: "a.md", hint: "", host: 1 })
+    g2.items.push(Choice { title: "b.md", hint: "", host: 2 })
+    g2.filter()
+    let low = g2.frame(420.0, 65.0, 0.0)
+    // At height 65, head=44, row_top+ROW = 76 > 65-8=57: row 0 is not drawn.
+    assert low.y + g2.head() + ROW > low.y + low.h - INSET
+}
+
+test "marks repair fault 10: sidebar heading sync waits for a 180 ms pause while typing" {
+    let state = std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let p = new_pane(1, ui.Window.headless(.Light), 1084.0, 704.0, page.Theme.make(false, 1.0))
+        let doc = text.Document.open(std.bytes.of_str("# One\n\nBody.\n"), text.Options {})?
+        let tree = markdown.parse("# One\n\nBody.\n", markdown.Options.github())
+        let papers: Vec<Paper> = []
+        papers.push_linear(Paper { id: 1, doc: move doc, tree: move tree })
+        defer { while !papers.is_empty() { if move (try papers.pop_linear()) is .Ok(it) { let _ = try it.close() } } }
+        p.picker.kind = TAB_LIST
+        p.picker.docked = true
+        p.editor.client = 1
+        p.revision = 1
+        p.sync_headings(papers, 1_000_000_000)
+        assert p.picker.revision == 1 && p.picker.navigation_id == 1
+
+        // Continuous typing every 100 ms must keep deferring the reload instead of scanning every 180 ms.
+        p.revision = 2
+        p.sync_headings(papers, 1_100_000_000)
+        assert p.picker.revision == 1 && p.picker.navigation.reload_at == 1_280_000_000
+        p.revision = 3
+        p.sync_headings(papers, 1_200_000_000)
+        assert p.picker.revision == 1 && p.picker.navigation.reload_at == 1_380_000_000
+        p.revision = 4
+        p.sync_headings(papers, 1_300_000_000)
+        assert p.picker.revision == 1 && p.picker.navigation.reload_at == 1_480_000_000
+        // Still before 180 ms after the last keystroke.
+        p.sync_headings(papers, 1_400_000_000)
+        assert p.picker.revision == 1
+        // After the 180 ms pause, headings reload once.
+        p.sync_headings(papers, 1_480_000_000)
+        assert p.picker.revision == 4
+    }
+}
+
+test "marks repair screen-reader label: one of two words stays Deleted and grouped paragraph says Changed" {
+    let before = "# Harbor\n\nNorth coast."
+    let after = "# Harbor\n\nNorth pier."
+    let diff = page.diff_document_changes(std.bytes.of_str(before), std.bytes.of_str(after), .None, .None, true)
+    assert diff.removals.len() == 1
+    assert !diff.removals[0].grouped && !diff.removals[0].block
+    assert removal_label(diff.removals[0]) == "Deleted: coast"
+
+    let g = page.diff_document_changes(std.bytes.of_str("Rain fell all day."), std.bytes.of_str("Snow covered every trail."), .None, .None, true)
+    assert g.removals.len() == 1 && g.removals[0].grouped
+    assert removal_label(g.removals[0]).starts_with("Changed: ")
+}

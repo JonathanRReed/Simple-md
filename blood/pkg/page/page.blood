@@ -112,11 +112,15 @@ pub fn Page.source_of(p: Page, place: u64) -> u64 {
     p.moved[lo].from + (place - p.moved[lo].place)
 }
 
+priv fn Page.no_visible_body(p: Page) -> bool {
+    p.len == 0 || p.index.seek(1, false) { e => !p.omitted(e) } is .None
+}
+
 /// Whether an entry is never shown where it stands.
 fn Page.gone(p: Page, f: Found) -> bool {
-    // An empty note still has a zero-byte START entry. Use it as a layout
+    // An empty or comment/definition-only note still has a START entry. Use it as a layout
     // container for removed paragraphs without adding a selectable row.
-    if p.len==0 && f.entry.kind==START && (p.show_deleted || p.mark_tabs()) && !p.room.printing && !p.removals.is_empty() { return false }
+    if f.entry.kind==START && p.no_visible_body() && (p.show_deleted || p.mark_tabs()) && !p.room.printing && !p.removals.is_empty() { return false }
     if !p.collapsed.is_empty() && p.in_section(f.from) { return true }
     if !p.facts.components.frames.is_empty() && p.facts.components.hidden_by(p.source_of(f.from),p.facts.flipped) is .Some(_) { return true }
     p.omitted(f) || (f.entry.kind.to_u32() != markdown.HTML && !p.facts.regions.shut.is_empty() && p.facts.regions.hides(p.source_of(f.from)))
@@ -247,7 +251,7 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     if a.me.leaf.kind==markdown.TABLE && f.from==a.me.leaf.from && f.entry.flags & COUNTS!=0 {
         shown.join_table = p.table_end(f,a.me.leaf.value)>f.i+1
     }
-    if p.len==0 && f.entry.kind==START && (p.show_deleted || p.mark_tabs()) && !p.room.printing {
+    if f.entry.kind==START && p.no_visible_body() && (p.show_deleted || p.mark_tabs()) && !p.room.printing {
         for i in 0..p.removals.len() {
             shown.block_deleted.push(BlockDeletion { index:i, text:p.removals[i].text.clone(),tab:p.mark_tabs(), after:false })
         }
@@ -333,9 +337,9 @@ priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, fro
             if p.revealed is .Some(link) && r.at>=link.from && r.at<link.to { continue }
             let del_txt = if !r.inline.is_empty() { r.inline.clone() } else { inline_deletion_excerpt(r.text) }
             if del_txt.is_empty() { continue }
-            let position=if p.mark_tabs() && !r.expected_text.is_empty() { r.replace_to } else { r.at }
+            let position=if p.mark_tabs() && !r.expected_text.is_empty() { std.num.max(r.at, r.replace_to) } else { r.at }
             let target_pos = if p.mark_tabs() && r.grouped { shown.here() } else { shown.place_of(std.num.clamp(position, from, end)) }
-            if find_text_span_for(shown, target_pos) is .Some(_) {
+            if shown.here() > 0 && find_text_span_for(shown, target_pos) is .Some(_) {
                 inline_list.push((target_pos, idx, del_txt))
             } else {
                 shown.block_deleted.push(BlockDeletion { index: idx, text:del_txt,tab:p.mark_tabs(), after: is_last_body && r.at >= end })
@@ -521,23 +525,35 @@ priv fn inject_inline_removals(mut shown: Shown, list: Vec<(u32, u64, str)>, rem
         emit_real_span(old_text.view_of(), old_looks.view_of(), old_map.view_of(), cur_old, old_text.len().to_u32(), mut map_idx, mut look_idx, mut new_text, mut new_looks, mut new_map)
     }
 
+    let prev_piece_end = std.u32.MAX
     for pc in mut shown.pieces {
-        pc.from = shift_del_strict(planned.view_of(), pc.from)
-        pc.to = shift_del_incl(planned.view_of(), pc.to)
+        let orig_from = pc.from
+        let orig_to = pc.to
+        pc.from = if prev_piece_end == orig_from { shift_del_incl(planned.view_of(), orig_from) } else { shift_del_strict(planned.view_of(), orig_from) }
+        pc.to = shift_del_incl(planned.view_of(), orig_to)
+        prev_piece_end = orig_to
         match pc.part {
             .Table { columns, cells, first, last } => {
                 let moved_cells = cells.clone()
+                let prev_cell_end = std.u32.MAX
                 for c in mut moved_cells {
-                    c.from = shift_del_strict(planned.view_of(), c.from)
-                    c.to = shift_del_incl(planned.view_of(), c.to)
+                    let cf = c.from
+                    let ct = c.to
+                    c.from = if prev_cell_end == cf { shift_del_incl(planned.view_of(), cf) } else { shift_del_strict(planned.view_of(), cf) }
+                    c.to = shift_del_incl(planned.view_of(), ct)
+                    prev_cell_end = ct
                 }
                 pc.part = .Table { columns, cells: moved_cells, first, last }
             }
             .Front { cells, open, first, last } => {
                 let moved_cells = cells.clone()
+                let prev_cell_end = std.u32.MAX
                 for c in mut moved_cells {
-                    c.from = shift_del_strict(planned.view_of(), c.from)
-                    c.to = shift_del_incl(planned.view_of(), c.to)
+                    let cf = c.from
+                    let ct = c.to
+                    c.from = if prev_cell_end == cf { shift_del_incl(planned.view_of(), cf) } else { shift_del_strict(planned.view_of(), cf) }
+                    c.to = shift_del_incl(planned.view_of(), ct)
+                    prev_cell_end = ct
                 }
                 pc.part = .Front { cells: moved_cells, open, first, last }
             }
