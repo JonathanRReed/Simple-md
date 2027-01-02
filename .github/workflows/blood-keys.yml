@@ -57,7 +57,9 @@ jobs:
         working-directory: blood
         run: |
           mkdir -p build/window-results
-          python3 -Bu app/proof/keys_after_dialogs.py "/Applications/SimpleMD.app"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
+          "$RUNNER_TEMP/venv/bin/python" -Bu app/proof/keys_after_dialogs.py "/Applications/SimpleMD.app"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
