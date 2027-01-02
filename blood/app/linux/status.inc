@@ -5,7 +5,7 @@ static const StatusAction status_actions[]={
     {"Settings…",97},{"New Window",2},{"New File",3},{"Open…",1},
     {"Editing Mode",8},{"Appearance",0},{"Quit SimpleMD",7}
 };
-static const char *const status_modes[]={"Live Preview","Side by Side","Source"};
+static const char *const status_modes[]={"Write","Split","Source"};
 static const char *const status_themes[]={"System","Light","Dark"};
 static unsigned status_mode,status_theme;
 static bool status_enabled;

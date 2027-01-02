@@ -34,7 +34,7 @@ static const Setting options[][13]={
      {18,"Writing font",PROSE,0,0,NULL},{23,"Writing size",SIZE},{24,"Line height",HEIGHT},{25,"Column width",WIDTH},
      {19,"Code font",{"ui-monospace","Menlo","Monaco","Courier New","Courier"},0,0,NULL},
      {26,"Code size",SIZE},{27,"Line height",HEIGHT},{28,"Column width",{NULL},160,40,""}},
-    {{8,"Edit in",{"Live Preview","Side by Side","Source"},0,0,NULL},
+    {{8,"Edit in",{"Write","Split","Source"},0,0,NULL},
      {15,"Autosave",TOGGLE,0,0,NULL},
      {5,"Wrap source lines",TOGGLE,0,0,NULL},{6,"Line numbers",TOGGLE,0,0,NULL},{7,"Check spelling",TOGGLE,0,0,NULL}}
 };
@@ -128,7 +128,7 @@ static int desktop_key(int key,unsigned mods) {
 // Low toolbar bits come from Desk. Higher bits hold the page accent.
 static const int reading_commands[]={8,9,48,97,0,194,92,193,0,47,46};
 static const int mode_commands[]={187,59,84,51};
-static const char *const mode_labels[]={"Read","Live Preview","Side by Side","Source"};
+static const char *const mode_labels[]={"Read","Write","Split","Source"};
 static const int mode_edges[]={0,50,150,250,314};
 typedef struct {
     int width, count, first, modes, compact, left, reading, gear;
