@@ -3,11 +3,8 @@ name: Measure Finder preview speed
 # Objective-C/Swift Quick Look extensions across every preview API macOS offers.
 on:
   push:
-    branches: [t3/preview]
-    paths:
-      - blood/packaging/preview_bench/**
-      - .github/workflows/blood-preview-bench.yml
-  workflow_dispatch:
+    branches: [blood]
+    paths: [blood/packaging/preview_bench/RUN]
 
 permissions:
   contents: read
