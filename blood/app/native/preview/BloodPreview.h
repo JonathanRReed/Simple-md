@@ -18,6 +18,12 @@ NS_ASSUME_NONNULL_BEGIN
                                                size:(NSSize)size
                                               error:(NSError **)error;
 
+// Drains any pending background Phase 2 work (used by TSan and concurrency tests).
+- (void)waitForBackgroundWorkForTesting;
+
+// Returns the current text storage string (used by concurrency / failed-read tests).
+- (NSString *)currentRenderedStringForTesting;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -13,6 +13,7 @@ extern NSAttributedStringKey const SMRuleBlockAttributeName;
 
 double SMPreviewNowMs(void);
 
+// Immutable after initialization; safe to read concurrently from main thread and bgQueue.
 @interface SMPreviewStyleCache : NSObject
 @property (nonatomic, readonly) SMPreviewPalette palette;
 @property (nonatomic, readonly) BOOL dark;
@@ -39,25 +40,32 @@ double SMPreviewNowMs(void);
 @property (nonatomic, strong, readonly) NSColor *funcColor;
 @property (nonatomic, strong, readonly) NSColor *typeColor;
 @property (nonatomic, strong, readonly) NSColor *commentColor;
-@property (nonatomic, strong, readonly) NSImage *checkboxOff;
-@property (nonatomic, strong, readonly) NSImage *checkboxOn;
 
 + (instancetype)sharedForDark:(BOOL)dark;
 - (NSFont *)headingFontForLevel:(NSUInteger)level;
 - (NSFont *)tableFontBold:(BOOL)bold;
+// Returns a fresh thread-safe NSImage backed by an immutable CGImage.
+- (NSImage *)makeCheckboxImageChecked:(BOOL)checked;
 @end
 
-// Renders a Markdown/MDX slice into an NSAttributedString matching the app's Read view.
-// Sets *timedOut = YES if the deadline expired before finishing.
-NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
-                                          BOOL isMDX,
-                                          BOOL isContinuation,
-                                          BOOL appendTruncatedNotice,
-                                          CGFloat contentWidth,
-                                          SMPreviewStyleCache *styles,
-                                          SMPreviewPictures * _Nullable pictures,
-                                          double deadlineMs,
-                                          BOOL * _Nullable timedOut);
+// Resumable single-pass block parser. Stopping after a completed block and resuming
+// produces an attributed string identical (attribute-for-attribute) to one-step parsing.
+@interface SMMarkdownParser : NSObject
+@property (nonatomic, readonly) BOOL isFinished;
+
+- (instancetype)initWithBody:(NSString *)body
+                       isMDX:(BOOL)isMDX
+                   truncated:(BOOL)truncated
+                contentWidth:(CGFloat)contentWidth
+                      styles:(SMPreviewStyleCache *)styles
+                    pictures:(nullable SMPreviewPictures *)pictures;
+
+// Parses complete blocks until `charBudget` characters are emitted, EOF, or `deadlineMs`.
+// Pass NSUIntegerMax for `charBudget` to parse all remaining blocks.
+- (NSAttributedString *)parseNextWithCharBudget:(NSUInteger)charBudget
+                                     deadlineMs:(double)deadlineMs
+                                       timedOut:(BOOL * _Nullable)timedOut;
+@end
 
 // Safe literal fallback (used for invalid UTF-8, NUL bytes, or deadline expiration).
 NSAttributedString *SMBuildLiteralFallback(SMPreviewSource *source,

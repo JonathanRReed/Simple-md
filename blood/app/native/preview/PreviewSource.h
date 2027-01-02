@@ -4,8 +4,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Default bounded read for fast previews of multi-megabyte notes.
 extern const NSUInteger SMPreviewByteLimit;
-// Initial slice formatted synchronously so the first screens appear immediately.
-extern const NSUInteger SMPreviewInitialChunkLimit;
+// Character budget for Phase 1 so the first screens render at once before resuming the rest.
+extern const NSUInteger SMPreviewInitialCharBudget;
 
 // Reads up to `limit` bytes from a regular local file only (never FIFOs, dirs, or symlinks).
 NSData * _Nullable SMReadRegularFile(NSURL *url, NSUInteger limit, NSError **error);
@@ -23,9 +23,6 @@ NSData * _Nullable SMReadRegularFile(NSURL *url, NSUInteger limit, NSError **err
 
 // Strips BOM, closed YAML frontmatter, and (for MDX) leading import/export lines.
 - (NSString *)bodyForMDX:(BOOL)isMDX;
-
-// Splits `body` near `targetChars` on a clean block boundary outside code fences.
-+ (NSUInteger)splitPointInBody:(NSString *)body targetChars:(NSUInteger)targetChars;
 @end
 
 NS_ASSUME_NONNULL_END

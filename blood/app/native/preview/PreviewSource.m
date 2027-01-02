@@ -6,7 +6,7 @@
 #include <unistd.h>
 
 const NSUInteger SMPreviewByteLimit = 256 * 1024;
-const NSUInteger SMPreviewInitialChunkLimit = 4 * 1024;
+const NSUInteger SMPreviewInitialCharBudget = 4 * 1024;
 
 NSData *SMReadRegularFile(NSURL *url, NSUInteger limit, NSError **error) {
     if (!url || !url.isFileURL) {
@@ -262,67 +262,6 @@ static NSString *trimWhitespace(NSString *s) {
     }
 
     return pos == 0 ? s : [s substringFromIndex:pos];
-}
-
-+ (NSUInteger)splitPointInBody:(NSString *)body targetChars:(NSUInteger)targetChars {
-    NSUInteger len = body.length;
-    if (len <= targetChars) return len;
-
-    BOOL inFence = NO;
-    unichar fenceChar = 0;
-    NSUInteger fenceLen = 0;
-    NSUInteger lastGood = 0;
-    NSUInteger pos = 0;
-
-    while (pos < len) {
-        NSRange nl = [body rangeOfString:@"\n" options:0 range:NSMakeRange(pos, len - pos)];
-        NSUInteger end = (nl.location == NSNotFound) ? len : nl.location;
-        NSUInteger nextPos = (nl.location == NSNotFound) ? len : nl.location + 1;
-
-        // Check leading spaces (<= 3) for fence toggle.
-        NSUInteger i = pos;
-        while (i < end && i - pos < 3 && [body characterAtIndex:i] == ' ') i++;
-        if (i < end) {
-            unichar c = [body characterAtIndex:i];
-            if (c == '`' || c == '~') {
-                NSUInteger count = 0;
-                while (i + count < end && [body characterAtIndex:i + count] == c) count++;
-                if (count >= 3) {
-                    if (!inFence) {
-                        inFence = YES;
-                        fenceChar = c;
-                        fenceLen = count;
-                    } else if (c == fenceChar && count >= fenceLen) {
-                        BOOL restBlank = YES;
-                        for (NSUInteger k = i + count; k < end; k++) {
-                            unichar rc = [body characterAtIndex:k];
-                            if (rc != ' ' && rc != '\t') { restBlank = NO; break; }
-                        }
-                        if (restBlank) inFence = NO;
-                    }
-                }
-            }
-        }
-
-        if (!inFence) {
-            BOOL blank = YES;
-            for (NSUInteger k = pos; k < end; k++) {
-                unichar ch = [body characterAtIndex:k];
-                if (ch != ' ' && ch != '\t') { blank = NO; break; }
-            }
-            if (blank) {
-                lastGood = nextPos;
-                if (nextPos >= targetChars) return nextPos;
-            }
-        }
-
-        // Hard cap so a giant single line or huge fence never stalls Phase 1.
-        if (nextPos >= targetChars * 2) {
-            return lastGood > 0 ? lastGood : nextPos;
-        }
-        pos = nextPos;
-    }
-    return len;
 }
 
 @end

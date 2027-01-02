@@ -1,4 +1,7 @@
 #import "PreviewMarkdown.h"
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 NSAttributedStringKey const SMCodeBlockAttributeName = @"SMCodeBlock";
@@ -15,61 +18,81 @@ static NSFont *loadFont(NSString *name, CGFloat size, NSFont *fallback) {
     return f ?: fallback;
 }
 
-static NSImage *makeCheckboxImage(BOOL checked, SMPreviewPalette pal) {
-    NSSize sz = NSMakeSize(14.5, 14.5);
-    return [NSImage imageWithSize:sz flipped:NO drawingHandler:^BOOL(NSRect r) {
-        NSRect box = NSInsetRect(r, 1.0, 1.0);
-        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:box xRadius:3.0 yRadius:3.0];
-        if (checked) {
-            [SMColorFromRGB(pal.accent) setFill];
-            [path fill];
-            NSBezierPath *tick = [NSBezierPath bezierPath];
-            [tick moveToPoint:NSMakePoint(3.6, 7.2)];
-            [tick lineToPoint:NSMakePoint(6.2, 4.4)];
-            [tick lineToPoint:NSMakePoint(11.0, 10.2)];
-            tick.lineWidth = 1.8;
-            tick.lineCapStyle = NSLineCapStyleRound;
-            tick.lineJoinStyle = NSLineJoinStyleRound;
-            [SMColorFromRGB(pal.page) setStroke];
-            [tick stroke];
-        } else {
-            [SMColorFromRGB(pal.page) setFill];
-            [path fill];
-            [SMColorFromRGB(pal.border) setStroke];
-            path.lineWidth = 1.3;
-            [path stroke];
-        }
-        return YES;
-    }];
+static CGImageRef createCheckboxCGImage(BOOL checked, SMPreviewPalette pal) {
+    const CGFloat pt = 14.5;
+    const size_t px = 29;
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, px, px, 8, px * 4, cs,
+                                             (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return NULL;
+
+    CGContextScaleCTM(ctx, (CGFloat)px / pt, (CGFloat)px / pt);
+    CGRect box = CGRectInset(CGRectMake(0, 0, pt, pt), 1.0, 1.0);
+    CGPathRef path = CGPathCreateWithRoundedRect(box, 3.0, 3.0, NULL);
+
+    if (checked) {
+        CGColorRef accent = SMCGColorCreateRGB(pal.accent);
+        CGColorRef page = SMCGColorCreateRGB(pal.page);
+        CGContextAddPath(ctx, path);
+        CGContextSetFillColorWithColor(ctx, accent);
+        CGContextFillPath(ctx);
+
+        CGContextBeginPath(ctx);
+        CGContextMoveToPoint(ctx, 3.6, 7.2);
+        CGContextAddLineToPoint(ctx, 6.2, 4.4);
+        CGContextAddLineToPoint(ctx, 11.0, 10.2);
+        CGContextSetStrokeColorWithColor(ctx, page);
+        CGContextSetLineWidth(ctx, 1.8);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextStrokePath(ctx);
+        CGColorRelease(accent);
+        CGColorRelease(page);
+    } else {
+        CGColorRef page = SMCGColorCreateRGB(pal.page);
+        CGColorRef border = SMCGColorCreateRGB(pal.border);
+        CGContextAddPath(ctx, path);
+        CGContextSetFillColorWithColor(ctx, page);
+        CGContextFillPath(ctx);
+        CGContextAddPath(ctx, path);
+        CGContextSetStrokeColorWithColor(ctx, border);
+        CGContextSetLineWidth(ctx, 1.3);
+        CGContextStrokePath(ctx);
+        CGColorRelease(page);
+        CGColorRelease(border);
+    }
+    CGPathRelease(path);
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return img;
 }
 
+// MARK: - Immutable Thread-Safe Style Cache
+
 @implementation SMPreviewStyleCache {
-    NSFont *_bodyFont;
-    NSFont *_boldFont;
-    NSFont *_italicFont;
-    NSFont *_boldItalicFont;
-    NSFont *_codeFont;
-    NSFont *_inlineCodeFont;
-    NSFont *_labelFont;
-    NSFont *_labelBoldFont;
     NSFont *_headingFonts[6];
     NSFont *_tableFontReg;
     NSFont *_tableFontBold;
-    NSImage *_checkboxOff;
-    NSImage *_checkboxOn;
+    CGImageRef _checkboxOffCG;
+    CGImageRef _checkboxOnCG;
 }
 
 + (instancetype)sharedForDark:(BOOL)dark {
     static SMPreviewStyleCache *lightCache = nil;
     static SMPreviewStyleCache *darkCache = nil;
-    @synchronized(self) {
-        if (dark) {
-            if (!darkCache) darkCache = [[self alloc] initWithDark:YES];
-            return darkCache;
-        } else {
-            if (!lightCache) lightCache = [[self alloc] initWithDark:NO];
-            return lightCache;
-        }
+    static dispatch_once_t onceLight;
+    static dispatch_once_t onceDark;
+    if (dark) {
+        dispatch_once(&onceDark, ^{
+            darkCache = [[self alloc] initWithDark:YES];
+        });
+        return darkCache;
+    } else {
+        dispatch_once(&onceLight, ^{
+            lightCache = [[self alloc] initWithDark:NO];
+        });
+        return lightCache;
     }
 }
 
@@ -77,6 +100,28 @@ static NSImage *makeCheckboxImage(BOOL checked, SMPreviewPalette pal) {
     if ((self = [super init])) {
         _dark = dark;
         _palette = SMPreviewPaletteForDark(dark);
+
+        // Pre-populate every font, color, and checkbox bitmap eagerly before any
+        // background thread can access this object (100% immutable after init).
+        NSFont *sysReg = [NSFont systemFontOfSize:17.5 weight:NSFontWeightRegular];
+        NSFont *sysBold = [NSFont systemFontOfSize:17.5 weight:NSFontWeightBold];
+        _bodyFont = loadFont(@"Charter-Roman", 17.5, sysReg);
+        _boldFont = loadFont(@"Charter-Bold", 17.5, sysBold);
+        _italicFont = loadFont(@"Charter-Italic", 17.5, _bodyFont);
+        _boldItalicFont = loadFont(@"Charter-BoldItalic", 17.5, _boldFont);
+        _codeFont = loadFont(@"Menlo-Regular", 13.5, [NSFont monospacedSystemFontOfSize:13.5 weight:NSFontWeightRegular]);
+        _inlineCodeFont = loadFont(@"Menlo-Regular", 14.5, [NSFont monospacedSystemFontOfSize:14.5 weight:NSFontWeightRegular]);
+        _labelFont = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+        _labelBoldFont = [NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold];
+
+        static const CGFloat ratios[6] = { 2.05, 1.55, 1.25, 1.08, 0.83, 0.67 };
+        for (NSUInteger i = 0; i < 6; i++) {
+            CGFloat sz = round(17.5 * ratios[i] * 2.0) * 0.5;
+            if (sz < 13.0) sz = 13.0;
+            _headingFonts[i] = loadFont(@"Charter-Bold", sz, [NSFont systemFontOfSize:sz weight:NSFontWeightBold]);
+        }
+        _tableFontReg = loadFont(@"Charter-Roman", 15.0, _bodyFont);
+        _tableFontBold = loadFont(@"Charter-Bold", 15.0, _boldFont);
 
         _pageColor = SMColorFromRGB(_palette.page);
         _textColor = SMColorFromRGB(_palette.text);
@@ -93,72 +138,36 @@ static NSImage *makeCheckboxImage(BOOL checked, SMPreviewPalette pal) {
         _funcColor = SMColorFromRGB(_palette.codeFunc);
         _typeColor = SMColorFromRGB(_palette.codeType);
         _commentColor = SMColorFromRGB(_palette.codeComment);
+
+        _checkboxOffCG = createCheckboxCGImage(NO, _palette);
+        _checkboxOnCG = createCheckboxCGImage(YES, _palette);
     }
     return self;
 }
 
-- (NSFont *)bodyFont {
-    if (!_bodyFont) _bodyFont = loadFont(@"Charter-Roman", 17.5, [NSFont systemFontOfSize:17.5 weight:NSFontWeightRegular]);
-    return _bodyFont;
+- (void)dealloc {
+    if (_checkboxOffCG) CGImageRelease(_checkboxOffCG);
+    if (_checkboxOnCG) CGImageRelease(_checkboxOnCG);
 }
-- (NSFont *)boldFont {
-    if (!_boldFont) _boldFont = loadFont(@"Charter-Bold", 17.5, [NSFont systemFontOfSize:17.5 weight:NSFontWeightBold]);
-    return _boldFont;
-}
-- (NSFont *)italicFont {
-    if (!_italicFont) _italicFont = loadFont(@"Charter-Italic", 17.5, self.bodyFont);
-    return _italicFont;
-}
-- (NSFont *)boldItalicFont {
-    if (!_boldItalicFont) _boldItalicFont = loadFont(@"Charter-BoldItalic", 17.5, self.boldFont);
-    return _boldItalicFont;
-}
-- (NSFont *)codeFont {
-    if (!_codeFont) _codeFont = loadFont(@"Menlo-Regular", 13.5, [NSFont monospacedSystemFontOfSize:13.5 weight:NSFontWeightRegular]);
-    return _codeFont;
-}
-- (NSFont *)inlineCodeFont {
-    if (!_inlineCodeFont) _inlineCodeFont = loadFont(@"Menlo-Regular", 14.5, [NSFont monospacedSystemFontOfSize:14.5 weight:NSFontWeightRegular]);
-    return _inlineCodeFont;
-}
-- (NSFont *)labelFont {
-    if (!_labelFont) _labelFont = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
-    return _labelFont;
-}
-- (NSFont *)labelBoldFont {
-    if (!_labelBoldFont) _labelBoldFont = [NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold];
-    return _labelBoldFont;
-}
+
 - (NSFont *)headingFontForLevel:(NSUInteger)level {
     NSUInteger idx = (level >= 1 && level <= 6) ? (level - 1) : 0;
-    if (!_headingFonts[idx]) {
-        static const CGFloat ratios[6] = { 2.05, 1.55, 1.25, 1.08, 0.83, 0.67 };
-        CGFloat sz = round(17.5 * ratios[idx] * 2.0) * 0.5;
-        if (sz < 13.0) sz = 13.0;
-        _headingFonts[idx] = loadFont(@"Charter-Bold", sz, [NSFont systemFontOfSize:sz weight:NSFontWeightBold]);
-    }
     return _headingFonts[idx];
 }
+
 - (NSFont *)tableFontBold:(BOOL)bold {
-    if (bold) {
-        if (!_tableFontBold) _tableFontBold = loadFont(@"Charter-Bold", 15.0, self.boldFont);
-        return _tableFontBold;
-    }
-    if (!_tableFontReg) _tableFontReg = loadFont(@"Charter-Roman", 15.0, self.bodyFont);
-    return _tableFontReg;
+    return bold ? _tableFontBold : _tableFontReg;
 }
-- (NSImage *)checkboxOff {
-    if (!_checkboxOff) _checkboxOff = makeCheckboxImage(NO, _palette);
-    return _checkboxOff;
-}
-- (NSImage *)checkboxOn {
-    if (!_checkboxOn) _checkboxOn = makeCheckboxImage(YES, _palette);
-    return _checkboxOn;
+
+- (NSImage *)makeCheckboxImageChecked:(BOOL)checked {
+    CGImageRef cg = checked ? _checkboxOnCG : _checkboxOffCG;
+    if (!cg) return [[NSImage alloc] initWithSize:NSMakeSize(14.5, 14.5)];
+    return [[NSImage alloc] initWithCGImage:cg size:NSMakeSize(14.5, 14.5)];
 }
 
 @end
 
-// MARK: - Helpers
+// MARK: - Helpers & Whole-Tag Scanner
 
 static NSString *trimWS(NSString *s) {
     return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
@@ -179,70 +188,140 @@ static NSString *decodeEntitiesOnce(NSString *s) {
     return m;
 }
 
-// Strips <script>/<style> bodies and raw HTML tags iteratively (O(N), safe for 6,000+ nested tags).
-static NSString *stripHTMLIteratively(NSString *html) {
-    if ([html rangeOfString:@"<"].location == NSNotFound) return decodeEntitiesOnce(html);
-    NSUInteger len = html.length;
-    NSMutableString *out = [NSMutableString stringWithCapacity:len];
-    NSUInteger i = 0;
-    BOOL skippingRaw = NO;
-    NSString *skipEndTag = nil;
+typedef struct {
+    NSUInteger end;       // index of '>'
+    NSUInteger nameStart;
+    NSUInteger nameLen;
+    BOOL isClose;
+    BOOL isSelfClose;
+} SMTagInfo;
 
-    while (i < len) {
-        if (skippingRaw) {
-            NSRange endR = [html rangeOfString:skipEndTag
-                                       options:NSCaseInsensitiveSearch
-                                         range:NSMakeRange(i, len - i)];
-            if (endR.location == NSNotFound) break;
-            i = NSMaxRange(endR);
-            skippingRaw = NO;
-            continue;
-        }
-        unichar c = [html characterAtIndex:i];
-        if (c == '<') {
-            // Check for HTML comment <!-- ... -->
-            if (i + 3 < len && [[html substringWithRange:NSMakeRange(i, 4)] isEqualToString:@"<!--"]) {
-                NSRange endC = [html rangeOfString:@"-->" options:0 range:NSMakeRange(i + 4, len - (i + 4))];
-                i = (endC.location == NSNotFound) ? len : NSMaxRange(endC);
-                continue;
-            }
-            // Scan tag end respecting quotes.
-            NSUInteger j = i + 1;
-            unichar quote = 0;
-            BOOL closed = NO;
-            while (j < len) {
-                unichar ch = [html characterAtIndex:j];
-                if (quote) {
-                    if (ch == quote) quote = 0;
-                } else if (ch == '"' || ch == '\'') {
-                    quote = ch;
-                } else if (ch == '>') {
-                    closed = YES;
-                    break;
-                }
-                j++;
-            }
-            if (!closed) {
-                [out appendString:[html substringFromIndex:i]];
-                break;
-            }
-            NSString *inside = [html substringWithRange:NSMakeRange(i + 1, j - i - 1)];
-            NSString *low = trimWS(inside).lowercaseString;
-            if ([low hasPrefix:@"script"] && (low.length == 6 || [low characterAtIndex:6] <= ' ' || [low characterAtIndex:6] == '/')) {
-                if (![low hasSuffix:@"/"]) { skippingRaw = YES; skipEndTag = @"</script>"; }
-            } else if ([low hasPrefix:@"style"] && (low.length == 5 || [low characterAtIndex:5] <= ' ' || [low characterAtIndex:5] == '/')) {
-                if (![low hasSuffix:@"/"]) { skippingRaw = YES; skipEndTag = @"</style>"; }
-            } else if ([low isEqualToString:@"br"] || [low isEqualToString:@"br/"]) {
-                [out appendString:@"\n"];
-            }
-            i = j + 1;
-        } else {
-            NSUInteger start = i;
-            while (i < len && [html characterAtIndex:i] != '<') i++;
-            [out appendString:[html substringWithRange:NSMakeRange(start, i - start)]];
+static inline BOOL isAsciiAlpha(unichar c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+static inline BOOL isAsciiAlnum(unichar c) {
+    return isAsciiAlpha(c) || (c >= '0' && c <= '9');
+}
+static inline BOOL isTagNameChar(unichar c) {
+    return isAsciiAlnum(c) || c == '-' || c == '_' || c == '.' || c == ':';
+}
+
+// Parses a single HTML/JSX tag starting at `start` (`<...>`).
+// Guarantees O(1) abort on unquoted `<` so `<<<<...` stays strictly O(N).
+static BOOL scanTagBuf(const unichar *buf, NSUInteger endLimit, NSUInteger start, SMTagInfo *out) {
+    if (start + 2 >= endLimit || buf[start] != '<') return NO;
+    NSUInteger p = start + 1;
+    BOOL isClose = NO;
+    if (buf[p] == '/') {
+        isClose = YES;
+        p++;
+    }
+    if (p >= endLimit || !isAsciiAlpha(buf[p])) return NO;
+    NSUInteger nameStart = p;
+    while (p < endLimit && isTagNameChar(buf[p])) p++;
+    NSUInteger nameLen = p - nameStart;
+    if (nameLen == 0) return NO;
+
+    // Require whole-tag-name boundary after the name.
+    if (p < endLimit) {
+        unichar after = buf[p];
+        if (after != '>' && after != '/' && after != ' ' && after != '\t' && after != '\n' && after != '\r') {
+            return NO;
         }
     }
-    return decodeEntitiesOnce(out);
+
+    unichar quote = 0;
+    while (p < endLimit) {
+        unichar ch = buf[p];
+        if (quote) {
+            if (ch == quote) quote = 0;
+        } else if (ch == '"' || ch == '\'') {
+            quote = ch;
+        } else if (ch == '<') {
+            // Unquoted '<' inside tag means the outer '<' was not a valid tag.
+            return NO;
+        } else if (ch == '>') {
+            BOOL isSelfClose = NO;
+            if (!isClose) {
+                NSUInteger k = p;
+                while (k > nameStart + nameLen && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) k--;
+                if (k > nameStart + nameLen && buf[k - 1] == '/') isSelfClose = YES;
+            }
+            if (out) {
+                out->end = p;
+                out->nameStart = nameStart;
+                out->nameLen = nameLen;
+                out->isClose = isClose;
+                out->isSelfClose = isSelfClose;
+            }
+            return YES;
+        }
+        p++;
+    }
+    return NO;
+}
+
+static BOOL tagNameEqualsCI(const unichar *buf, SMTagInfo tag, const char *lit) {
+    size_t litLen = strlen(lit);
+    if (tag.nameLen != litLen) return NO;
+    for (size_t i = 0; i < litLen; i++) {
+        unichar a = buf[tag.nameStart + i];
+        if (a >= 'A' && a <= 'Z') a = (unichar)(a + ('a' - 'A'));
+        if (a != (unichar)(unsigned char)lit[i]) return NO;
+    }
+    return YES;
+}
+
+// Finds `</name>` (exact whole tag name, case-insensitive) starting at `from`.
+// Returns index right AFTER `>`, or NSNotFound if no closing tag exists.
+static NSUInteger findClosingTagCI(const unichar *buf, NSUInteger endLimit, NSUInteger from, const char *lit) {
+    size_t litLen = strlen(lit);
+    NSUInteger i = from;
+    while (i + litLen + 3 <= endLimit) {
+        if (buf[i] == '<' && buf[i + 1] == '/') {
+            NSUInteger p = i + 2;
+            BOOL ok = YES;
+            for (size_t k = 0; k < litLen; k++) {
+                unichar a = buf[p + k];
+                if (a >= 'A' && a <= 'Z') a = (unichar)(a + ('a' - 'A'));
+                if (a != (unichar)(unsigned char)lit[k]) { ok = NO; break; }
+            }
+            if (ok) {
+                NSUInteger q = p + litLen;
+                while (q < endLimit && (buf[q] == ' ' || buf[q] == '\t')) q++;
+                if (q < endLimit && buf[q] == '>') return q + 1;
+            }
+        }
+        i++;
+    }
+    return NSNotFound;
+}
+
+// Finds exact closing tag `</CompName>` (case-sensitive) on a line starting at `from`.
+// Returns range of the closing tag, or {NSNotFound, 0}.
+static NSRange findClosingTagExactInString(NSString *s, NSUInteger from, NSString *name) {
+    NSString *prefix = [@"</" stringByAppendingString:name];
+    NSUInteger len = s.length;
+    NSUInteger pos = from;
+    while (pos < len) {
+        NSRange r = [s rangeOfString:prefix options:0 range:NSMakeRange(pos, len - pos)];
+        if (r.location == NSNotFound) return NSMakeRange(NSNotFound, 0);
+        NSUInteger q = NSMaxRange(r);
+        while (q < len && ([s characterAtIndex:q] == ' ' || [s characterAtIndex:q] == '\t')) q++;
+        if (q < len && [s characterAtIndex:q] == '>') {
+            return NSMakeRange(r.location, (q + 1) - r.location);
+        }
+        pos = r.location + 1;
+    }
+    return NSMakeRange(NSNotFound, 0);
+}
+
+// Finds `-->` in `buf[from..endLimit)`. Returns index right after `-->`, or NSNotFound.
+static NSUInteger findCommentCloseBuf(const unichar *buf, NSUInteger endLimit, NSUInteger from) {
+    for (NSUInteger i = from; i + 2 < endLimit; i++) {
+        if (buf[i] == '-' && buf[i + 1] == '-' && buf[i + 2] == '>') return i + 3;
+    }
+    return NSNotFound;
 }
 
 // Plain component labels matching blood/pkg/page/mdx.blood `preview_name`.
@@ -339,7 +418,22 @@ static NSString *extractAttrValue(NSString *tagBody, NSString *attrName) {
     return [tagBody substringWithRange:NSMakeRange(start, end.location - start)];
 }
 
-// MARK: - Inline Scanner
+// MARK: - Linear O(N) Inline Scanner
+
+typedef struct {
+    BOOL noTick[17];
+    BOOL noLongTick;
+    BOOL noStar[4];
+    BOOL noUnder[4];
+    BOOL noTilde;
+    BOOL noCloseBracket;
+    BOOL noCloseParen;
+    BOOL noCloseAngle;
+    BOOL noCloseBrace;
+    BOOL noScriptClose;
+    BOOL noStyleClose;
+    BOOL noCommentClose;
+} SMInlineScanLimits;
 
 static NSAttributedString *makeImageAttachment(NSString *alt,
                                                NSString *target,
@@ -369,6 +463,559 @@ static NSAttributedString *makeImageAttachment(NSString *alt,
     return [NSAttributedString attributedStringWithAttachment:att];
 }
 
+static NSFont *resolveInlineFont(NSFont *baseFont, BOOL b, BOOL it, SMPreviewStyleCache *styles) {
+    if (baseFont == styles.bodyFont || baseFont == styles.boldFont ||
+        baseFont == styles.italicFont || baseFont == styles.boldItalicFont) {
+        if (b && it) return styles.boldItalicFont;
+        if (b) return styles.boldFont;
+        if (it) return styles.italicFont;
+        return styles.bodyFont;
+    }
+    if (!b && !it) return baseFont;
+    NSFontDescriptorSymbolicTraits traits = baseFont.fontDescriptor.symbolicTraits;
+    if (b) traits |= NSFontDescriptorTraitBold;
+    if (it) traits |= NSFontDescriptorTraitItalic;
+    NSFontDescriptor *desc = [baseFont.fontDescriptor fontDescriptorWithSymbolicTraits:traits];
+    return (desc ? [NSFont fontWithDescriptor:desc size:baseFont.pointSize] : nil) ?: baseFont;
+}
+
+typedef struct {
+    NSUInteger loc;
+    NSUInteger len;
+    uint8_t kind; // 1 = inlineCode, 2 = mdxExpr
+} SMFastSpan;
+
+typedef struct {
+    __unsafe_unretained NSMutableString *text;
+    SMFastSpan *spans;
+    NSUInteger count;
+    NSUInteger cap;
+} SMFastBuf;
+
+static void fastBufPush(SMFastBuf *fb, NSUInteger loc, NSUInteger len, uint8_t kind) {
+    if (len == 0) return;
+    if (fb->count == fb->cap) {
+        NSUInteger newCap = fb->cap ? fb->cap * 2 : 64;
+        fb->spans = (SMFastSpan *)realloc(fb->spans, newCap * sizeof(SMFastSpan));
+        fb->cap = newCap;
+    }
+    fb->spans[fb->count++] = (SMFastSpan){ loc, len, kind };
+}
+
+static inline void flushPlainSpan(NSMutableAttributedString *out,
+                                  const unichar *buf,
+                                  NSUInteger *plainStart,
+                                  NSUInteger upto,
+                                  NSDictionary<NSAttributedStringKey, id> *baseAttrs) {
+    if (upto <= *plainStart) return;
+    NSString *chunk = [[NSString alloc] initWithCharacters:buf + *plainStart length:upto - *plainStart];
+    NSString *decoded = decodeEntitiesOnce(chunk);
+    [out appendAttributedString:[[NSAttributedString alloc] initWithString:decoded attributes:baseAttrs]];
+    *plainStart = upto;
+}
+
+static void appendInlineRange(NSMutableAttributedString *out,
+                              const unichar *buf,
+                              NSUInteger start,
+                              NSUInteger end,
+                              NSFont *baseFont,
+                              NSColor *baseColor,
+                              BOOL isBold,
+                              BOOL isItalic,
+                              BOOL isStrike,
+                              BOOL isMDX,
+                              CGFloat maxWidth,
+                              SMPreviewStyleCache *styles,
+                              SMPreviewPictures * _Nullable pictures,
+                              int depth) {
+    if (start >= end) return;
+    NSDictionary<NSAttributedStringKey, id> *baseAttrs = isStrike
+        ? @{
+            NSFontAttributeName: baseFont,
+            NSForegroundColorAttributeName: baseColor,
+            NSStrikethroughStyleAttributeName: @(NSUnderlineStyleSingle),
+        }
+        : @{
+            NSFontAttributeName: baseFont,
+            NSForegroundColorAttributeName: baseColor,
+        };
+
+    if (depth > 4) {
+        NSString *s = [[NSString alloc] initWithCharacters:buf + start length:end - start];
+        [out appendAttributedString:[[NSAttributedString alloc] initWithString:decodeEntitiesOnce(s) attributes:baseAttrs]];
+        return;
+    }
+
+    SMInlineScanLimits limits;
+    memset(&limits, 0, sizeof(limits));
+
+    // One fast C pre-scan on long spans immediately eliminates wasted closer lookups.
+    if (end - start > 128) {
+        BOOL sawRB = NO, sawRP = NO, sawGT = NO, sawRC = NO;
+        for (NSUInteger k = start; k < end; k++) {
+            unichar ch = buf[k];
+            if (ch == ']') sawRB = YES;
+            else if (ch == ')') sawRP = YES;
+            else if (ch == '>') sawGT = YES;
+            else if (ch == '}') sawRC = YES;
+        }
+        limits.noCloseBracket = !sawRB;
+        limits.noCloseParen = !sawRP;
+        limits.noCloseAngle = !sawGT;
+        limits.noCloseBrace = !sawRC;
+    }
+
+    // Fast path for giant single-line inputs (> 16 KB) with no nested markdown formatting:
+    // accumulate text in a single NSMutableString and apply inline-code spans in batch,
+    // capping styled runs at 2,000 so NSTextStorage never stalls on 40,000+ font switches.
+    const NSUInteger maxInlineRuns = (end - start > 16384) ? 2000 : NSUIntegerMax;
+    NSUInteger emittedRuns = 0;
+
+    __block NSDictionary<NSAttributedStringKey, id> *inlineCodeAttrs = nil;
+    __block NSDictionary<NSAttributedStringKey, id> *mdxExprAttrs = nil;
+
+    // For top-level long lines, stage plain + inlineCode runs in one string before creating the attributed string.
+    BOOL useFastBuf = (depth == 0 && end - start > 4096);
+    __block SMFastBuf fb = { nil, NULL, 0, 0 };
+    NSMutableString *fbStr = useFastBuf ? [NSMutableString stringWithCapacity:(end - start)] : nil;
+    fb.text = fbStr;
+
+    void (^commitFastBuf)(void) = ^{
+        if (!useFastBuf || fbStr.length == 0) return;
+        NSUInteger baseLoc = out.length;
+        NSString *decoded = decodeEntitiesOnce(fbStr);
+        BOOL sameLen = (decoded.length == fbStr.length);
+        [out appendAttributedString:[[NSAttributedString alloc] initWithString:decoded attributes:baseAttrs]];
+        if (sameLen && fb.count > 0) {
+            if (!inlineCodeAttrs) {
+                inlineCodeAttrs = @{
+                    NSFontAttributeName: styles.inlineCodeFont,
+                    NSForegroundColorAttributeName: baseColor,
+                    NSBackgroundColorAttributeName: styles.codeBackColor,
+                };
+            }
+            if (!mdxExprAttrs) {
+                mdxExprAttrs = @{
+                    NSFontAttributeName: styles.inlineCodeFont,
+                    NSForegroundColorAttributeName: styles.mutedColor,
+                    NSBackgroundColorAttributeName: styles.codeBackColor,
+                };
+            }
+            for (NSUInteger k = 0; k < fb.count; k++) {
+                SMFastSpan sp = fb.spans[k];
+                [out setAttributes:(sp.kind == 1 ? inlineCodeAttrs : mdxExprAttrs)
+                             range:NSMakeRange(baseLoc + sp.loc, sp.len)];
+            }
+        }
+        [fbStr setString:@""];
+        fb.count = 0;
+    };
+
+    NSUInteger i = start;
+    __block NSUInteger plainStart = start;
+
+    void (^flushPlain)(NSUInteger) = ^(NSUInteger upto) {
+        if (upto <= plainStart) return;
+        if (useFastBuf) {
+            NSString *chunk = [[NSString alloc] initWithCharacters:buf + plainStart length:upto - plainStart];
+            [fbStr appendString:chunk];
+            plainStart = upto;
+        } else {
+            flushPlainSpan(out, buf, &plainStart, upto, baseAttrs);
+        }
+    };
+
+    while (i < end) {
+        unichar c = buf[i];
+
+        // 1. Backslash escape of ASCII punctuation.
+        if (c == '\\' && i + 1 < end) {
+            unichar nxt = buf[i + 1];
+            if (nxt >= '!' && nxt <= '~' && !isAsciiAlnum(nxt)) {
+                flushPlain(i);
+                NSString *esc = [[NSString alloc] initWithCharacters:&nxt length:1];
+                if (useFastBuf) {
+                    [fbStr appendString:esc];
+                } else {
+                    [out appendAttributedString:[[NSAttributedString alloc] initWithString:esc attributes:baseAttrs]];
+                }
+                i += 2;
+                plainStart = i;
+                continue;
+            }
+        }
+
+        // 2. Inline code: `...` or ``...`` (strictly O(N) via per-length noTick flags).
+        if (c == '`') {
+            NSUInteger ticks = 0;
+            while (i + ticks < end && buf[i + ticks] == '`') ticks++;
+            BOOL blocked = (ticks <= 16) ? limits.noTick[ticks] : limits.noLongTick;
+            if (!blocked) {
+                NSUInteger p = i + ticks;
+                NSUInteger found = NSNotFound;
+                while (p < end) {
+                    if (buf[p] == '`') {
+                        NSUInteger run = 0;
+                        while (p + run < end && buf[p + run] == '`') run++;
+                        if (run == ticks) { found = p; break; }
+                        p += run;
+                    } else {
+                        p++;
+                    }
+                }
+                if (found != NSNotFound) {
+                    flushPlain(i);
+                    NSUInteger cs = i + ticks;
+                    NSUInteger ce = found;
+                    if (ce - cs >= 2 && buf[cs] == ' ' && buf[ce - 1] == ' ') {
+                        BOOL allSpaces = YES;
+                        for (NSUInteger k = cs; k < ce; k++) {
+                            if (buf[k] != ' ') { allSpaces = NO; break; }
+                        }
+                        if (!allSpaces) { cs++; ce--; }
+                    }
+                    NSString *code = [[NSString alloc] initWithCharacters:buf + cs length:ce - cs];
+                    if (useFastBuf) {
+                        NSUInteger loc = fbStr.length;
+                        [fbStr appendString:code];
+                        if (emittedRuns < maxInlineRuns) {
+                            fastBufPush(&fb, loc, code.length, 1);
+                            emittedRuns++;
+                        }
+                    } else {
+                        if (!inlineCodeAttrs) {
+                            inlineCodeAttrs = @{
+                                NSFontAttributeName: styles.inlineCodeFont,
+                                NSForegroundColorAttributeName: baseColor,
+                                NSBackgroundColorAttributeName: styles.codeBackColor,
+                            };
+                        }
+                        [out appendAttributedString:[[NSAttributedString alloc] initWithString:code attributes:inlineCodeAttrs]];
+                    }
+                    i = found + ticks;
+                    plainStart = i;
+                    continue;
+                } else {
+                    if (ticks <= 16) limits.noTick[ticks] = YES;
+                    else limits.noLongTick = YES;
+                }
+            }
+            i += ticks;
+            continue;
+        }
+
+        // 3. Image: ![alt](target)
+        if (c == '!' && i + 1 < end && buf[i + 1] == '[' && !limits.noCloseBracket && !limits.noCloseParen) {
+            NSUInteger scan = i + 2;
+            int bDepth = 0;
+            BOOL aborted = NO;
+            while (scan < end) {
+                unichar sc = buf[scan];
+                if (sc == '\\' && scan + 1 < end) { scan += 2; continue; }
+                if (sc == '[') {
+                    bDepth++;
+                    if (bDepth > 4) { aborted = YES; break; }
+                } else if (sc == ']') {
+                    if (bDepth == 0) break;
+                    bDepth--;
+                }
+                scan++;
+            }
+            if (!aborted && scan >= end && bDepth == 0) {
+                limits.noCloseBracket = YES;
+            } else if (!aborted && scan + 1 < end && buf[scan] == ']' && buf[scan + 1] == '(') {
+                NSUInteger p = scan + 2;
+                int pDepth = 0;
+                BOOL pAborted = NO;
+                while (p < end) {
+                    unichar pc = buf[p];
+                    if (pc == '\\' && p + 1 < end) { p += 2; continue; }
+                    if (pc == '(') {
+                        pDepth++;
+                        if (pDepth > 4) { pAborted = YES; break; }
+                    } else if (pc == ')') {
+                        if (pDepth == 0) break;
+                        pDepth--;
+                    }
+                    p++;
+                }
+                if (!pAborted && p >= end && pDepth == 0) {
+                    limits.noCloseParen = YES;
+                } else if (!pAborted && p < end && buf[p] == ')') {
+                    flushPlain(i);
+                    commitFastBuf();
+                    NSString *alt = [[NSString alloc] initWithCharacters:buf + i + 2 length:scan - (i + 2)];
+                    NSString *rawUrl = trimWS([[NSString alloc] initWithCharacters:buf + scan + 2 length:p - (scan + 2)]);
+                    NSRange sp = [rawUrl rangeOfCharacterFromSet:[NSCharacterSet whitespaceCharacterSet]];
+                    if (sp.location != NSNotFound && ![rawUrl hasPrefix:@"<"]) {
+                        rawUrl = [rawUrl substringToIndex:sp.location];
+                    }
+                    [out appendAttributedString:makeImageAttachment(alt, rawUrl, maxWidth, styles, pictures)];
+                    i = p + 1;
+                    plainStart = i;
+                    continue;
+                }
+            }
+        }
+
+        // 4. Link: [label](url) -- styled like Read view, NOT clickable (no NSLinkAttributeName).
+        if (c == '[' && !limits.noCloseBracket && !limits.noCloseParen) {
+            NSUInteger scan = i + 1;
+            int bDepth = 0;
+            BOOL aborted = NO;
+            while (scan < end) {
+                unichar sc = buf[scan];
+                if (sc == '\\' && scan + 1 < end) { scan += 2; continue; }
+                if (sc == '[') {
+                    bDepth++;
+                    if (bDepth > 4) { aborted = YES; break; }
+                } else if (sc == ']') {
+                    if (bDepth == 0) break;
+                    bDepth--;
+                }
+                scan++;
+            }
+            if (!aborted && scan >= end && bDepth == 0) {
+                limits.noCloseBracket = YES;
+            } else if (!aborted && scan + 1 < end && buf[scan] == ']' && buf[scan + 1] == '(') {
+                NSUInteger p = scan + 2;
+                int pDepth = 0;
+                BOOL pAborted = NO;
+                while (p < end) {
+                    unichar pc = buf[p];
+                    if (pc == '\\' && p + 1 < end) { p += 2; continue; }
+                    if (pc == '(') {
+                        pDepth++;
+                        if (pDepth > 4) { pAborted = YES; break; }
+                    } else if (pc == ')') {
+                        if (pDepth == 0) break;
+                        pDepth--;
+                    }
+                    p++;
+                }
+                if (!pAborted && p >= end && pDepth == 0) {
+                    limits.noCloseParen = YES;
+                } else if (!pAborted && p < end && buf[p] == ')') {
+                    flushPlain(i);
+                    commitFastBuf();
+                    NSUInteger startLoc = out.length;
+                    NSColor *lColor = styles.palette.editorialLinks ? baseColor : styles.linkColor;
+                    appendInlineRange(out, buf, i + 1, scan, baseFont, lColor, isBold, isItalic, isStrike, isMDX, maxWidth, styles, pictures, depth + 1);
+                    if (out.length > startLoc) {
+                        NSRange lr = NSMakeRange(startLoc, out.length - startLoc);
+                        [out addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:lr];
+                        [out addAttribute:NSUnderlineColorAttributeName value:styles.accentColor range:lr];
+                    }
+                    i = p + 1;
+                    plainStart = i;
+                    continue;
+                }
+            }
+        }
+
+        // 5. Bold-italic (*** / ___), bold (** / __), italic (* / _), strikethrough (~~).
+        if (c == '*' || c == '_' || c == '~') {
+            NSUInteger run = 0;
+            while (i + run < end && buf[i + run] == c && run < 3) run++;
+            BOOL blocked = NO;
+            if (c == '*') blocked = limits.noStar[run];
+            else if (c == '_') blocked = limits.noUnder[run];
+            else blocked = (run != 2) || limits.noTilde;
+
+            BOOL allow = !blocked;
+            if (allow && c == '_' && i > start && isAsciiAlnum(buf[i - 1])) allow = NO;
+            if (allow && (i + run >= end || buf[i + run] <= ' ')) allow = NO;
+
+            if (allow) {
+                NSUInteger found = NSNotFound;
+                NSUInteger p = i + run;
+                while (p + run <= end) {
+                    if (buf[p] == c) {
+                        BOOL matchRun = YES;
+                        for (NSUInteger k = 1; k < run; k++) {
+                            if (buf[p + k] != c) { matchRun = NO; break; }
+                        }
+                        if (matchRun) {
+                            BOOL goodEnd = (p > i + run) && (buf[p - 1] > ' ');
+                            if (goodEnd && c == '_' && p + run < end && isAsciiAlnum(buf[p + run])) {
+                                goodEnd = NO;
+                            }
+                            if (goodEnd) { found = p; break; }
+                        }
+                    }
+                    p++;
+                }
+                if (found != NSNotFound) {
+                    flushPlain(i);
+                    commitFastBuf();
+                    BOOL nb = isBold || (c != '~' && (run == 2 || run == 3));
+                    BOOL ni = isItalic || (c != '~' && (run == 1 || run == 3));
+                    BOOL ns = isStrike || (c == '~' && run == 2);
+                    NSFont *nf = resolveInlineFont(baseFont, nb, ni, styles);
+                    appendInlineRange(out, buf, i + run, found, nf, baseColor, nb, ni, ns, isMDX, maxWidth, styles, pictures, depth + 1);
+                    i = found + run;
+                    plainStart = i;
+                    continue;
+                } else {
+                    if (c == '*') limits.noStar[run] = YES;
+                    else if (c == '_') limits.noUnder[run] = YES;
+                    else limits.noTilde = YES;
+                }
+            }
+            i += run;
+            continue;
+        }
+
+        // 6. MDX inline expression `{...}` rendered safely as muted literal text (never evaluated).
+        if (isMDX && c == '{' && !limits.noCloseBrace) {
+            NSUInteger j = i + 1;
+            int braces = 1;
+            BOOL aborted = NO;
+            while (j < end && braces > 0) {
+                unichar ch = buf[j];
+                if (ch == '{') {
+                    braces++;
+                    if (braces > 8) { aborted = YES; break; }
+                } else if (ch == '}') {
+                    braces--;
+                }
+                j++;
+            }
+            if (!aborted && braces == 0) {
+                flushPlain(i);
+                NSString *expr = [[NSString alloc] initWithCharacters:buf + i length:j - i];
+                if (useFastBuf) {
+                    NSUInteger loc = fbStr.length;
+                    [fbStr appendString:expr];
+                    if (emittedRuns < maxInlineRuns) {
+                        fastBufPush(&fb, loc, expr.length, 2);
+                        emittedRuns++;
+                    }
+                } else {
+                    if (!mdxExprAttrs) {
+                        mdxExprAttrs = @{
+                            NSFontAttributeName: styles.inlineCodeFont,
+                            NSForegroundColorAttributeName: styles.mutedColor,
+                            NSBackgroundColorAttributeName: styles.codeBackColor,
+                        };
+                    }
+                    [out appendAttributedString:[[NSAttributedString alloc] initWithString:expr attributes:mdxExprAttrs]];
+                }
+                i = j;
+                plainStart = i;
+                continue;
+            } else if (!aborted && j >= end && braces == 1) {
+                limits.noCloseBrace = YES;
+            }
+        }
+
+        // 7. Inline HTML comments, autolinks, <script>/<style>, MDX inline components, and raw HTML tags.
+        if (c == '<' && !limits.noCloseAngle) {
+            if (i + 3 < end && buf[i + 1] == '!' && buf[i + 2] == '-' && buf[i + 3] == '-') {
+                if (!limits.noCommentClose) {
+                    NSUInteger afterC = findCommentCloseBuf(buf, end, i + 4);
+                    if (afterC != NSNotFound) {
+                        flushPlain(i);
+                        i = afterC;
+                        plainStart = i;
+                        continue;
+                    }
+                    limits.noCommentClose = YES;
+                }
+                i++;
+                continue;
+            }
+
+            NSUInteger angleEnd = NSNotFound;
+            {
+                NSUInteger j = i + 1;
+                while (j < end) {
+                    unichar ch = buf[j];
+                    if (ch == '>') { angleEnd = j; break; }
+                    if (ch == '<' || ch == ' ' || ch == '\t' || ch == '\n') break;
+                    j++;
+                }
+                if (j >= end) limits.noCloseAngle = YES;
+            }
+            if (angleEnd != NSNotFound && angleEnd > i + 7) {
+                NSString *inside = [[NSString alloc] initWithCharacters:buf + i + 1 length:angleEnd - (i + 1)];
+                if ([inside hasPrefix:@"http://"] || [inside hasPrefix:@"https://"] || [inside hasPrefix:@"mailto:"]) {
+                    flushPlain(i);
+                    commitFastBuf();
+                    NSColor *lColor = styles.palette.editorialLinks ? baseColor : styles.linkColor;
+                    NSDictionary *la = @{
+                        NSFontAttributeName: baseFont,
+                        NSForegroundColorAttributeName: lColor,
+                        NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
+                        NSUnderlineColorAttributeName: styles.accentColor,
+                    };
+                    [out appendAttributedString:[[NSAttributedString alloc] initWithString:inside attributes:la]];
+                    i = angleEnd + 1;
+                    plainStart = i;
+                    continue;
+                }
+            }
+
+            SMTagInfo tag;
+            if (scanTagBuf(buf, end, i, &tag)) {
+                BOOL isScript = !tag.isClose && tagNameEqualsCI(buf, tag, "script");
+                BOOL isStyle = !tag.isClose && tagNameEqualsCI(buf, tag, "style");
+                if (isScript || isStyle) {
+                    if (tag.isSelfClose) {
+                        flushPlain(i);
+                        i = tag.end + 1;
+                        plainStart = i;
+                        continue;
+                    }
+                    BOOL blocked = isScript ? limits.noScriptClose : limits.noStyleClose;
+                    if (!blocked) {
+                        NSUInteger afterClose = findClosingTagCI(buf, end, tag.end + 1, isScript ? "script" : "style");
+                        if (afterClose != NSNotFound) {
+                            flushPlain(i);
+                            i = afterClose;
+                            plainStart = i;
+                            continue;
+                        }
+                        if (isScript) limits.noScriptClose = YES;
+                        else limits.noStyleClose = YES;
+                    }
+                    i++;
+                    continue;
+                }
+
+                if (isMDX && tag.isSelfClose && isupper((int)buf[tag.nameStart])) {
+                    flushPlain(i);
+                    commitFastBuf();
+                    NSString *comp = [[NSString alloc] initWithCharacters:buf + tag.nameStart length:tag.nameLen];
+                    NSDictionary *pill = @{
+                        NSFontAttributeName: styles.labelFont,
+                        NSForegroundColorAttributeName: styles.mutedColor,
+                        NSBackgroundColorAttributeName: styles.codeBackColor,
+                    };
+                    [out appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@" %@ ", mdxComponentLabel(comp)] attributes:pill]];
+                    i = tag.end + 1;
+                    plainStart = i;
+                    continue;
+                }
+
+                flushPlain(i);
+                if (!tag.isClose && tagNameEqualsCI(buf, tag, "br")) {
+                    if (useFastBuf) [fbStr appendString:@"\n"];
+                    else [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:baseAttrs]];
+                }
+                i = tag.end + 1;
+                plainStart = i;
+                continue;
+            }
+        }
+
+        i++;
+    }
+    flushPlain(end);
+    commitFastBuf();
+    if (fb.spans) free(fb.spans);
+}
+
 static void appendInline(NSMutableAttributedString *out,
                          NSString *rawText,
                          NSFont *baseFont,
@@ -379,289 +1026,17 @@ static void appendInline(NSMutableAttributedString *out,
                          BOOL isMDX,
                          CGFloat maxWidth,
                          SMPreviewStyleCache *styles,
-                         SMPreviewPictures * _Nullable pictures,
-                         int depth) {
-    if (rawText.length == 0) return;
-    NSMutableDictionary<NSAttributedStringKey, id> *baseAttrs = [@{
-        NSFontAttributeName: baseFont,
-        NSForegroundColorAttributeName: baseColor,
-    } mutableCopy];
-    if (isStrike) baseAttrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
-
-    if (depth > 4) {
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:decodeEntitiesOnce(rawText) attributes:baseAttrs]];
-        return;
-    }
-
+                         SMPreviewPictures * _Nullable pictures) {
     NSUInteger len = rawText.length;
-    NSUInteger i = 0;
-    NSMutableString *plain = [NSMutableString new];
-
-    void (^flushPlain)(void) = ^{
-        if (plain.length == 0) return;
-        NSString *decoded = decodeEntitiesOnce(plain);
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:decoded attributes:baseAttrs]];
-        [plain setString:@""];
-    };
-
-    NSFont *(^resolveFont)(BOOL, BOOL) = ^NSFont *(BOOL b, BOOL it) {
-        if (baseFont == styles.bodyFont || baseFont == styles.boldFont ||
-            baseFont == styles.italicFont || baseFont == styles.boldItalicFont) {
-            if (b && it) return styles.boldItalicFont;
-            if (b) return styles.boldFont;
-            if (it) return styles.italicFont;
-            return styles.bodyFont;
-        }
-        NSFontDescriptorSymbolicTraits traits = baseFont.fontDescriptor.symbolicTraits;
-        if (b) traits |= NSFontDescriptorTraitBold;
-        if (it) traits |= NSFontDescriptorTraitItalic;
-        NSFontDescriptor *desc = [baseFont.fontDescriptor fontDescriptorWithSymbolicTraits:traits];
-        return (desc ? [NSFont fontWithDescriptor:desc size:baseFont.pointSize] : nil) ?: baseFont;
-    };
-
-    while (i < len) {
-        unichar c = [rawText characterAtIndex:i];
-
-        // Backslash escape of ASCII punctuation.
-        if (c == '\\' && i + 1 < len) {
-            unichar nxt = [rawText characterAtIndex:i + 1];
-            if (nxt >= '!' && nxt <= '~' && !isalnum((int)nxt)) {
-                [plain appendFormat:@"%C", nxt];
-                i += 2;
-                continue;
-            }
-        }
-
-        // Inline code: `...` or ``...``
-        if (c == '`') {
-            NSUInteger ticks = 0;
-            while (i + ticks < len && [rawText characterAtIndex:i + ticks] == '`') ticks++;
-            NSString *delim = [rawText substringWithRange:NSMakeRange(i, ticks)];
-            NSRange close = [rawText rangeOfString:delim options:0 range:NSMakeRange(i + ticks, len - (i + ticks))];
-            if (close.location != NSNotFound) {
-                flushPlain();
-                NSString *code = [rawText substringWithRange:NSMakeRange(i + ticks, close.location - (i + ticks))];
-                if (code.length >= 2 && [code hasPrefix:@" "] && [code hasSuffix:@" "] &&
-                    [code stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].length > 0) {
-                    code = [code substringWithRange:NSMakeRange(1, code.length - 2)];
-                }
-                NSDictionary *codeAttrs = @{
-                    NSFontAttributeName: styles.inlineCodeFont,
-                    NSForegroundColorAttributeName: baseColor,
-                    NSBackgroundColorAttributeName: styles.codeBackColor,
-                };
-                [out appendAttributedString:[[NSAttributedString alloc] initWithString:code attributes:codeAttrs]];
-                i = NSMaxRange(close);
-                continue;
-            }
-        }
-
-        // Image: ![alt](target)
-        if (c == '!' && i + 1 < len && [rawText characterAtIndex:i + 1] == '[') {
-            NSRange closeB = [rawText rangeOfString:@"](" options:0 range:NSMakeRange(i + 2, len - (i + 2))];
-            if (closeB.location != NSNotFound) {
-                NSUInteger urlStart = NSMaxRange(closeB);
-                NSUInteger p = urlStart;
-                int parenDepth = 0;
-                while (p < len) {
-                    unichar pc = [rawText characterAtIndex:p];
-                    if (pc == '\\' && p + 1 < len) { p += 2; continue; }
-                    if (pc == '(') parenDepth++;
-                    else if (pc == ')') {
-                        if (parenDepth == 0) break;
-                        parenDepth--;
-                    }
-                    p++;
-                }
-                if (p < len) {
-                    flushPlain();
-                    NSString *alt = [rawText substringWithRange:NSMakeRange(i + 2, closeB.location - (i + 2))];
-                    NSString *rawUrl = trimWS([rawText substringWithRange:NSMakeRange(urlStart, p - urlStart)]);
-                    // Drop optional title after whitespace.
-                    NSRange sp = [rawUrl rangeOfCharacterFromSet:[NSCharacterSet whitespaceCharacterSet]];
-                    if (sp.location != NSNotFound && ![rawUrl hasPrefix:@"<"]) {
-                        rawUrl = [rawUrl substringToIndex:sp.location];
-                    }
-                    [out appendAttributedString:makeImageAttachment(alt, rawUrl, maxWidth, styles, pictures)];
-                    i = p + 1;
-                    continue;
-                }
-            }
-        }
-
-        // Link: [label](url) -- styled like Read view, intentionally NOT clickable (no NSLinkAttributeName).
-        if (c == '[') {
-            NSUInteger scan = i + 1;
-            int bracketDepth = 0;
-            while (scan < len) {
-                unichar sc = [rawText characterAtIndex:scan];
-                if (sc == '\\' && scan + 1 < len) { scan += 2; continue; }
-                if (sc == '[') bracketDepth++;
-                else if (sc == ']') {
-                    if (bracketDepth == 0) break;
-                    bracketDepth--;
-                }
-                scan++;
-            }
-            if (scan + 1 < len && [rawText characterAtIndex:scan] == ']' && [rawText characterAtIndex:scan + 1] == '(') {
-                NSUInteger p = scan + 2;
-                int parenDepth = 0;
-                while (p < len) {
-                    unichar pc = [rawText characterAtIndex:p];
-                    if (pc == '\\' && p + 1 < len) { p += 2; continue; }
-                    if (pc == '(') parenDepth++;
-                    else if (pc == ')') {
-                        if (parenDepth == 0) break;
-                        parenDepth--;
-                    }
-                    p++;
-                }
-                if (p < len) {
-                    flushPlain();
-                    NSString *label = [rawText substringWithRange:NSMakeRange(i + 1, scan - (i + 1))];
-                    NSUInteger startLoc = out.length;
-                    NSColor *lColor = styles.palette.editorialLinks ? baseColor : styles.linkColor;
-                    appendInline(out, label, baseFont, lColor, isBold, isItalic, isStrike, isMDX, maxWidth, styles, pictures, depth + 1);
-                    if (out.length > startLoc) {
-                        NSRange lr = NSMakeRange(startLoc, out.length - startLoc);
-                        [out addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:lr];
-                        [out addAttribute:NSUnderlineColorAttributeName value:styles.accentColor range:lr];
-                    }
-                    i = p + 1;
-                    continue;
-                }
-            }
-        }
-
-        // Bold-italic (*** / ___), bold (** / __), italic (* / _), strikethrough (~~).
-        if (c == '*' || c == '_' || c == '~') {
-            NSUInteger run = 0;
-            while (i + run < len && [rawText characterAtIndex:i + run] == c && run < 3) run++;
-            BOOL allow = YES;
-            if (c == '~' && run != 2) allow = NO;
-            if (c == '_' && i > 0 && isalnum((int)[rawText characterAtIndex:i - 1])) allow = NO;
-            if (allow && i + run < len && [rawText characterAtIndex:i + run] > ' ') {
-                NSString *marker = [rawText substringWithRange:NSMakeRange(i, run)];
-                NSRange close = [rawText rangeOfString:marker options:0 range:NSMakeRange(i + run, len - (i + run))];
-                while (close.location != NSNotFound) {
-                    BOOL goodEnd = (close.location > i + run) &&
-                                   ([rawText characterAtIndex:close.location - 1] > ' ');
-                    if (goodEnd && c == '_' && NSMaxRange(close) < len &&
-                        isalnum((int)[rawText characterAtIndex:NSMaxRange(close)])) {
-                        goodEnd = NO;
-                    }
-                    if (goodEnd) break;
-                    NSUInteger nxt = close.location + 1;
-                    if (nxt >= len) { close.location = NSNotFound; break; }
-                    close = [rawText rangeOfString:marker options:0 range:NSMakeRange(nxt, len - nxt)];
-                }
-                if (close.location != NSNotFound) {
-                    flushPlain();
-                    NSString *inner = [rawText substringWithRange:NSMakeRange(i + run, close.location - (i + run))];
-                    BOOL nb = isBold || (c != '~' && (run == 2 || run == 3));
-                    BOOL ni = isItalic || (c != '~' && (run == 1 || run == 3));
-                    BOOL ns = isStrike || (c == '~' && run == 2);
-                    appendInline(out, inner, resolveFont(nb, ni), baseColor, nb, ni, ns, isMDX, maxWidth, styles, pictures, depth + 1);
-                    i = NSMaxRange(close);
-                    continue;
-                }
-            }
-        }
-
-        // MDX inline expression `{...}` rendered safely as muted literal text (never evaluated).
-        if (isMDX && c == '{') {
-            NSUInteger j = i + 1;
-            int braces = 1;
-            while (j < len && braces > 0) {
-                unichar ch = [rawText characterAtIndex:j];
-                if (ch == '{') braces++;
-                else if (ch == '}') braces--;
-                j++;
-            }
-            if (braces == 0) {
-                flushPlain();
-                NSString *expr = [rawText substringWithRange:NSMakeRange(i, j - i)];
-                NSDictionary *eAttrs = @{
-                    NSFontAttributeName: styles.inlineCodeFont,
-                    NSForegroundColorAttributeName: styles.mutedColor,
-                    NSBackgroundColorAttributeName: styles.codeBackColor,
-                };
-                [out appendAttributedString:[[NSAttributedString alloc] initWithString:expr attributes:eAttrs]];
-                i = j;
-                continue;
-            }
-        }
-
-        // Inline raw HTML or autolink `<...>`
-        if (c == '<') {
-            NSUInteger j = i + 1;
-            unichar quote = 0;
-            BOOL closed = NO;
-            while (j < len) {
-                unichar ch = [rawText characterAtIndex:j];
-                if (quote) {
-                    if (ch == quote) quote = 0;
-                } else if (ch == '"' || ch == '\'') {
-                    quote = ch;
-                } else if (ch == '>') {
-                    closed = YES;
-                    break;
-                }
-                j++;
-            }
-            if (closed) {
-                NSString *inside = [rawText substringWithRange:NSMakeRange(i + 1, j - i - 1)];
-                if ([inside hasPrefix:@"http://"] || [inside hasPrefix:@"https://"] || [inside hasPrefix:@"mailto:"]) {
-                    flushPlain();
-                    NSColor *lColor = styles.palette.editorialLinks ? baseColor : styles.linkColor;
-                    NSDictionary *la = @{
-                        NSFontAttributeName: baseFont,
-                        NSForegroundColorAttributeName: lColor,
-                        NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
-                        NSUnderlineColorAttributeName: styles.accentColor,
-                    };
-                    [out appendAttributedString:[[NSAttributedString alloc] initWithString:inside attributes:la]];
-                    i = j + 1;
-                    continue;
-                }
-                // Check for <script> or <style> inline.
-                NSString *low = trimWS(inside).lowercaseString;
-                if ([low hasPrefix:@"script"] || [low hasPrefix:@"style"]) {
-                    NSString *closeTag = [low hasPrefix:@"script"] ? @"</script>" : @"</style>";
-                    NSRange endR = [rawText rangeOfString:closeTag options:NSCaseInsensitiveSearch range:NSMakeRange(j + 1, len - (j + 1))];
-                    i = (endR.location == NSNotFound) ? len : NSMaxRange(endR);
-                    continue;
-                }
-                // Self-closing MDX component inline: `<Badge ... />`
-                if (isMDX && [inside hasSuffix:@"/"] && inside.length >= 2 && isupper((int)[inside characterAtIndex:0])) {
-                    NSUInteger k = 0;
-                    while (k < inside.length && (isalnum((int)[inside characterAtIndex:k]) || [inside characterAtIndex:k] == '.' || [inside characterAtIndex:k] == '_')) k++;
-                    NSString *comp = [inside substringToIndex:k];
-                    flushPlain();
-                    NSDictionary *pill = @{
-                        NSFontAttributeName: styles.labelFont,
-                        NSForegroundColorAttributeName: styles.mutedColor,
-                        NSBackgroundColorAttributeName: styles.codeBackColor,
-                    };
-                    [out appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@" %@ ", mdxComponentLabel(comp)] attributes:pill]];
-                    i = j + 1;
-                    continue;
-                }
-                // Strip any other HTML tag (`<span>`, `</a>`, `<br>`, etc.).
-                if (inside.length > 0 && (isalpha((int)[inside characterAtIndex:0]) || [inside characterAtIndex:0] == '/' || [inside characterAtIndex:0] == '!')) {
-                    if ([low isEqualToString:@"br"] || [low isEqualToString:@"br/"]) {
-                        [plain appendString:@"\n"];
-                    }
-                    i = j + 1;
-                    continue;
-                }
-            }
-        }
-
-        [plain appendFormat:@"%C", c];
-        i++;
-    }
-    flushPlain();
+    if (len == 0) return;
+    unichar stackBuf[2048];
+    unichar *buf = (len <= 2048) ? stackBuf : (unichar *)malloc(len * sizeof(unichar));
+    if (!buf) return;
+    [rawText getCharacters:buf range:NSMakeRange(0, len)];
+    [out beginEditing];
+    appendInlineRange(out, buf, 0, len, baseFont, baseColor, isBold, isItalic, isStrike, isMDX, maxWidth, styles, pictures, 0);
+    [out endEditing];
+    if (buf != stackBuf) free(buf);
 }
 
 // MARK: - Lightweight O(N) Code Syntax Highlighter
@@ -689,7 +1064,9 @@ static NSAttributedString *highlightCode(NSString *code, NSString *lang, SMPrevi
         NSFontAttributeName: styles.codeFont,
         NSForegroundColorAttributeName: styles.textColor,
     }];
-    if (code.length == 0 || code.length > 24000) return out;
+    NSUInteger len = code.length;
+    if (len == 0 || len > 24000) return out;
+
     NSString *lowLang = lang.lowercaseString;
     BOOL hashComment = [lowLang isEqualToString:@"py"] || [lowLang isEqualToString:@"python"] ||
                        [lowLang isEqualToString:@"sh"] || [lowLang isEqualToString:@"bash"] ||
@@ -697,33 +1074,44 @@ static NSAttributedString *highlightCode(NSString *code, NSString *lang, SMPrevi
                        [lowLang isEqualToString:@"yaml"] || [lowLang isEqualToString:@"yml"] ||
                        [lowLang isEqualToString:@"toml"] || [lowLang isEqualToString:@"rb"] ||
                        [lowLang isEqualToString:@"ruby"];
-    NSUInteger len = code.length;
+
+    unichar stackBuf[2048];
+    unichar *buf = (len <= 2048) ? stackBuf : (unichar *)malloc(len * sizeof(unichar));
+    if (!buf) return out;
+    [code getCharacters:buf range:NSMakeRange(0, len)];
+
+    BOOL noBlockCommentClose = NO;
     NSUInteger i = 0;
     while (i < len) {
-        unichar c = [code characterAtIndex:i];
-        // Line comment: // or #
-        if ((c == '/' && i + 1 < len && [code characterAtIndex:i + 1] == '/') ||
-            (hashComment && c == '#')) {
+        unichar c = buf[i];
+        if ((c == '/' && i + 1 < len && buf[i + 1] == '/') || (hashComment && c == '#')) {
             NSUInteger start = i;
-            while (i < len && [code characterAtIndex:i] != '\n') i++;
+            while (i < len && buf[i] != '\n') i++;
             [out addAttribute:NSForegroundColorAttributeName value:styles.commentColor range:NSMakeRange(start, i - start)];
             continue;
         }
-        // Block comment: /* ... */
-        if (c == '/' && i + 1 < len && [code characterAtIndex:i + 1] == '*') {
+        if (c == '/' && i + 1 < len && buf[i + 1] == '*' && !noBlockCommentClose) {
             NSUInteger start = i;
-            NSRange end = [code rangeOfString:@"*/" options:0 range:NSMakeRange(i + 2, len - (i + 2))];
-            i = (end.location == NSNotFound) ? len : NSMaxRange(end);
-            [out addAttribute:NSForegroundColorAttributeName value:styles.commentColor range:NSMakeRange(start, i - start)];
+            NSUInteger p = i + 2;
+            BOOL closed = NO;
+            while (p + 1 < len) {
+                if (buf[p] == '*' && buf[p + 1] == '/') { p += 2; closed = YES; break; }
+                p++;
+            }
+            if (!closed) {
+                noBlockCommentClose = YES;
+                p = len;
+            }
+            [out addAttribute:NSForegroundColorAttributeName value:styles.commentColor range:NSMakeRange(start, p - start)];
+            i = p;
             continue;
         }
-        // String literal
         if (c == '"' || c == '\'') {
             NSUInteger start = i;
             unichar q = c;
             i++;
             while (i < len) {
-                unichar ch = [code characterAtIndex:i];
+                unichar ch = buf[i];
                 if (ch == '\\' && i + 1 < len) { i += 2; continue; }
                 if (ch == q || ch == '\n') { if (ch == q) i++; break; }
                 i++;
@@ -731,31 +1119,30 @@ static NSAttributedString *highlightCode(NSString *code, NSString *lang, SMPrevi
             [out addAttribute:NSForegroundColorAttributeName value:styles.strColor range:NSMakeRange(start, i - start)];
             continue;
         }
-        // Number
-        if (isdigit((int)c) && (i == 0 || !isalnum((int)[code characterAtIndex:i - 1]))) {
+        if (isdigit((int)c) && (i == 0 || !isAsciiAlnum(buf[i - 1]))) {
             NSUInteger start = i;
-            while (i < len && (isalnum((int)[code characterAtIndex:i]) || [code characterAtIndex:i] == '.' || [code characterAtIndex:i] == '_')) i++;
+            while (i < len && (isAsciiAlnum(buf[i]) || buf[i] == '.' || buf[i] == '_')) i++;
             [out addAttribute:NSForegroundColorAttributeName value:styles.numColor range:NSMakeRange(start, i - start)];
             continue;
         }
-        // Identifier / keyword / capitalized Type
-        if (isalpha((int)c) || c == '_') {
+        if (isAsciiAlpha(c) || c == '_') {
             NSUInteger start = i;
-            while (i < len && (isalnum((int)[code characterAtIndex:i]) || [code characterAtIndex:i] == '_')) i++;
-            NSString *word = [code substringWithRange:NSMakeRange(start, i - start)];
+            while (i < len && (isAsciiAlnum(buf[i]) || buf[i] == '_')) i++;
+            NSString *word = [[NSString alloc] initWithCharacters:buf + start length:i - start];
             if (isKeyword(word)) {
                 [out addAttribute:NSForegroundColorAttributeName value:styles.kwColor range:NSMakeRange(start, i - start)];
-            } else if (isupper((int)c) && word.length >= 2) {
+            } else if (c >= 'A' && c <= 'Z' && (i - start) >= 2) {
                 [out addAttribute:NSForegroundColorAttributeName value:styles.typeColor range:NSMakeRange(start, i - start)];
             }
             continue;
         }
         i++;
     }
+    if (buf != stackBuf) free(buf);
     return out;
 }
 
-// MARK: - Table Parsing
+// MARK: - Table & Block Helpers
 
 static NSArray<NSString *> *splitTableRow(NSString *line) {
     NSString *s = trimWS(line);
@@ -789,7 +1176,7 @@ static NSArray<NSNumber *> * _Nullable parseTableDelimiter(NSString *line) {
     if ([line rangeOfString:@"|"].location == NSNotFound &&
         [line rangeOfString:@"-"].location == NSNotFound) return nil;
     NSArray<NSString *> *parts = splitTableRow(line);
-    if (parts.count == 0 || parts.count > 16) return nil;
+    if (parts.count == 0 || parts.count > 64) return nil;
     NSMutableArray<NSNumber *> *aligns = [NSMutableArray arrayWithCapacity:parts.count];
     for (NSString *p in parts) {
         if (p.length == 0) return nil;
@@ -833,6 +1220,46 @@ static BOOL isSetextUnderline(NSString *trimmed, int *levelOut) {
     return YES;
 }
 
+static BOOL lineStartsList(NSString *line, NSUInteger *visualSpacesOut, BOOL *isOrderedOut,
+                           NSString **markerOut, NSString **bodyOut) {
+    NSUInteger charPos = 0;
+    NSUInteger visual = 0;
+    NSUInteger len = line.length;
+    while (charPos < len) {
+        unichar sc = [line characterAtIndex:charPos];
+        if (sc == ' ') { charPos++; visual += 1; }
+        else if (sc == '\t') { charPos++; visual += 2; }
+        else break;
+    }
+    if (charPos >= len) return NO;
+    NSString *afterIndent = [line substringFromIndex:charPos];
+    if (afterIndent.length >= 2) {
+        unichar m = [afterIndent characterAtIndex:0];
+        unichar sp = [afterIndent characterAtIndex:1];
+        if ((m == '-' || m == '*' || m == '+') && (sp == ' ' || sp == '\t')) {
+            if (visualSpacesOut) *visualSpacesOut = visual;
+            if (isOrderedOut) *isOrderedOut = NO;
+            if (markerOut) *markerOut = @"•";
+            if (bodyOut) *bodyOut = trimWS([afterIndent substringFromIndex:2]);
+            return YES;
+        }
+        if (isdigit((int)m)) {
+            NSUInteger d = 0;
+            while (d < afterIndent.length && d < 9 && isdigit((int)[afterIndent characterAtIndex:d])) d++;
+            if (d > 0 && d + 1 < afterIndent.length &&
+                ([afterIndent characterAtIndex:d] == '.' || [afterIndent characterAtIndex:d] == ')') &&
+                ([afterIndent characterAtIndex:d + 1] == ' ' || [afterIndent characterAtIndex:d + 1] == '\t')) {
+                if (visualSpacesOut) *visualSpacesOut = visual;
+                if (isOrderedOut) *isOrderedOut = YES;
+                if (markerOut) *markerOut = [afterIndent substringToIndex:d + 1];
+                if (bodyOut) *bodyOut = trimWS([afterIndent substringFromIndex:d + 2]);
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
 static NSParagraphStyle *makeParaStyle(CGFloat before, CGFloat after, CGFloat lineMult,
                                        CGFloat headIndent, CGFloat firstIndent,
                                        NSTextAlignment align) {
@@ -846,43 +1273,134 @@ static NSParagraphStyle *makeParaStyle(CGFloat before, CGFloat after, CGFloat li
     return p;
 }
 
-// MARK: - Main Block Parser
+// Scans a line's trimmed text to see if it begins with a valid HTML/JSX tag.
+static BOOL scanLineLeadingTag(NSString *trimmed, SMTagInfo *tagOut, NSString **nameOut) {
+    NSUInteger len = trimmed.length;
+    if (len < 3 || [trimmed characterAtIndex:0] != '<') return NO;
+    unichar stackBuf[512];
+    unichar *buf = (len <= 512) ? stackBuf : (unichar *)malloc(len * sizeof(unichar));
+    if (!buf) return NO;
+    [trimmed getCharacters:buf range:NSMakeRange(0, len)];
+    BOOL ok = scanTagBuf(buf, len, 0, tagOut);
+    if (ok && nameOut) {
+        *nameOut = [[NSString alloc] initWithCharacters:buf + tagOut->nameStart length:tagOut->nameLen];
+    }
+    if (buf != stackBuf) free(buf);
+    return ok;
+}
 
-NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
-                                          BOOL isMDX,
-                                          BOOL isContinuation,
-                                          BOOL appendTruncatedNotice,
-                                          CGFloat contentWidth,
-                                          SMPreviewStyleCache *styles,
-                                          SMPreviewPictures * _Nullable pictures,
-                                          double deadlineMs,
-                                          BOOL * _Nullable timedOut) {
+// Finds a line index >= startLine containing closing tag `</tagName>` (CI or exact).
+static NSUInteger findClosingTagLine(NSArray<NSString *> *lines, NSUInteger startLine,
+                                     NSString *tagName, BOOL caseInsensitive, NSRange *matchOut) {
+    NSUInteger count = lines.count;
+    NSString *needle = [@"</" stringByAppendingString:tagName];
+    NSStringCompareOptions opts = caseInsensitive ? NSCaseInsensitiveSearch : 0;
+    for (NSUInteger j = startLine; j < count; j++) {
+        NSString *l = lines[j];
+        NSUInteger pos = 0;
+        while (pos < l.length) {
+            NSRange r = [l rangeOfString:needle options:opts range:NSMakeRange(pos, l.length - pos)];
+            if (r.location == NSNotFound) break;
+            NSUInteger q = NSMaxRange(r);
+            while (q < l.length && ([l characterAtIndex:q] == ' ' || [l characterAtIndex:q] == '\t')) q++;
+            if (q < l.length && [l characterAtIndex:q] == '>') {
+                if (matchOut) *matchOut = NSMakeRange(r.location, (q + 1) - r.location);
+                return j;
+            }
+            pos = r.location + 1;
+        }
+    }
+    return NSNotFound;
+}
+
+// MARK: - Resumable Single-Pass Block Parser
+
+@interface SMMarkdownParser ()
+@property (nonatomic, copy) NSArray<NSString *> *lines;
+@property (nonatomic) NSUInteger lineIndex;
+@property (nonatomic) BOOL isMDX;
+@property (nonatomic) BOOL truncated;
+@property (nonatomic) BOOL firstBlock;
+@property (nonatomic) BOOL emittedFooter;
+@property (nonatomic) NSUInteger blocksEmitted;
+@property (nonatomic) CGFloat contentWidth;
+@property (nonatomic, strong) SMPreviewStyleCache *styles;
+@property (nonatomic, strong, nullable) SMPreviewPictures *pictures;
+@end
+
+@implementation SMMarkdownParser
+
+- (instancetype)initWithBody:(NSString *)body
+                       isMDX:(BOOL)isMDX
+                   truncated:(BOOL)truncated
+                contentWidth:(CGFloat)contentWidth
+                      styles:(SMPreviewStyleCache *)styles
+                    pictures:(nullable SMPreviewPictures *)pictures {
+    if ((self = [super init])) {
+        _lines = body.length > 0 ? [body componentsSeparatedByString:@"\n"] : @[];
+        _lineIndex = 0;
+        _isMDX = isMDX;
+        _truncated = truncated;
+        _firstBlock = YES;
+        _emittedFooter = NO;
+        _blocksEmitted = 0;
+        _contentWidth = contentWidth;
+        _styles = styles;
+        _pictures = pictures;
+    }
+    return self;
+}
+
+- (BOOL)isFinished {
+    return self.lineIndex >= self.lines.count && (!self.truncated || self.emittedFooter);
+}
+
+- (void)emitParagraphText:(NSString *)text to:(NSMutableAttributedString *)out maxImgWidth:(CGFloat)maxImgWidth {
+    NSMutableAttributedString *block = [NSMutableAttributedString new];
+    appendInline(block, text, self.styles.bodyFont, self.styles.textColor,
+                 NO, NO, NO, self.isMDX, maxImgWidth, self.styles, self.pictures);
+    if (block.length > 0) {
+        [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: self.styles.bodyFont }]];
+        NSParagraphStyle *ps = makeParaStyle(0.0, 11.0, 1.62, 0, 0, NSTextAlignmentLeft);
+        [block addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, block.length)];
+        [out appendAttributedString:block];
+        self.firstBlock = NO;
+        self.blocksEmitted++;
+    }
+}
+
+- (NSAttributedString *)parseNextWithCharBudget:(NSUInteger)charBudget
+                                     deadlineMs:(double)deadlineMs
+                                       timedOut:(BOOL * _Nullable)timedOut {
     if (timedOut) *timedOut = NO;
     NSMutableAttributedString *out = [NSMutableAttributedString new];
-    if (markdown.length == 0 && !appendTruncatedNotice) return out;
-
-    NSArray<NSString *> *lines = [markdown componentsSeparatedByString:@"\n"];
+    NSArray<NSString *> *lines = self.lines;
     NSUInteger count = lines.count;
-    NSUInteger i = 0;
-    BOOL firstBlock = !isContinuation;
-    NSUInteger blocksEmitted = 0;
-    const NSUInteger maxBlocks = 2500;
-    CGFloat maxImgWidth = MAX(220.0, contentWidth - 12.0);
+    const NSUInteger maxBlocks = 3500;
+    CGFloat maxImgWidth = MAX(220.0, self.contentWidth - 12.0);
+    SMPreviewStyleCache *styles = self.styles;
+    BOOL isMDX = self.isMDX;
+    SMPreviewPictures *pictures = self.pictures;
 
-    while (i < count) {
-        if ((blocksEmitted & 15) == 0 && SMPreviewNowMs() >= deadlineMs) {
+    while (self.lineIndex < count) {
+        if (charBudget != NSUIntegerMax && out.length >= charBudget) {
+            return out;
+        }
+        if (pictures) pictures.deadlineMs = deadlineMs;
+        if ((self.blocksEmitted & 15) == 0 && SMPreviewNowMs() >= deadlineMs) {
             if (timedOut) *timedOut = YES;
             return out;
         }
-        if (blocksEmitted >= maxBlocks) {
+        if (self.blocksEmitted >= maxBlocks) {
             if (timedOut) *timedOut = YES;
             return out;
         }
 
+        NSUInteger i = self.lineIndex;
         NSString *line = lines[i];
         NSString *trimmed = trimWS(line);
         if (trimmed.length == 0) {
-            i++;
+            self.lineIndex = i + 1;
             continue;
         }
 
@@ -909,27 +1427,27 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
                 [codeLines addObject:cl];
                 i++;
             }
+            self.lineIndex = i;
+
             NSString *codeBody = [codeLines componentsJoinedByString:@"\n"];
             NSMutableAttributedString *block = [NSMutableAttributedString new];
             if (lang.length > 0 && lang.length <= 24) {
-                NSParagraphStyle *lps = makeParaStyle(firstBlock ? 6.0 : 12.0, 4.0, 1.25, 14.0, 14.0, NSTextAlignmentLeft);
-                NSAttributedString *langLine = [[NSAttributedString alloc] initWithString:[lang stringByAppendingString:@"\n"] attributes:@{
+                NSParagraphStyle *lps = makeParaStyle(self.firstBlock ? 6.0 : 12.0, 4.0, 1.25, 14.0, 14.0, NSTextAlignmentLeft);
+                [block appendAttributedString:[[NSAttributedString alloc] initWithString:[lang stringByAppendingString:@"\n"] attributes:@{
                     NSFontAttributeName: styles.labelFont,
                     NSForegroundColorAttributeName: styles.mutedColor,
                     NSParagraphStyleAttributeName: lps,
-                }];
-                [block appendAttributedString:langLine];
+                }]];
             }
             NSUInteger codeStart = block.length;
             [block appendAttributedString:highlightCode(codeBody, lang, styles)];
             [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: styles.codeFont }]];
 
-            // Tight line spacing inside the code block; spacing only before first / after last line.
             NSParagraphStyle *innerPs = makeParaStyle(0.0, 0.0, 1.48, 14.0, 14.0, NSTextAlignmentLeft);
             [block addAttribute:NSParagraphStyleAttributeName value:innerPs range:NSMakeRange(codeStart, block.length - codeStart)];
             if (codeStart == 0) {
                 NSRange firstLineR = [block.string lineRangeForRange:NSMakeRange(0, 0)];
-                NSParagraphStyle *topPs = makeParaStyle(firstBlock ? 6.0 : 12.0, 0.0, 1.48, 14.0, 14.0, NSTextAlignmentLeft);
+                NSParagraphStyle *topPs = makeParaStyle(self.firstBlock ? 6.0 : 12.0, 0.0, 1.48, 14.0, 14.0, NSTextAlignmentLeft);
                 [block addAttribute:NSParagraphStyleAttributeName value:topPs range:firstLineR];
             }
             if (block.length > 0) {
@@ -939,11 +1457,10 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
                 botPs.paragraphSpacing = 14.0;
                 [block addAttribute:NSParagraphStyleAttributeName value:botPs range:lastLineR];
             }
-
             [block addAttribute:SMCodeBlockAttributeName value:@YES range:NSMakeRange(0, block.length)];
             [out appendAttributedString:block];
-            firstBlock = NO;
-            blocksEmitted++;
+            self.firstBlock = NO;
+            self.blocksEmitted++;
             continue;
         }
 
@@ -953,107 +1470,113 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
             while (level < trimmed.length && level < 6 && [trimmed characterAtIndex:level] == '#') level++;
             if (level > 0 && (level == trimmed.length || [trimmed characterAtIndex:level] == ' ' || [trimmed characterAtIndex:level] == '\t')) {
                 NSString *hText = trimWS([trimmed substringFromIndex:level]);
-                // Strip optional closing ###
                 while ([hText hasSuffix:@"#"] && hText.length > 1) {
                     NSString *cand = [hText substringToIndex:hText.length - 1];
                     if ([cand hasSuffix:@" "] || [cand hasSuffix:@"#"]) hText = trimWS(cand);
                     else break;
                 }
                 NSFont *hf = [styles headingFontForLevel:level];
-                CGFloat before = firstBlock ? 0.0 : MAX(14.0, hf.pointSize * 1.15);
+                CGFloat before = self.firstBlock ? 0.0 : MAX(14.0, hf.pointSize * 1.15);
                 NSMutableAttributedString *block = [NSMutableAttributedString new];
-                appendInline(block, hText, hf, styles.textColor, YES, NO, NO, isMDX, maxImgWidth, styles, pictures, 0);
+                appendInline(block, hText, hf, styles.textColor, YES, NO, NO, isMDX, maxImgWidth, styles, pictures);
                 [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: hf }]];
                 NSParagraphStyle *ps = makeParaStyle(before, 8.0, 1.18, 0, 0, NSTextAlignmentLeft);
                 [block addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, block.length)];
                 [out appendAttributedString:block];
-                firstBlock = NO;
-                blocksEmitted++;
-                i++;
+                self.firstBlock = NO;
+                self.blocksEmitted++;
+                self.lineIndex = i + 1;
                 continue;
             }
         }
 
         // 3. Horizontal Rule
         if (isHorizontalRule(trimmed)) {
-            NSParagraphStyle *ps = makeParaStyle(firstBlock ? 6.0 : 14.0, 14.0, 1.0, 0, 0, NSTextAlignmentLeft);
-            NSAttributedString *rule = [[NSAttributedString alloc] initWithString:@" \n" attributes:@{
+            NSParagraphStyle *ps = makeParaStyle(self.firstBlock ? 6.0 : 14.0, 14.0, 1.0, 0, 0, NSTextAlignmentLeft);
+            [out appendAttributedString:[[NSAttributedString alloc] initWithString:@" \n" attributes:@{
                 NSFontAttributeName: [NSFont systemFontOfSize:6.0],
                 NSParagraphStyleAttributeName: ps,
                 SMRuleBlockAttributeName: @YES,
-            }];
-            [out appendAttributedString:rule];
-            firstBlock = NO;
-            blocksEmitted++;
-            i++;
+            }]];
+            self.firstBlock = NO;
+            self.blocksEmitted++;
+            self.lineIndex = i + 1;
             continue;
         }
 
-        // 4. GFM Pipe Table (header line + delimiter line)
+        // 4. GFM Pipe Table (header + delimiter; preserves all columns, including 13+).
         if (i + 1 < count && [trimmed rangeOfString:@"|"].location != NSNotFound) {
             NSArray<NSNumber *> *aligns = parseTableDelimiter(lines[i + 1]);
             if (aligns != nil) {
                 NSArray<NSString *> *headers = splitTableRow(line);
                 NSUInteger cols = MAX(aligns.count, headers.count);
-                if (cols > 12) cols = 12;
                 i += 2;
 
                 NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray new];
                 [rows addObject:headers];
-                while (i < count && rows.count < 160) {
+                while (i < count && rows.count < 200) {
                     NSString *rt = trimWS(lines[i]);
                     if (rt.length == 0 || [rt rangeOfString:@"|"].location == NSNotFound) break;
-                    [rows addObject:splitTableRow(lines[i])];
+                    NSArray<NSString *> *cells = splitTableRow(lines[i]);
+                    if (cells.count > cols) cols = cells.count;
+                    [rows addObject:cells];
                     i++;
                 }
+                self.lineIndex = i;
 
-                NSTextTable *table = [NSTextTable new];
-                table.numberOfColumns = cols;
-                table.collapsesBorders = YES;
-                table.layoutAlgorithm = NSTextTableAutomaticLayoutAlgorithm;
-                [table setContentWidth:100.0 type:NSTextBlockPercentageValueType];
+                if (cols <= 64) {
+                    NSTextTable *table = [NSTextTable new];
+                    table.numberOfColumns = cols;
+                    table.collapsesBorders = YES;
+                    table.layoutAlgorithm = NSTextTableAutomaticLayoutAlgorithm;
+                    [table setContentWidth:100.0 type:NSTextBlockPercentageValueType];
 
-                for (NSUInteger r = 0; r < rows.count; r++) {
-                    BOOL isHead = (r == 0);
-                    NSArray<NSString *> *cells = rows[r];
-                    for (NSUInteger c = 0; c < cols; c++) {
-                        NSString *cellText = (c < cells.count) ? cells[c] : @"";
-                        NSTextAlignment align = (c < aligns.count) ? (NSTextAlignment)aligns[c].integerValue : NSTextAlignmentLeft;
+                    for (NSUInteger r = 0; r < rows.count; r++) {
+                        BOOL isHead = (r == 0);
+                        NSArray<NSString *> *cells = rows[r];
+                        for (NSUInteger c = 0; c < cols; c++) {
+                            NSString *cellText = (c < cells.count) ? cells[c] : @"";
+                            NSTextAlignment align = (c < aligns.count) ? (NSTextAlignment)aligns[c].integerValue : NSTextAlignmentLeft;
 
-                        NSTextTableBlock *tb = [[NSTextTableBlock alloc] initWithTable:table
-                                                                           startingRow:(NSInteger)r
-                                                                               rowSpan:1
-                                                                        startingColumn:(NSInteger)c
-                                                                            columnSpan:1];
-                        tb.backgroundColor = isHead ? styles.tableHeadColor : styles.pageColor;
-                        [tb setWidth:1.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder];
-                        [tb setBorderColor:styles.borderColor];
-                        [tb setWidth:9.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSRectEdgeMinX];
-                        [tb setWidth:9.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSRectEdgeMaxX];
-                        [tb setWidth:6.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSRectEdgeMinY];
-                        [tb setWidth:6.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSRectEdgeMaxY];
+                            NSTextTableBlock *tb = [[NSTextTableBlock alloc] initWithTable:table
+                                                                               startingRow:(NSInteger)r
+                                                                                   rowSpan:1
+                                                                            startingColumn:(NSInteger)c
+                                                                                columnSpan:1];
+                            tb.backgroundColor = isHead ? styles.tableHeadColor : styles.pageColor;
+                            [tb setWidth:1.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder];
+                            [tb setBorderColor:styles.borderColor];
+                            [tb setWidth:9.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSRectEdgeMinX];
+                            [tb setWidth:9.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSRectEdgeMaxX];
+                            [tb setWidth:6.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSRectEdgeMinY];
+                            [tb setWidth:6.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSRectEdgeMaxY];
 
-                        NSMutableParagraphStyle *cps = [NSMutableParagraphStyle new];
-                        cps.textBlocks = @[tb];
-                        cps.alignment = align;
-                        cps.lineHeightMultiple = 1.35;
+                            NSMutableParagraphStyle *cps = [NSMutableParagraphStyle new];
+                            cps.textBlocks = @[tb];
+                            cps.alignment = align;
+                            cps.lineHeightMultiple = 1.35;
 
-                        NSFont *cf = [styles tableFontBold:isHead];
-                        NSMutableAttributedString *cellAttr = [NSMutableAttributedString new];
-                        if (cellText.length > 0) {
-                            appendInline(cellAttr, cellText, cf, styles.textColor, isHead, NO, NO, isMDX, maxImgWidth / MAX(1.0, (CGFloat)cols), styles, pictures, 0);
+                            NSFont *cf = [styles tableFontBold:isHead];
+                            NSMutableAttributedString *cellAttr = [NSMutableAttributedString new];
+                            if (cellText.length > 0) {
+                                appendInline(cellAttr, cellText, cf, styles.textColor, isHead, NO, NO, isMDX, maxImgWidth / MAX(1.0, (CGFloat)cols), styles, pictures);
+                            }
+                            [cellAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: cf }]];
+                            [cellAttr addAttribute:NSParagraphStyleAttributeName value:cps range:NSMakeRange(0, cellAttr.length)];
+                            [out appendAttributedString:cellAttr];
                         }
-                        [cellAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: cf }]];
-                        [cellAttr addAttribute:NSParagraphStyleAttributeName value:cps range:NSMakeRange(0, cellAttr.length)];
-                        [out appendAttributedString:cellAttr];
+                    }
+                    [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{
+                        NSFontAttributeName: [NSFont systemFontOfSize:6.0],
+                    }]];
+                } else {
+                    // Ultra-wide table (>64 columns): keep every column readable without losing data.
+                    for (NSArray<NSString *> *cells in rows) {
+                        [self emitParagraphText:[cells componentsJoinedByString:@"  |  "] to:out maxImgWidth:maxImgWidth];
                     }
                 }
-                // Small spacer after table.
-                [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{
-                    NSFontAttributeName: [NSFont systemFontOfSize:6.0],
-                }]];
-                firstBlock = NO;
-                blocksEmitted++;
+                self.firstBlock = NO;
+                self.blocksEmitted++;
                 continue;
             }
         }
@@ -1088,6 +1611,7 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
                 [qLines addObject:rest];
                 i++;
             }
+            self.lineIndex = i;
 
             CGFloat indent = 16.0 * (CGFloat)qDepth;
             NSMutableAttributedString *block = [NSMutableAttributedString new];
@@ -1099,62 +1623,33 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
             }
             NSString *joined = [qLines componentsJoinedByString:@" "];
             appendInline(block, joined, styles.bodyFont, alertTitle ? styles.textColor : styles.mutedColor,
-                         NO, NO, NO, isMDX, maxImgWidth - indent, styles, pictures, 0);
+                         NO, NO, NO, isMDX, maxImgWidth - indent, styles, pictures);
             [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: styles.bodyFont }]];
-            NSParagraphStyle *ps = makeParaStyle(firstBlock ? 2.0 : 8.0, 12.0, 1.55, indent, indent, NSTextAlignmentLeft);
+            NSParagraphStyle *ps = makeParaStyle(self.firstBlock ? 2.0 : 8.0, 12.0, 1.55, indent, indent, NSTextAlignmentLeft);
             NSRange full = NSMakeRange(0, block.length);
             [block addAttribute:NSParagraphStyleAttributeName value:ps range:full];
             [block addAttribute:SMQuoteDepthAttributeName value:@(qDepth) range:full];
             if (alertKind > 0) [block addAttribute:SMQuoteAlertAttributeName value:@(alertKind) range:full];
             [out appendAttributedString:block];
-            firstBlock = NO;
-            blocksEmitted++;
+            self.firstBlock = NO;
+            self.blocksEmitted++;
             continue;
         }
 
-        // 6. Lists & Task Lists (-, *, +, or 1.)
+        // 6. Lists & Task Lists (-, *, +, or 1.), handling both spaces and tabs.
         {
-            NSUInteger spaces = 0;
-            while (spaces < line.length) {
-                unichar sc = [line characterAtIndex:spaces];
-                if (sc == ' ') spaces++;
-                else if (sc == '\t') spaces += 2;
-                else break;
-            }
-            NSString *afterIndent = [line substringFromIndex:MIN(spaces, line.length)];
-            BOOL isUnordered = NO;
+            NSUInteger visualSpaces = 0;
             BOOL isOrdered = NO;
             NSString *marker = nil;
             NSString *itemBody = nil;
-
-            if (afterIndent.length >= 2) {
-                unichar m = [afterIndent characterAtIndex:0];
-                unichar sp = [afterIndent characterAtIndex:1];
-                if ((m == '-' || m == '*' || m == '+') && (sp == ' ' || sp == '\t')) {
-                    isUnordered = YES;
-                    marker = @"•";
-                    itemBody = trimWS([afterIndent substringFromIndex:2]);
-                } else if (isdigit((int)m)) {
-                    NSUInteger d = 0;
-                    while (d < afterIndent.length && d < 9 && isdigit((int)[afterIndent characterAtIndex:d])) d++;
-                    if (d > 0 && d + 1 < afterIndent.length &&
-                        ([afterIndent characterAtIndex:d] == '.' || [afterIndent characterAtIndex:d] == ')') &&
-                        ([afterIndent characterAtIndex:d + 1] == ' ' || [afterIndent characterAtIndex:d + 1] == '\t')) {
-                        isOrdered = YES;
-                        marker = [afterIndent substringToIndex:d + 1];
-                        itemBody = trimWS([afterIndent substringFromIndex:d + 2]);
-                    }
-                }
-            }
-
-            if (isUnordered || isOrdered) {
-                NSUInteger nest = MIN(spaces / 2, 5);
+            if (lineStartsList(line, &visualSpaces, &isOrdered, &marker, &itemBody)) {
+                NSUInteger nest = MIN(visualSpaces / 2, 5);
                 CGFloat left = 8.0 + (CGFloat)nest * 20.0;
                 CGFloat bodyIndent = left + (isOrdered ? 26.0 : 20.0);
 
                 BOOL hasTask = NO;
                 BOOL taskDone = NO;
-                if (isUnordered && itemBody.length >= 3) {
+                if (!isOrdered && itemBody.length >= 3) {
                     if ([itemBody hasPrefix:@"[ ]"]) {
                         hasTask = YES; taskDone = NO;
                         itemBody = trimWS([itemBody substringFromIndex:3]);
@@ -1164,25 +1659,14 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
                     }
                 }
 
-                // Collect soft-wrapped continuation lines for this list item.
                 NSMutableString *fullItem = [itemBody mutableCopy];
                 i++;
                 while (i < count) {
                     NSString *nl = lines[i];
                     NSString *nt = trimWS(nl);
                     if (nt.length == 0) break;
-                    // Stop if next line starts a new block/list/heading/quote/fence.
-                    if ([nt hasPrefix:@"- "] || [nt hasPrefix:@"* "] || [nt hasPrefix:@"+ "] ||
-                        [nt hasPrefix:@"#"] || [nt hasPrefix:@">"] || [nt hasPrefix:@"```"] || [nt hasPrefix:@"~~~"]) break;
-                    BOOL nextOrdered = NO;
-                    if (isdigit((int)[nt characterAtIndex:0])) {
-                        NSUInteger d = 0;
-                        while (d < nt.length && d < 9 && isdigit((int)[nt characterAtIndex:d])) d++;
-                        if (d > 0 && d + 1 < nt.length && ([nt characterAtIndex:d] == '.' || [nt characterAtIndex:d] == ')') && [nt characterAtIndex:d + 1] == ' ') {
-                            nextOrdered = YES;
-                        }
-                    }
-                    if (nextOrdered) break;
+                    if ([nt hasPrefix:@"#"] || [nt hasPrefix:@">"] || [nt hasPrefix:@"```"] || [nt hasPrefix:@"~~~"]) break;
+                    if (lineStartsList(nl, NULL, NULL, NULL, NULL)) break;
                     if ([nl hasPrefix:@" "] || [nl hasPrefix:@"\t"]) {
                         [fullItem appendFormat:@" %@", nt];
                         i++;
@@ -1190,11 +1674,12 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
                         break;
                     }
                 }
+                self.lineIndex = i;
 
                 NSMutableAttributedString *block = [NSMutableAttributedString new];
                 if (hasTask) {
                     NSTextAttachment *cb = [NSTextAttachment new];
-                    cb.image = taskDone ? styles.checkboxOn : styles.checkboxOff;
+                    cb.image = [styles makeCheckboxImageChecked:taskDone];
                     cb.bounds = NSMakeRect(0, -2.5, 14.5, 14.5);
                     [block appendAttributedString:[NSAttributedString attributedStringWithAttachment:cb]];
                     [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"  " attributes:@{ NSFontAttributeName: styles.bodyFont }]];
@@ -1205,130 +1690,184 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
                     }]];
                 }
                 appendInline(block, fullItem, styles.bodyFont, taskDone ? styles.mutedColor : styles.textColor,
-                             NO, NO, taskDone, isMDX, maxImgWidth - bodyIndent, styles, pictures, 0);
+                             NO, NO, taskDone, isMDX, maxImgWidth - bodyIndent, styles, pictures);
                 [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: styles.bodyFont }]];
-                NSParagraphStyle *ps = makeParaStyle(firstBlock ? 0.0 : 2.0, 5.0, 1.55, bodyIndent, left, NSTextAlignmentLeft);
+                NSParagraphStyle *ps = makeParaStyle(self.firstBlock ? 0.0 : 2.0, 5.0, 1.55, bodyIndent, left, NSTextAlignmentLeft);
                 [block addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, block.length)];
                 [out appendAttributedString:block];
-                firstBlock = NO;
-                blocksEmitted++;
+                self.firstBlock = NO;
+                self.blocksEmitted++;
                 continue;
             }
         }
 
-        // 7. MDX Component or Raw HTML block
+        // 7. HTML comments, <script>/<style>, and MDX component blocks (whole-tag names; unclosed never swallows file).
         if ([trimmed hasPrefix:@"<"]) {
-            // <script> / <style> block: omit completely (never execute, never display code).
-            NSString *low = trimmed.lowercaseString;
-            if ([low hasPrefix:@"<script"] || [low hasPrefix:@"<style"]) {
-                NSString *closeTag = [low hasPrefix:@"<script"] ? @"</script>" : @"</style>";
-                while (i < count) {
-                    if ([lines[i] rangeOfString:closeTag options:NSCaseInsensitiveSearch].location != NSNotFound) {
-                        i++;
-                        break;
-                    }
-                    i++;
+            // 7a. Block HTML comment <!-- ... -->
+            if ([trimmed hasPrefix:@"<!--"]) {
+                NSRange sameEnd = [trimmed rangeOfString:@"-->" options:0 range:NSMakeRange(4, trimmed.length - 4)];
+                if (sameEnd.location != NSNotFound) {
+                    NSString *rest = trimWS([trimmed substringFromIndex:NSMaxRange(sameEnd)]);
+                    self.lineIndex = i + 1;
+                    if (rest.length > 0) [self emitParagraphText:rest to:out maxImgWidth:maxImgWidth];
+                    continue;
                 }
+                // Search following lines for `-->`.
+                NSUInteger closeIdx = NSNotFound;
+                NSRange closeRange = NSMakeRange(NSNotFound, 0);
+                for (NSUInteger j = i + 1; j < count; j++) {
+                    NSRange r = [lines[j] rangeOfString:@"-->"];
+                    if (r.location != NSNotFound) { closeIdx = j; closeRange = r; break; }
+                }
+                if (closeIdx != NSNotFound) {
+                    NSString *rest = trimWS([lines[closeIdx] substringFromIndex:NSMaxRange(closeRange)]);
+                    self.lineIndex = closeIdx + 1;
+                    if (rest.length > 0) [self emitParagraphText:rest to:out maxImgWidth:maxImgWidth];
+                    continue;
+                }
+                // Unclosed comment: show source line as-is so nothing vanishes.
+                self.lineIndex = i + 1;
+                [self emitParagraphText:trimmed to:out maxImgWidth:maxImgWidth];
                 continue;
             }
 
-            // MDX JSX component block starting with uppercase or known media tag.
-            if (isMDX && trimmed.length >= 2 && (isupper((int)[trimmed characterAtIndex:1]) ||
-                [low hasPrefix:@"<iframe"] || [low hasPrefix:@"<video"] || [low hasPrefix:@"<audio"])) {
-                NSUInteger k = 1;
-                while (k < trimmed.length && (isalnum((int)[trimmed characterAtIndex:k]) || [trimmed characterAtIndex:k] == '.' || [trimmed characterAtIndex:k] == '_')) k++;
-                NSString *compName = [trimmed substringWithRange:NSMakeRange(1, k - 1)];
+            SMTagInfo leadTag;
+            NSString *tagName = nil;
+            if (scanLineLeadingTag(trimmed, &leadTag, &tagName)) {
+                NSString *lowName = tagName.lowercaseString;
 
-                // Single-line self-closing `<Weather city="Oslo" />`
-                if ([trimmed hasSuffix:@"/>"]) {
-                    NSString *label = mdxComponentLabel(compName);
-                    NSString *titleAttr = extractAttrValue(trimmed, @"title");
-                    if (titleAttr.length > 0) label = [NSString stringWithFormat:@"%@: %@", label, titleAttr];
-                    NSParagraphStyle *ps = makeParaStyle(firstBlock ? 2.0 : 8.0, 10.0, 1.35, 12.0, 12.0, NSTextAlignmentLeft);
-                    NSMutableAttributedString *pill = [[NSMutableAttributedString alloc] initWithString:[label stringByAppendingString:@"\n"] attributes:@{
-                        NSFontAttributeName: styles.labelFont,
-                        NSForegroundColorAttributeName: styles.mutedColor,
-                        NSParagraphStyleAttributeName: ps,
-                        SMCodeBlockAttributeName: @YES,
-                    }];
-                    [out appendAttributedString:pill];
-                    firstBlock = NO;
-                    blocksEmitted++;
-                    i++;
-                    continue;
-                }
-
-                // Container component: `<Callout type="tip">Bring water.</Callout>`
-                NSString *closeTag = [NSString stringWithFormat:@"</%@>", compName];
-                NSRange closeSame = [trimmed rangeOfString:closeTag];
-                NSRange gt = [trimmed rangeOfString:@">"];
-                if (gt.location != NSNotFound) {
-                    NSString *openHead = [trimmed substringToIndex:gt.location];
-                    NSString *typeAttr = extractAttrValue(openHead, @"type");
-                    NSString *titleAttr = extractAttrValue(openHead, @"title");
-                    NSString *innerText = nil;
-                    if (closeSame.location != NSNotFound && closeSame.location > NSMaxRange(gt)) {
-                        innerText = [trimmed substringWithRange:NSMakeRange(NSMaxRange(gt), closeSame.location - NSMaxRange(gt))];
-                        i++;
-                    } else {
-                        NSMutableArray<NSString *> *parts = [NSMutableArray new];
-                        NSString *afterGt = trimWS([trimmed substringFromIndex:NSMaxRange(gt)]);
-                        if (afterGt.length > 0) [parts addObject:afterGt];
-                        i++;
-                        while (i < count) {
-                            NSRange cRange = [lines[i] rangeOfString:closeTag];
-                            if (cRange.location != NSNotFound) {
-                                NSString *beforeClose = trimWS([lines[i] substringToIndex:cRange.location]);
-                                if (beforeClose.length > 0) [parts addObject:beforeClose];
-                                i++;
-                                break;
+                // 7b. Exact <script> or <style> (never matches <scripture>!).
+                if (!leadTag.isClose && ([lowName isEqualToString:@"script"] || [lowName isEqualToString:@"style"])) {
+                    if (leadTag.isSelfClose) {
+                        NSString *rest = trimWS([trimmed substringFromIndex:leadTag.end + 1]);
+                        self.lineIndex = i + 1;
+                        if (rest.length > 0) [self emitParagraphText:rest to:out maxImgWidth:maxImgWidth];
+                        continue;
+                    }
+                    // Check same line after opening tag for closing tag.
+                    NSRange closeR = NSMakeRange(NSNotFound, 0);
+                    NSUInteger afterOpen = leadTag.end + 1;
+                    NSUInteger closeLine = NSNotFound;
+                    {
+                        NSString *tail = [trimmed substringFromIndex:afterOpen];
+                        NSRange r = [tail rangeOfString:[@"</" stringByAppendingString:lowName] options:NSCaseInsensitiveSearch];
+                        if (r.location != NSNotFound) {
+                            NSUInteger q = NSMaxRange(r);
+                            while (q < tail.length && ([tail characterAtIndex:q] == ' ' || [tail characterAtIndex:q] == '\t')) q++;
+                            if (q < tail.length && [tail characterAtIndex:q] == '>') {
+                                closeLine = i;
+                                closeR = NSMakeRange(afterOpen + r.location, (q + 1) - r.location);
                             }
-                            [parts addObject:lines[i]];
-                            i++;
                         }
-                        innerText = [parts componentsJoinedByString:@"\n"];
                     }
-
-                    NSMutableAttributedString *block = [NSMutableAttributedString new];
-                    NSString *header = titleAttr ?: (typeAttr ? typeAttr.capitalizedString : (isMDXCalloutName(compName) ? compName : mdxComponentLabel(compName)));
-                    [block appendAttributedString:[[NSAttributedString alloc] initWithString:[header stringByAppendingString:@"\n"] attributes:@{
-                        NSFontAttributeName: styles.labelBoldFont,
-                        NSForegroundColorAttributeName: styles.accentColor,
-                    }]];
-                    if (innerText.length > 0) {
-                        appendInline(block, trimWS(innerText), styles.bodyFont, styles.textColor,
-                                     NO, NO, NO, isMDX, maxImgWidth - 16.0, styles, pictures, 0);
+                    if (closeLine == NSNotFound) {
+                        closeLine = findClosingTagLine(lines, i + 1, lowName, YES, &closeR);
                     }
-                    [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: styles.bodyFont }]];
-                    NSParagraphStyle *ps = makeParaStyle(firstBlock ? 2.0 : 8.0, 12.0, 1.55, 16.0, 16.0, NSTextAlignmentLeft);
-                    NSRange full = NSMakeRange(0, block.length);
-                    [block addAttribute:NSParagraphStyleAttributeName value:ps range:full];
-                    [block addAttribute:SMQuoteDepthAttributeName value:@1 range:full];
-                    [block addAttribute:SMQuoteAlertAttributeName value:@1 range:full];
-                    [out appendAttributedString:block];
-                    firstBlock = NO;
-                    blocksEmitted++;
-                    continue;
-                }
-            }
-
-            // General raw HTML block (including 6,000 nested <div>s).
-            if ([trimmed hasPrefix:@"<!"] || [trimmed hasPrefix:@"</"] ||
-                (trimmed.length >= 2 && isalpha((int)[trimmed characterAtIndex:1]) &&
-                 ![low hasPrefix:@"<http://"] && ![low hasPrefix:@"<https://"] && ![low hasPrefix:@"<mailto:"])) {
-                NSString *visible = trimWS(stripHTMLIteratively(trimmed));
-                i++;
-                if (visible.length > 0) {
-                    NSParagraphStyle *ps = makeParaStyle(firstBlock ? 0.0 : 4.0, 11.0, 1.62, 0, 0, NSTextAlignmentLeft);
-                    [out appendAttributedString:[[NSAttributedString alloc] initWithString:[visible stringByAppendingString:@"\n"] attributes:@{
+                    if (closeLine != NSNotFound) {
+                        NSString *srcLine = (closeLine == i) ? trimmed : lines[closeLine];
+                        NSString *rest = trimWS([srcLine substringFromIndex:NSMaxRange(closeR)]);
+                        self.lineIndex = closeLine + 1;
+                        if (rest.length > 0) [self emitParagraphText:rest to:out maxImgWidth:maxImgWidth];
+                        continue;
+                    }
+                    // Unclosed <script>/<style>: show the source line literally; never swallow the rest of the file!
+                    self.lineIndex = i + 1;
+                    NSMutableAttributedString *lit = [[NSMutableAttributedString alloc] initWithString:[trimmed stringByAppendingString:@"\n"] attributes:@{
                         NSFontAttributeName: styles.bodyFont,
                         NSForegroundColorAttributeName: styles.textColor,
-                        NSParagraphStyleAttributeName: ps,
-                    }]];
-                    firstBlock = NO;
-                    blocksEmitted++;
+                        NSParagraphStyleAttributeName: makeParaStyle(0.0, 11.0, 1.62, 0, 0, NSTextAlignmentLeft),
+                    }];
+                    [out appendAttributedString:lit];
+                    self.firstBlock = NO;
+                    self.blocksEmitted++;
+                    continue;
                 }
-                continue;
+
+                // 7c. MDX Component block (uppercase name or known media tags).
+                if (isMDX && !leadTag.isClose &&
+                    (isupper((int)[tagName characterAtIndex:0]) ||
+                     [lowName isEqualToString:@"iframe"] || [lowName isEqualToString:@"video"] || [lowName isEqualToString:@"audio"])) {
+                    if (leadTag.isSelfClose) {
+                        NSString *label = mdxComponentLabel(tagName);
+                        NSString *titleAttr = extractAttrValue([trimmed substringToIndex:leadTag.end + 1], @"title");
+                        if (titleAttr.length > 0) label = [NSString stringWithFormat:@"%@: %@", label, titleAttr];
+                        NSParagraphStyle *ps = makeParaStyle(self.firstBlock ? 2.0 : 8.0, 10.0, 1.35, 12.0, 12.0, NSTextAlignmentLeft);
+                        [out appendAttributedString:[[NSAttributedString alloc] initWithString:[label stringByAppendingString:@"\n"] attributes:@{
+                            NSFontAttributeName: styles.labelFont,
+                            NSForegroundColorAttributeName: styles.mutedColor,
+                            NSParagraphStyleAttributeName: ps,
+                            SMCodeBlockAttributeName: @YES,
+                        }]];
+                        self.firstBlock = NO;
+                        self.blocksEmitted++;
+                        NSString *rest = trimWS([trimmed substringFromIndex:leadTag.end + 1]);
+                        self.lineIndex = i + 1;
+                        if (rest.length > 0) [self emitParagraphText:rest to:out maxImgWidth:maxImgWidth];
+                        continue;
+                    }
+
+                    // Container component: check same line (including empty `<Callout></Callout>`) then following lines.
+                    NSUInteger afterOpen = leadTag.end + 1;
+                    NSRange sameClose = findClosingTagExactInString(trimmed, afterOpen, tagName);
+                    NSUInteger closeLine = NSNotFound;
+                    NSRange closeR = NSMakeRange(NSNotFound, 0);
+                    if (sameClose.location != NSNotFound) {
+                        closeLine = i;
+                        closeR = sameClose;
+                    } else {
+                        closeLine = findClosingTagLine(lines, i + 1, tagName, NO, &closeR);
+                    }
+
+                    if (closeLine != NSNotFound) {
+                        NSString *openHead = [trimmed substringToIndex:leadTag.end + 1];
+                        NSString *typeAttr = extractAttrValue(openHead, @"type");
+                        NSString *titleAttr = extractAttrValue(openHead, @"title");
+                        NSString *innerText = @"";
+                        NSString *afterClose = @"";
+
+                        if (closeLine == i) {
+                            innerText = [trimmed substringWithRange:NSMakeRange(afterOpen, closeR.location - afterOpen)];
+                            afterClose = trimWS([trimmed substringFromIndex:NSMaxRange(closeR)]);
+                        } else {
+                            NSMutableArray<NSString *> *parts = [NSMutableArray new];
+                            NSString *firstTail = trimWS([trimmed substringFromIndex:afterOpen]);
+                            if (firstTail.length > 0) [parts addObject:firstTail];
+                            for (NSUInteger k = i + 1; k < closeLine; k++) [parts addObject:lines[k]];
+                            NSString *lastHead = trimWS([lines[closeLine] substringToIndex:closeR.location]);
+                            if (lastHead.length > 0) [parts addObject:lastHead];
+                            innerText = [parts componentsJoinedByString:@"\n"];
+                            afterClose = trimWS([lines[closeLine] substringFromIndex:NSMaxRange(closeR)]);
+                        }
+                        self.lineIndex = closeLine + 1;
+
+                        NSMutableAttributedString *block = [NSMutableAttributedString new];
+                        NSString *header = titleAttr ?: (typeAttr ? typeAttr.capitalizedString : (isMDXCalloutName(tagName) ? tagName : mdxComponentLabel(tagName)));
+                        [block appendAttributedString:[[NSAttributedString alloc] initWithString:[header stringByAppendingString:@"\n"] attributes:@{
+                            NSFontAttributeName: styles.labelBoldFont,
+                            NSForegroundColorAttributeName: styles.accentColor,
+                        }]];
+                        NSString *cleanInner = trimWS(innerText);
+                        if (cleanInner.length > 0) {
+                            appendInline(block, cleanInner, styles.bodyFont, styles.textColor,
+                                         NO, NO, NO, isMDX, maxImgWidth - 16.0, styles, pictures);
+                            [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: styles.bodyFont }]];
+                        }
+                        NSParagraphStyle *ps = makeParaStyle(self.firstBlock ? 2.0 : 8.0, 12.0, 1.55, 16.0, 16.0, NSTextAlignmentLeft);
+                        NSRange full = NSMakeRange(0, block.length);
+                        [block addAttribute:NSParagraphStyleAttributeName value:ps range:full];
+                        [block addAttribute:SMQuoteDepthAttributeName value:@1 range:full];
+                        [block addAttribute:SMQuoteAlertAttributeName value:@1 range:full];
+                        [out appendAttributedString:block];
+                        self.firstBlock = NO;
+                        self.blocksEmitted++;
+                        if (afterClose.length > 0) [self emitParagraphText:afterClose to:out maxImgWidth:maxImgWidth];
+                        continue;
+                    }
+                    // Unclosed container component: never swallow following sections; emit this line and move on.
+                    self.lineIndex = i + 1;
+                    [self emitParagraphText:trimmed to:out maxImgWidth:maxImgWidth];
+                    continue;
+                }
             }
         }
 
@@ -1337,16 +1876,16 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
             int setextLevel = 0;
             if (isSetextUnderline(trimWS(lines[i + 1]), &setextLevel)) {
                 NSFont *hf = [styles headingFontForLevel:(NSUInteger)setextLevel];
-                CGFloat before = firstBlock ? 0.0 : MAX(14.0, hf.pointSize * 1.15);
+                CGFloat before = self.firstBlock ? 0.0 : MAX(14.0, hf.pointSize * 1.15);
                 NSMutableAttributedString *block = [NSMutableAttributedString new];
-                appendInline(block, trimmed, hf, styles.textColor, YES, NO, NO, isMDX, maxImgWidth, styles, pictures, 0);
+                appendInline(block, trimmed, hf, styles.textColor, YES, NO, NO, isMDX, maxImgWidth, styles, pictures);
                 [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: hf }]];
                 NSParagraphStyle *ps = makeParaStyle(before, 8.0, 1.18, 0, 0, NSTextAlignmentLeft);
                 [block addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, block.length)];
                 [out appendAttributedString:block];
-                firstBlock = NO;
-                blocksEmitted++;
-                i += 2;
+                self.firstBlock = NO;
+                self.blocksEmitted++;
+                self.lineIndex = i + 2;
                 continue;
             }
         }
@@ -1355,34 +1894,37 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
         NSMutableArray<NSString *> *paraLines = [NSMutableArray arrayWithObject:trimmed];
         i++;
         while (i < count) {
-            NSString *nt = trimWS(lines[i]);
+            NSString *nl = lines[i];
+            NSString *nt = trimWS(nl);
             if (nt.length == 0) break;
             if ([nt hasPrefix:@"#"] || [nt hasPrefix:@">"] || [nt hasPrefix:@"```"] || [nt hasPrefix:@"~~~"] ||
-                [nt hasPrefix:@"- "] || [nt hasPrefix:@"* "] || [nt hasPrefix:@"+ "] || isHorizontalRule(nt)) break;
+                isHorizontalRule(nt) || lineStartsList(nl, NULL, NULL, NULL, NULL)) break;
             if (i + 1 < count && [nt rangeOfString:@"|"].location != NSNotFound && parseTableDelimiter(lines[i + 1]) != nil) break;
             if (i + 1 < count) {
                 int sl = 0;
                 if (isSetextUnderline(trimWS(lines[i + 1]), &sl)) break;
             }
-            if ([nt hasPrefix:@"<"] && nt.length >= 2 && (isupper((int)[nt characterAtIndex:1]) || [nt.lowercaseString hasPrefix:@"<script"])) break;
+            if ([nt hasPrefix:@"<!--"]) break;
+            SMTagInfo ntTag;
+            NSString *ntName = nil;
+            if ([nt hasPrefix:@"<"] && scanLineLeadingTag(nt, &ntTag, &ntName)) {
+                NSString *lowN = ntName.lowercaseString;
+                if (!ntTag.isClose && ([lowN isEqualToString:@"script"] || [lowN isEqualToString:@"style"] ||
+                    (isMDX && isupper((int)[ntName characterAtIndex:0])))) {
+                    break;
+                }
+            }
             [paraLines addObject:nt];
             i++;
         }
+        self.lineIndex = i;
 
         NSString *para = [paraLines componentsJoinedByString:@" "];
-        NSMutableAttributedString *block = [NSMutableAttributedString new];
-        appendInline(block, para, styles.bodyFont, styles.textColor, NO, NO, NO, isMDX, maxImgWidth, styles, pictures, 0);
-        if (block.length > 0) {
-            [block appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{ NSFontAttributeName: styles.bodyFont }]];
-            NSParagraphStyle *ps = makeParaStyle(0.0, 11.0, 1.62, 0, 0, NSTextAlignmentLeft);
-            [block addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, block.length)];
-            [out appendAttributedString:block];
-            firstBlock = NO;
-            blocksEmitted++;
-        }
+        [self emitParagraphText:para to:out maxImgWidth:maxImgWidth];
     }
 
-    if (appendTruncatedNotice) {
+    if (self.lineIndex >= count && self.truncated && !self.emittedFooter) {
+        self.emittedFooter = YES;
         NSParagraphStyle *ps = makeParaStyle(12.0, 8.0, 1.4, 0, 0, NSTextAlignmentLeft);
         [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"… (truncated; open in SimpleMD for the full note)\n" attributes:@{
             NSFontAttributeName: styles.labelFont,
@@ -1393,6 +1935,8 @@ NSAttributedString *SMRenderMarkdownChunk(NSString *markdown,
 
     return out;
 }
+
+@end
 
 NSAttributedString *SMBuildLiteralFallback(SMPreviewSource *source,
                                            SMPreviewStyleCache *styles) {

@@ -10,7 +10,6 @@ static const NSUInteger SMTotalImagePixelBudget = 16777216;
 @interface SMPreviewPictures ()
 @property (nonatomic, strong, nullable) NSURL *folder;
 @property (nonatomic) BOOL dark;
-@property (nonatomic) double deadlineMs;
 @property (nonatomic, readwrite) NSUInteger remainingBytes;
 @property (nonatomic, readwrite) NSUInteger remainingPixels;
 @end
@@ -144,51 +143,86 @@ static BOOL isAllowedImageType(CFStringRef uti) {
         caption = [[caption substringToIndex:61] stringByAppendingString:@"…"];
     }
 
-    NSImage *img = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
-        NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(dstRect, 1.0, 1.0)
-                                                            xRadius:7.0
-                                                            yRadius:7.0];
-        [SMColorFromRGB(palette.codeBack) setFill];
-        [box fill];
-        [SMColorFromRGB(palette.border) setStroke];
-        box.lineWidth = 1.0;
-        [box stroke];
+    // Eagerly render into an immutable CGImage at 2x so the NSImage is 100% thread-safe.
+    size_t pw = (size_t)ceil(w * 2.0);
+    size_t ph = (size_t)ceil(h * 2.0);
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, pw, ph, 8, pw * 4, cs,
+                                             (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    if (!ctx) {
+        CGColorSpaceRelease(cs);
+        return [[NSImage alloc] initWithSize:size];
+    }
+    CGContextScaleCTM(ctx, 2.0, 2.0);
 
-        // Quiet picture glyph on the left of the label.
-        NSFont *font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightRegular];
-        NSDictionary *attrs = @{
-            NSFontAttributeName: font,
-            NSForegroundColorAttributeName: SMColorFromRGB(palette.muted),
-        };
-        NSSize textSize = [caption sizeWithAttributes:attrs];
-        CGFloat iconW = 16.0, iconH = 12.0, gap = 8.0;
-        CGFloat totalW = iconW + gap + textSize.width;
-        CGFloat startX = MAX(14.0, floor((dstRect.size.width - totalW) * 0.5));
-        CGFloat midY = floor(dstRect.size.height * 0.5);
+    CGRect boxRect = CGRectInset(CGRectMake(0, 0, w, h), 1.0, 1.0);
+    CGPathRef box = CGPathCreateWithRoundedRect(boxRect, 7.0, 7.0, NULL);
+    CGColorRef fillC = SMCGColorCreateRGB(palette.codeBack);
+    CGColorRef borderC = SMCGColorCreateRGB(palette.border);
+    CGColorRef mutedC = SMCGColorCreateRGB(palette.muted);
 
-        NSRect iconRect = NSMakeRect(startX, midY - iconH * 0.5, iconW, iconH);
-        NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:iconRect xRadius:2.0 yRadius:2.0];
-        [SMColorFromRGB(palette.muted) setStroke];
-        frame.lineWidth = 1.1;
-        [frame stroke];
-        NSBezierPath *hills = [NSBezierPath bezierPath];
-        [hills moveToPoint:NSMakePoint(NSMinX(iconRect) + 2.5, NSMinY(iconRect) + 2.0)];
-        [hills lineToPoint:NSMakePoint(NSMinX(iconRect) + 6.5, NSMinY(iconRect) + 7.5)];
-        [hills lineToPoint:NSMakePoint(NSMinX(iconRect) + 10.0, NSMinY(iconRect) + 4.0)];
-        [hills lineToPoint:NSMakePoint(NSMinX(iconRect) + 12.0, NSMinY(iconRect) + 6.5)];
-        [hills lineToPoint:NSMakePoint(NSMaxX(iconRect) - 2.0, NSMinY(iconRect) + 2.0)];
-        hills.lineWidth = 1.0;
-        [hills stroke];
+    CGContextAddPath(ctx, box);
+    CGContextSetFillColorWithColor(ctx, fillC);
+    CGContextFillPath(ctx);
+    CGContextAddPath(ctx, box);
+    CGContextSetStrokeColorWithColor(ctx, borderC);
+    CGContextSetLineWidth(ctx, 1.0);
+    CGContextStrokePath(ctx);
+    CGPathRelease(box);
 
-        NSRect textRect = NSMakeRect(startX + iconW + gap,
-                                     midY - textSize.height * 0.5,
-                                     dstRect.size.width - (startX + iconW + gap) - 12.0,
-                                     textSize.height + 2.0);
-        [caption drawWithRect:textRect
-                      options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine
-                   attributes:attrs];
-        return YES;
-    }];
+    // Measure label with CoreText (100% thread-safe off main thread).
+    CTFontRef ctFont = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 12.5, NULL);
+    NSDictionary *attrs = @{
+        (id)kCTFontAttributeName: (__bridge id)ctFont,
+        (id)kCTForegroundColorAttributeName: (__bridge id)mutedC,
+    };
+    NSAttributedString *attrStr = [[NSAttributedString alloc] initWithString:caption attributes:attrs];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attrStr);
+    CGFloat ascent = 0, descent = 0, leading = 0;
+    double textW = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
+    CGFloat maxTextW = w - 48.0;
+    if (textW > maxTextW) textW = maxTextW;
+
+    CGFloat iconW = 16.0, iconH = 12.0, gap = 8.0;
+    CGFloat totalW = iconW + gap + (CGFloat)textW;
+    CGFloat startX = MAX(14.0, floor((w - totalW) * 0.5));
+    CGFloat midY = floor(h * 0.5);
+
+    CGRect iconRect = CGRectMake(startX, midY - iconH * 0.5, iconW, iconH);
+    CGPathRef iconPath = CGPathCreateWithRoundedRect(iconRect, 2.0, 2.0, NULL);
+    CGContextAddPath(ctx, iconPath);
+    CGContextSetStrokeColorWithColor(ctx, mutedC);
+    CGContextSetLineWidth(ctx, 1.1);
+    CGContextStrokePath(ctx);
+    CGPathRelease(iconPath);
+
+    CGContextBeginPath(ctx);
+    CGContextMoveToPoint(ctx, CGRectGetMinX(iconRect) + 2.5, CGRectGetMinY(iconRect) + 2.0);
+    CGContextAddLineToPoint(ctx, CGRectGetMinX(iconRect) + 6.5, CGRectGetMinY(iconRect) + 7.5);
+    CGContextAddLineToPoint(ctx, CGRectGetMinX(iconRect) + 10.0, CGRectGetMinY(iconRect) + 4.0);
+    CGContextAddLineToPoint(ctx, CGRectGetMinX(iconRect) + 12.0, CGRectGetMinY(iconRect) + 6.5);
+    CGContextAddLineToPoint(ctx, CGRectGetMaxX(iconRect) - 2.0, CGRectGetMinY(iconRect) + 2.0);
+    CGContextSetLineWidth(ctx, 1.0);
+    CGContextStrokePath(ctx);
+
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx, CGRectMake(startX + iconW + gap, 4.0, w - (startX + iconW + gap) - 12.0, h - 8.0));
+    CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+    CGContextSetTextPosition(ctx, startX + iconW + gap, midY - (ascent - descent) * 0.5);
+    CTLineDraw(line, ctx);
+    CGContextRestoreGState(ctx);
+
+    CGImageRef cgImg = CGBitmapContextCreateImage(ctx);
+    CFRelease(line);
+    CFRelease(ctFont);
+    CGColorRelease(fillC);
+    CGColorRelease(borderC);
+    CGColorRelease(mutedC);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+
+    NSImage *img = [[NSImage alloc] initWithCGImage:cgImg size:size];
+    CGImageRelease(cgImg);
     return img;
 }
 

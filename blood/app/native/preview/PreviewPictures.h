@@ -7,6 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface SMPreviewPictures : NSObject
 @property (nonatomic, readonly) NSUInteger remainingBytes;
 @property (nonatomic, readonly) NSUInteger remainingPixels;
+@property (nonatomic) double deadlineMs;
 
 - (instancetype)initWithFolder:(nullable NSURL *)folder
                           dark:(BOOL)dark

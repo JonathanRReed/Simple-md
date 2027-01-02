@@ -43,7 +43,6 @@
                 : nil;
             CGFloat top = usedRect.origin.y;
             CGFloat bot = NSMaxY(usedRect);
-            // Exclude paragraphSpacingBefore on first line and paragraphSpacing on last line.
             if (ps && gr.location == gRange.location && ps.paragraphSpacingBefore > 0 && rect.size.height > ps.paragraphSpacingBefore) {
                 top = MAX(top, rect.origin.y + ps.paragraphSpacingBefore);
             }
@@ -182,7 +181,6 @@
 @implementation BloodPreview
 
 - (instancetype)initWithNibName:(NSNibName)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
-    // Zero nib lookup, zero eager font/theme/document work before loadView/request.
     if ((self = [super initWithNibName:nil bundle:nil])) {
         self.preferredContentSize = NSMakeSize(720.0, 820.0);
     }
@@ -195,8 +193,6 @@
     root.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     root.wantsLayer = YES;
 
-    // Explicitly build a TextKit 1 stack (NSTextStorage + NSLayoutManager + NSTextContainer)
-    // so custom block backgrounds and tables work with minimal overhead.
     NSTextStorage *storage = [NSTextStorage new];
     SMPreviewLayoutManager *lm = [SMPreviewLayoutManager new];
     lm.allowsNonContiguousLayout = YES;
@@ -214,7 +210,6 @@
     tv.horizontallyResizable = NO;
     tv.autoresizingMask = NSViewWidthSizable;
 
-    // Selectable text, non-editable, non-clickable links, zero background detectors/spellcheck.
     tv.editable = NO;
     tv.selectable = YES;
     tv.richText = YES;
@@ -289,7 +284,6 @@
 }
 
 - (void)updateInsetsForWidth:(CGFloat)width {
-    // Keep a comfortable Editorial reading measure (~660 pt) centered in wide panels.
     CGFloat maxMeasure = 660.0;
     CGFloat side = MAX(32.0, floor((width - maxMeasure) * 0.5));
     self.textView.textContainerInset = NSMakeSize(side, 28.0);
@@ -308,6 +302,7 @@
     SMPreviewSource *source = self.currentSource;
     NSURL *url = self.currentURL;
     BOOL dark = self.currentDark;
+    // Fully initialized, immutable style cache before handing anything to bgQueue.
     SMPreviewStyleCache *styles = [SMPreviewStyleCache sharedForDark:dark];
     CGFloat width = [self effectiveContentWidth];
 
@@ -323,26 +318,24 @@
 
     BOOL isMDX = [url.pathExtension.lowercaseString isEqualToString:@"mdx"];
     NSString *body = [source bodyForMDX:isMDX];
-    NSUInteger split = [SMPreviewSource splitPointInBody:body targetChars:SMPreviewInitialChunkLimit];
-    BOOL hasRest = (split < body.length);
-    NSString *firstPart = hasRest ? [body substringToIndex:split] : body;
-
     double phase1Deadline = SMPreviewNowMs() + 140.0;
     NSURL *folder = url.URLByDeletingLastPathComponent;
     SMPreviewPictures *pics = [[SMPreviewPictures alloc] initWithFolder:folder dark:dark deadlineMs:phase1Deadline];
+
+    // Single resumable parser: stops cleanly after a finished block for Phase 1,
+    // then resumes from the exact same line & state in Phase 2.
+    SMMarkdownParser *parser = [[SMMarkdownParser alloc] initWithBody:body
+                                                                isMDX:isMDX
+                                                            truncated:source.truncated
+                                                         contentWidth:width
+                                                               styles:styles
+                                                             pictures:pics];
     BOOL timedOut = NO;
-    NSAttributedString *firstAttr = SMRenderMarkdownChunk(firstPart,
-                                                          isMDX,
-                                                          NO,
-                                                          !hasRest && source.truncated,
-                                                          width,
-                                                          styles,
-                                                          pics,
-                                                          phase1Deadline,
-                                                          &timedOut);
+    NSAttributedString *firstAttr = [parser parseNextWithCharBudget:SMPreviewInitialCharBudget
+                                                         deadlineMs:phase1Deadline
+                                                           timedOut:&timedOut];
     if (timedOut) {
         firstAttr = SMBuildLiteralFallback(source, styles);
-        hasRest = NO;
     }
 
     [self.textStorage beginEditing];
@@ -351,26 +344,19 @@
     [self.textView scrollPoint:NSZeroPoint];
     self.hasRendered = YES;
 
-    if (!hasRest) return;
+    if (timedOut || parser.isFinished) return;
 
-    NSString *restPart = [body substringFromIndex:split];
     if (!self.bgQueue) {
         self.bgQueue = dispatch_queue_create("com.jonathanrreed.simplemd-blood.preview.tail", DISPATCH_QUEUE_SERIAL);
     }
     __weak typeof(self) weakSelf = self;
+    // Ownership of `parser` (and its `pics`) transfers strictly to `bgQueue`.
     dispatch_async(self.bgQueue, ^{
         double phase2Deadline = SMPreviewNowMs() + 300.0;
-        SMPreviewPictures *tailPics = [[SMPreviewPictures alloc] initWithFolder:folder dark:dark deadlineMs:phase2Deadline];
         BOOL tailTimedOut = NO;
-        NSAttributedString *tailAttr = SMRenderMarkdownChunk(restPart,
-                                                             isMDX,
-                                                             YES,
-                                                             source.truncated,
-                                                             width,
-                                                             styles,
-                                                             tailPics,
-                                                             phase2Deadline,
-                                                             &tailTimedOut);
+        NSAttributedString *tailAttr = [parser parseNextWithCharBudget:NSUIntegerMax
+                                                            deadlineMs:phase2Deadline
+                                                              timedOut:&tailTimedOut];
         if (tailTimedOut) {
             NSMutableAttributedString *m = [tailAttr mutableCopy];
             [m appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n… (truncated; open in SimpleMD for the full note)\n" attributes:@{
@@ -390,12 +376,20 @@
 }
 
 - (void)preparePreviewOfFileAtURL:(NSURL *)url completionHandler:(void (^)(NSError * _Nullable))handler {
-    // Ensure view hierarchy exists.
+    // Always invalidate any in-flight Phase 2 from an earlier file BEFORE attempting to read,
+    // so a late tail can never land after a failed read.
+    ++self.requestToken;
     (void)self.view;
 
     NSError *readErr = nil;
     SMPreviewSource *source = [SMPreviewSource readURL:url limit:SMPreviewByteLimit error:&readErr];
     if (!source) {
+        self.currentURL = nil;
+        self.currentSource = nil;
+        [self.textStorage beginEditing];
+        [self.textStorage setAttributedString:[NSAttributedString new]];
+        [self.textStorage endEditing];
+        self.hasRendered = NO;
         handler(readErr ?: [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil]);
         return;
     }
@@ -408,6 +402,18 @@
 }
 
 // MARK: - Headless Testing Helpers
+
+- (void)waitForBackgroundWorkForTesting {
+    if (self.bgQueue) {
+        dispatch_sync(self.bgQueue, ^{});
+    }
+    // Pump main queue callbacks scheduled by bgQueue.
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+}
+
+- (NSString *)currentRenderedStringForTesting {
+    return [self.textStorage.string copy] ?: @"";
+}
 
 + (nullable NSAttributedString *)renderAttributedStringForURL:(NSURL *)url
                                                          dark:(BOOL)dark
@@ -426,16 +432,16 @@
     SMPreviewPictures *pics = [[SMPreviewPictures alloc] initWithFolder:url.URLByDeletingLastPathComponent
                                                                    dark:dark
                                                              deadlineMs:deadline];
+    SMMarkdownParser *parser = [[SMMarkdownParser alloc] initWithBody:body
+                                                                isMDX:isMDX
+                                                            truncated:source.truncated
+                                                         contentWidth:maxWidth
+                                                               styles:styles
+                                                             pictures:pics];
     BOOL timedOut = NO;
-    NSAttributedString *attr = SMRenderMarkdownChunk(body,
-                                                     isMDX,
-                                                     NO,
-                                                     source.truncated,
-                                                     maxWidth,
-                                                     styles,
-                                                     pics,
-                                                     deadline,
-                                                     &timedOut);
+    NSAttributedString *attr = [parser parseNextWithCharBudget:NSUIntegerMax
+                                                    deadlineMs:deadline
+                                                      timedOut:&timedOut];
     if (timedOut) return SMBuildLiteralFallback(source, styles);
     return attr;
 }
@@ -457,7 +463,6 @@
     vc.currentSource = source;
     [vc applyAppearanceDark:dark];
 
-    // Synchronous full-bounded render for deterministic snapshots.
     NSAttributedString *attr = [self renderAttributedStringForURL:url
                                                              dark:dark
                                                        deadlineMs:400.0
