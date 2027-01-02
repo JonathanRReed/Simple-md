@@ -1,7 +1,9 @@
 name: Measure Finder preview speed
-# Runs only on GitHub-hosted Macs. Builds SimpleMD.app with BloodPreview and
-# BloodThumbnail, measures sizes before/after, checks 0.5.0 coexistence on Mac 1,
-# captures Light/Dark Finder previews beside Read view, and times previews and thumbnails.
+# Runs only on GitHub-hosted Macs. Step 1 proof for second preview design:
+# tests whether a sandboxed Quick Look preview extension can posix_spawn
+# Contents/MacOS/simplemd-blood from its own bundle, verifies sandbox inheritance,
+# measures cold/warm/early-child spawn latency (>= 25 starts on both Macs),
+# captures exact system logs on refusal, and measures pkg/markdown fallback size.
 on:
   push:
     branches: [blood, t3/preview]
@@ -17,19 +19,18 @@ concurrency:
 
 jobs:
   measure:
-    name: Preview proof (Mac ${{ matrix.mac }})
+    name: Preview spawn proof (Mac ${{ matrix.mac }})
     runs-on: macos-26
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {mac: '1', with_old: '--with-old'}
-          - {mac: '2', with_old: ''}
+          - {mac: '1'}
+          - {mac: '2'}
     env:
       PYTHONUTF8: '1'
       MAC_SLOT_HELD: ci
-      DOWNLOADS: ${{ github.workspace }}/downloads
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -47,23 +48,20 @@ jobs:
           echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  $archive" | shasum -a 256 -c -
           tar -xzf "$archive" -C "$dest"
           cd blood && ./bloodw pkg fetch && ./app/alone pkg fetch
-      - name: Get SimpleMD 0.5.0 from its public release
-        if: matrix.with_old != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download v0.5.0 -R "$GITHUB_REPOSITORY" -p 'SimpleMD-0.5.0-mac-arm64.dmg' -D downloads
-      - name: Run offline preview & benchmark checks
-        run: |
-          blood/app/proof/preview_unit
-          python3 -Bu blood/packaging/preview_bench/check_bench.py
-      - name: Run Finder preview & thumbnail proof
-        run: python3 -Bu blood/packaging/preview_bench/run_bench.py --out results --mac "${{ matrix.mac }}" --rounds 10 ${{ matrix.with_old }}
+      # The probe asks the app what its sandbox allows. It is built into this
+      # measurement only and never into the app itself.
+      - name: Add the probe to this build of the app
+        run: git apply --verbose blood/packaging/preview_bench/app-probe.patch
+      - name: Run offline proof checks
+        run: python3 -Bu blood/packaging/preview_bench/check_bench.py
+      - name: Run Step 1 Quick Look posix_spawn & fallback proof
+        run: python3 -Bu blood/packaging/preview_bench/run_bench.py --out results --mac "${{ matrix.mac }}" --purged-cold 12 --cold 10 --warm 20
       - name: Publish summary to job summary
         if: always() && hashFiles('results/summary.md') != ''
         run: cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: preview-proof-mac-${{ matrix.mac }}
+          name: preview-spawn-proof-mac-${{ matrix.mac }}
           path: results
           retention-days: 14

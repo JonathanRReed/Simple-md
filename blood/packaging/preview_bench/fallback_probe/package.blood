@@ -1,0 +1,12 @@
+Package {
+    name: "fallback-probe"
+    entry: "fallback_probe.main"
+    caps: [.Env, .Stdio]
+    deps: [
+        Dep { name: "markdown", source: .Path { path: "../markdown" } }
+        Dep { name: "text", source: .Path { path: "../text" } }
+    ]
+    ffi: Ffi {
+        symbols: ["sm_fallback_parse"]
+    }
+}
