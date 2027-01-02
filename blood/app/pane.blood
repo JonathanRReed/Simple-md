@@ -501,8 +501,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.W
             }
         }
     }
-    if chip=="" && !status_shown && p.ready && p.page.changed.is_some() && p.theme.changes.visible &&
-        !p.git_compare && !p.locked && !p.following && !p.paused_tail && !p.zen && p.source_view.is_none() {
+    if chip=="" && !status_shown && p.ready && p.shows_marks() && p.page.changed.is_some() && p.theme.changes.visible &&
+        !p.git_compare && !p.locked && !p.following && !p.paused_tail && !p.zen {
         p.draw_seen(all)
     }
     p.stage.opacity=if p.picker.docked { p.motion.side.opacity } else { p.motion.panel.opacity }

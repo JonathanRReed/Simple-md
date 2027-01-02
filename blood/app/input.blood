@@ -489,7 +489,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if ev.kind==3 || ev.kind==4 {
         if d.panes[k].undo_button(ev) { return }
         let seen=for b in d.panes[k].buttons {
-            if b.act is .MarkSeen && b.at.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) { break true }
+            if b.act is .MarkSeen && b.at.holds(ev.a.to_f32()/16.0-d.panes[k].left(),ev.b.to_f32()/16.0) { break true }
         } else { false }
         if seen && (d.panes[k].picker.kind==0 || d.panes[k].picker.docked) {
             let _=ui.WindowHost.set_cursor(host,1)
@@ -634,9 +634,8 @@ fn Pane.dismiss_removal(mut p: Pane) {
 }
 
 fn removal_label(r: page.Removal) -> str {
-    if r.grouped { "Changed paragraph: ${r.inline}" }
+    if r.grouped { "Changed: ${r.inline}" }
     else if r.block { "Previous text: ${r.inline}" }
-    else if !r.expected_text.is_empty() { "Replaced ${r.inline} with ${r.expected_text}" }
     else { "Deleted: ${r.inline}" }
 }
 

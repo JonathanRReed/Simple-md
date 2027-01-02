@@ -13,8 +13,12 @@ struct Review {
     length:u64=0
 }
 
+fn Pane.shows_marks(p:Pane) -> bool {
+    (p.editor.client==0 || p.editor.split) && p.source_view.is_none()
+}
+
 fn Pane.review_undo_available(p:Pane) -> bool {
-    p.review.revision==p.revision && !p.git_compare && !p.locked &&
+    p.shows_marks() && p.review.revision==p.revision && !p.git_compare && !p.locked &&
         ((p.review.phase==.Cleared && p.toast=="Marks cleared") ||
          (p.review.phase==.Restored && p.toast=="Restored removed text."))
 }

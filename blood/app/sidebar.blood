@@ -27,7 +27,7 @@ fn Picker.section_y(g:Picker,r:page.Rect) -> f32 {
 }
 
 fn Picker.section_button(g:Picker,r:page.Rect,files:bool) -> page.Rect {
-    let room=r.w-2.0*INSET-26.0
+    let room=r.w-INSET-38.0
     let w=std.num.min(room-32.0,84.0)
     box(r.x+INSET+if files { w } else { 0.0 },g.section_y(r),if files { room-w } else { w },ROW)
 }
@@ -43,13 +43,18 @@ fn Pane.sync_headings(mut p:Pane,papers:Vec<Paper>,now:u64) {
     let revision=if right { p.split.revision } else { p.revision }
     if id!=p.picker.navigation_id || revision!=p.picker.revision {
         if id==p.picker.navigation_id && p.editor.client!=0 {
-            if p.picker.navigation.reload_at==0 { p.picker.navigation.reload_at=now+180_000_000 }
+            if p.picker.navigation.reload_at==0 || p.picker.seen_revision!=revision {
+                p.picker.seen_revision=revision
+                p.picker.navigation.reload_at=now+180_000_000
+                return
+            }
             if p.picker.navigation.reload_at>now { return }
         }
         let i=paper_of(papers,id) ?? { return }
         p.picker.navigation.load(papers[i])
         p.picker.navigation_id=id
         p.picker.revision=revision
+        p.picker.seen_revision=revision
         p.dirty=true
     }
     if p.picker.show_files() { return }

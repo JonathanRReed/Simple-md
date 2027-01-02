@@ -38,7 +38,7 @@ fn Pane.draw_seen(mut p:Pane,all:page.Rect) needs { page.Shaper } {
     p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),7.0),true)
     p.stage.symbol("checkmark",x+9.0,y+7.0,14.0,color,r,ICON,true)
     let _=p.stage.say("Mark Seen",x+30.0,y+19.0,13.0,500,color,r,true)
-    p.buttons.push(Press {at:r,act:.MarkSeen})
+    p.buttons.push(Press {at:box(r.x-p.left(),r.y,r.w,r.h),act:.MarkSeen})
 }
 
 fn Pane.draw_review_undo(mut p:Pane, all:page.Rect) needs { page.Shaper } {
