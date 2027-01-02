@@ -24,7 +24,8 @@ fn Pane.refresh_section(mut p: Pane,prefs: Preferences) needs { Mac } {
 fn Picker.folder_rows(p: Picker, r: page.Rect) -> Vec<FolderRow> {
     let rows:Vec<FolderRow>=[]
     if p.kind!=TAB_LIST || p.section.path=="" || p.query!="" { return rows }
-    let y=r.y+SIDE_HEAD+p.rows.len().to_f32()*ROW+INSET
+    if !p.show_files() { return rows }
+    let y=if p.has_headings() { p.heading_top(r) } else { p.section_y(r) }
     if y+ROW>r.y+r.h-INSET { return rows }
     rows.push(FolderRow { title:name_of(p.section.path),path:"",at:box(r.x+INSET,y,r.w-2.0*INSET,ROW) })
     if p.section.closed { return rows }

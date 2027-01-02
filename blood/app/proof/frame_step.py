@@ -105,7 +105,7 @@ def frame(exe,tool,out,name,dark,mode,width=1100,filename="AGENTS.md"):
             colors=rgb.getcolors(100000)
             accent=max((n,c) for n,c in colors if c[0]-c[2]>60)[1]
             accents[dark]=accent
-        rim=tuple(round(x*.72) if dark else round(.91*x+.09*y) for x,y in zip(paper,ink))
+        rim=bytes.fromhex('100e0c' if dark else 'e8e0d5')
         path=out/(name+".png")
         subprocess.run([tool,page,path,bytes(rim).hex(),bytes(ink).hex(),bytes(accents[dark]).hex(),
                         str(int(dark)),str(mode),filename],env=env,timeout=8,check=True)
@@ -113,7 +113,7 @@ def frame(exe,tool,out,name,dark,mode,width=1100,filename="AGENTS.md"):
             assert result.size==(width*2,1520)
             inner=result.convert("RGB").crop((48,128,width*2-48,1472))
             assert not ImageChops.difference(inner,rgb.crop((32,32,rgb.width-32,1376))).getbbox()
-            assert result.getpixel((6,260))[:3]==rim
+            assert result.getpixel((6,260))[:3]==tuple(rim)
         print(name,"2x page matches")
 
 

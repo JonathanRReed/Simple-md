@@ -145,6 +145,8 @@ fn Pane.second_page(mut p: Pane, other: Paper, path: str, revision: u64, at: (u6
     let w = p.w-p.second_x()
     let read = page.read_document(other.syntax(),other.content(),p.theme.measures(w))
     let r = page.Page.open(move read,p.theme.clone(),folder_of(path),w,p.second_height(),p.scale)
+    // A second read-only document has no owner for inline review buttons.
+    r.theme.inline_marks=false
     r.facts.fill(imports)
     r.go(other.syntax(),other.content(),std.num.min(at.0,other.content().len()),at.1)
     for old in mut p.split.right { old.forget_all() }

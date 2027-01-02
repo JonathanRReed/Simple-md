@@ -28,6 +28,7 @@ pub struct Removal {
     pub text: str
     pub inline: str
     pub block: bool = false
+    pub grouped: bool = false
     pub can_restore: bool = true
     pub replace_from: u64 = 0
     pub replace_to: u64 = 0
@@ -858,10 +859,32 @@ priv fn reference_link_marks(old: [u8], old_tree: markdown.Tree, now: [u8], now_
     out
 }
 
+// Count tokens in the original and the new paragraph. Pure insertions can
+// replace the majority of a short paragraph without removing any words.
+priv fn dense_change(before:str,after:str,edits:[WordEdit]) -> bool {
+    let tabs=0u64
+    let old=0u64
+    let new=0u64
+    for e in edits {
+        if e.removed!="" { tabs+=1 }
+        if tabs>4 { return true }
+        if e.old_to>e.old_from { old+=word_count(before[e.old_from..e.old_to]) }
+        if e.to>e.from { new+=word_count(after[e.from..e.to]) }
+    }
+    let total=std.num.max(word_count(before),word_count(after))
+    total>0 && std.num.max(old,new)*2>total
+}
+
+pub fn word_count(s:str) -> u64 {
+    let n=0u64
+    for token in tokenize_words(s) { if token.word { n+=1 } }
+    n
+}
+
 /// Full document change computation: BOM/CRLF-normalized blocks, Patience anchors,
 /// similarity gap pairing, bounded word/CJK diffs, bounded removal excerpts, and
 /// reference-definition propagation.
-pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view markdown.Tree>, now_tree: Option<view markdown.Tree>) -> DocumentChanges {
+pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view markdown.Tree>, now_tree: Option<view markdown.Tree>, group:bool=false) -> DocumentChanges {
     let out = DocumentChanges {}
     if before == after { return out }
     // Keep very large documents strictly bounded so change computation never stalls the UI thread.
@@ -899,6 +922,15 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
             let cur_src: Vec<str> = []
             for j in b..anc.1 { cur_src.push(cur_blocks[j].norm.clone()) }
             let pairs = pair_gap_blocks(old_src.view_of(), cur_src.view_of())
+            // Equal runs between unchanged paragraphs can contain complete
+            // rewrites. Only fill the gaps when no stronger match moved.
+            if group && old_src.len()==cur_src.len() && pairs.len()<old_src.len() && old_src.len()<=64 {
+                let moved=for pair in pairs { if pair.0!=pair.1 { break true } } else { false }
+                if !moved {
+                    pairs.clear()
+                    for i in 0..old_src.len() { pairs.push((i,i)) }
+                }
+            }
             let oa = a
             for pair in pairs {
                 let oi = a + pair.0
@@ -921,6 +953,7 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
                 let raw_before = before[ob.from..ob.to]
                 let raw_after = after[cb.from..cb.to]
                 let got_words: Option<Vec<WordEdit>> = if budget.marks < MAX_WORD_MARKS { word_changes(prev_txt, next_txt, mut budget) } else { .None }
+                if group && got_words is .Some(changes) && dense_change(prev_txt,next_txt,changes) { got_words=.None }
                 if got_words is .Some(edits) {
                     for e in edits {
                         let abs_from = std.num.min(cb.from + norm_to_raw_offset(raw_after, e.from), after.len())
@@ -941,7 +974,12 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
                     if prev_txt != next_txt {
                         let raw_restore = std.text.from_utf8_lossy(raw_before)
                         let expected = std.text.from_utf8_lossy(raw_after)
+                        let index=out.removals.len()
                         push_removal(mut out.removals, mut removed_budget, cb.from, prev_txt.clone(), true, true, cb.from, cb.to, raw_restore, expected)
+                        if group && out.removals.len()>index {
+                            out.removals[index].grouped=true
+                            out.removals[index].block=false
+                        }
                     }
                 }
                 oa = oi + 1

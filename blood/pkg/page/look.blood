@@ -13,7 +13,7 @@ pub const UNDER: u32 = 256
 pub const MUTED: u32 = 512
 pub const CAPTION: u32 = 1024
 pub const NOTE_LABEL: u32 = 2048
-/// Synthetic deleted text injected only for Show Deleted layout; excluded from note content, selection, search and reading aloud.
+/// Synthetic deleted text and review tabs; excluded from note content, selection, search and reading aloud.
 pub const DELETED: u32 = 4096
 
 /// The shown bytes up to `to` look alike.
@@ -105,7 +105,7 @@ pub struct Piece {
 @derive(Copy, Eq)
 pub struct InlineDeleted { pub index: u64, pub from: u32, pub to: u32 }
 
-pub struct BlockDeletion { pub index: u64, pub text: str, pub after: bool }
+pub struct BlockDeletion { pub index: u64, pub text: str, pub after: bool, pub tab:bool=false }
 
 struct Detail { at: u32, source: str }
 struct Expression { at: u32, to: u32, source: str }

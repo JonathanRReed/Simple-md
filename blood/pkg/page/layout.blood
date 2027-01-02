@@ -316,6 +316,13 @@ priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Bo
         let look = if i < shown.looks.len() { shown.looks[i] } else { Look { to, bits: 0 } }
         let end = std.num.min(look.to, to)
         while b < boxes.len() && boxes[b].at < at { b += 1 }
+        if look.bits & TAB_BITS!=0 {
+            runs.push(Run { to:end-from,font:named_face(s,0,t.custom,t.custom_code).id,rgba:0,
+                box_w:t.changes.tab_width(look.bits & TAB_BITS),box_up:1.0 })
+            at=end
+            i+=1
+            continue
+        }
         let ink = if look.link > 0 || look.bits & NOTE_LABEL!=0 { solid(t.link, OPAQUE) } else if look.role != 0 { solid(t.role_color(look.role), OPAQUE) } else if look.ink != 0 { solid(look.ink, OPAQUE) } else if look.bits & MUTED != 0 { solid(t.muted, OPAQUE) } else { s.ink }
         if b < boxes.len() && boxes[b].at < end {
             if boxes[b].at > at { end = boxes[b].at } else {
@@ -363,15 +370,55 @@ priv fn continued_edge(shown: Shown,at: u32,s: Style,t: Theme) -> f32 {
 priv fn lay_text(mut out: Laid, from: u32, to: u32, x: f32, y: f32, width: f32, s: Style, align: u8, area: u32, how: u32, room: Room, t: Theme, mut maths: Maths) -> f32 needs { Shaper } {
     if from >= to { return y }
     let boxes = boxes_in(mut out, from, to, width, s, room, t, mut maths)
+    lay_lines(mut out,from,to,x,y,width,s,align,area,how,t,mut boxes,0)
+}
+
+// Most text needs just one shaping pass. Only measure an inline box on
+// its own if the platform actually broke a line inside that box.
+priv fn code_break(shown:Shown,from:u32,runs:[Run],lines:[Line],width:f32,s:Style,t:Theme) -> u32 needs { Shaper } {
+    let line=1u64
+    let start=0u32
+    for i in 0..runs.len() {
+        if runs[i].lead==0.0 { continue }
+        start=if i==0 { 0 } else { runs[i-1].to }
+        while line<lines.len() && lines[line].from<=start { line+=1 }
+        if line==lines.len() { break }
+        if start==lines[line-1].from { continue }
+        let j=i
+        while j+1<runs.len() && runs[j].trail==0.0 { j+=1 }
+        let end=runs[j].to
+        if lines[line].from>=end || runs[j].trail==0.0 { continue }
+        let sample=runs_of(shown,from+start,from+end,s,t,[])
+        let trial:Vec<Line>=[]
+        let id=Shaper.shape(shown.text.view_of()[(from+start).to_u64()..(from+end).to_u64()],sample,width,0.0,0,mut trial)
+        if id!=0 {
+            Shaper.drop(id)
+            if trial.len()==1 && trial[0].width<=width { return from+start }
+        }
+    }
+    from
+}
+
+priv fn lay_lines(mut out:Laid,from:u32,to:u32,x:f32,y:f32,width:f32,s:Style,align:u8,area:u32,how:u32,t:Theme,mut boxes:Vec<Boxed>,depth:u32) -> f32 needs { Shaper } {
     let runs = runs_of(out.shown, from, to, s, t, boxes)
     let lines: Vec<Line> = []
     let tab = if s.face == 2 { named_face(s, 0,t.custom,t.custom_code).zero * 4.0 } else { 0.0 }
     let id = Shaper.shape(out.shown.text.view_of()[from.to_u64()..to.to_u64()], runs, width, tab, how, mut lines)
     if id == 0 { return y }
     let inset=0.0f32
-    if std.os.target_os()!=1u8 && lines.len()>1 && s.face!=2 && how & KEEP_LINES==0 {
+    if lines.len()>1 && s.face!=2 && how & KEEP_LINES==0 {
         let chip=for run in runs { if run.lead>0.0 { break true } } else { false }
         if chip {
+            // Never let a pathological chain of adjacent chips recurse
+            // without bound. An oversized chip uses normal wrapped rows.
+            // A new typesetter would infer Latin direction from the code
+            // at the cut. Let the original paragraph own its bidi order.
+            let cut=if depth<16 && lines[0].flags & RIGHT_TO_LEFT==0 { code_break(out.shown,from,runs,lines,width,s,t) } else { from }
+            if cut>from && cut<to {
+                Shaper.drop(id)
+                let next=lay_lines(mut out,from,cut,x,y,width,s,align,area,how,t,mut boxes,16)
+                return lay_lines(mut out,cut,to,x,next,width,s,align,area,how,t,mut boxes,depth+1)
+            }
             for i in 1..lines.len() {
                 if lines[i].from>0 { inset=std.num.max(inset,continued_edge(out.shown,from+lines[i].from,s,t)) }
             }
@@ -388,6 +435,7 @@ priv fn lay_text(mut out: Laid, from: u32, to: u32, x: f32, y: f32, width: f32, 
     let (up, down) = strut(s, named_face(s, 0,t.custom,t.custom_code))
     let at = y
     let b: u64 = 0
+    while b<boxes.len() && boxes[b].at<from { b+=1 }
     let to_right = align == 0 && s.face != 2 && lines[0].flags & RIGHT_TO_LEFT != 0
     for i in 0..lines.len() {
         let l = lines[i]
@@ -449,7 +497,7 @@ priv fn dress_row(mut out: Laid, r: Row, s: Style, t: Theme) needs { Shaper } {
                 let edge = if small { 7.0 } else { size * 0.4 + 1.0 }
                 let pad = if small { 3.0 } else { size * 0.15 + 1.0 }
                 // The room after the last letter is part of its width, the room before the first isn't.
-                let tail=if std.os.target_os()!=1u8 && end==r.to && end<out.shown.here() && end>0 {
+                let tail=if end==r.to && end<out.shown.here() && end>0 {
                     continued_edge(out.shown,end,s,t)
                 } else { 0.0 }
                 let box = plain_mark(a - edge, r.base - size * 0.965 - pad, b - a + edge + tail, size * 1.21 + pad * 2.0, solid(t.code_back, OPAQUE))

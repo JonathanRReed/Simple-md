@@ -74,7 +74,7 @@ priv fn check_retained_fields() needs { std.sys.Host } {
         ("look","enum Part","level language first last filename columns cells first last fold open cells open first last language"),
         ("look","struct Piece","imported diagram_open symbol card key part from to align indent list_start mark"),
         ("look","struct InlineDeleted","index from to"),
-        ("look","struct BlockDeletion","index text after"),
+        ("look","struct BlockDeletion","index text after tab"),
         ("look","struct Detail","at source"),
         ("look","struct Expression","at to source"),
         ("look","struct Shown","new_run note_marker definitions expressions details inline_deleted block_deleted group step alert tags columns cards join_table text looks map links items pieces"),
@@ -85,7 +85,7 @@ priv fn check_retained_fields() needs { std.sys.Host } {
         ("mdx","struct Components","paragraph original_end current_end files sources modules templates by_template replacements pictures exact by_start includes values declarations_end markup_end multiline silent directives grids tables headings cuts rows focus captions frames problem at nested expand has_demo page_url compact imported"),
         ("page","struct Block","i place from laid around knows"),
         ("page","struct Sideways","key x inner"),
-        ("page","struct Page","theme room width height left scale facts index len moved blocks first into jump_to_end wheel_start sideways table_slices tables maths numbers rules colors made reads revealed picked marks word_marks removals show_deleted mark_index changed collapsed matches match_now show_scroll held_knob table_focus control_at mouse"),
+        ("page","struct Page","theme room width height left scale facts index len moved blocks first into jump_to_end wheel_start sideways table_slices tables maths numbers rules colors made reads revealed picked marks word_marks removals show_deleted mounted_tabs mark_index changed collapsed matches match_now show_scroll held_knob table_focus control_at mouse"),
         ("page","struct Match","from to"),
         ("pictures","struct PictureSource","on_image media candidates"),
         ("pieces","struct Tables","known"),
@@ -98,7 +98,7 @@ priv fn check_retained_fields() needs { std.sys.Host } {
         ("survey","struct CardPart","plain at to kind card"),
         ("table","struct Column","at index descending"),
         ("table_keys","struct TableFocus","at column"),
-        ("word_changes","struct Removal","at text inline block can_restore replace_from replace_to restore_text expected_text"),
+        ("word_changes","struct Removal","at text inline block grouped can_restore replace_from replace_to restore_text expected_text"),
     ] {
         if path!=file {
             file=path.clone()
