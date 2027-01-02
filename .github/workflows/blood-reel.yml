@@ -79,6 +79,7 @@ jobs:
           echo "REEL_WORK=$WORK" >> "$GITHUB_ENV"
       - name: Run rehearsal
         run: |
+          set +e
           set -uo pipefail
           WORK="$REEL_WORK"
           OUT="$RUNNER_TEMP/reel-upload"
