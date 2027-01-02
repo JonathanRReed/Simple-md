@@ -11,7 +11,7 @@ static void say(const char *f, ...) {
     fprintf(out, "%8.1f ms %s ", (NSProcessInfo.processInfo.systemUptime-begun)*1000, pthread_main_np() ? "" : "(other thread)");
     vfprintf(out, f, a); fputc('\n', out); fflush(out); va_end(a);
 }
-static const char *name(NSWindow *w) { return [NSString stringWithFormat:@"%ld \"%@\" visible %d on %d key %d", (long)w.windowNumber, w.title, w.isVisible, (w.occlusionState&NSWindowOcclusionStateVisible)!=0, w.isKeyWindow].UTF8String; }
+static const char *name(NSWindow *w) { return [NSString stringWithFormat:@"%ld \"%@\" visible %d on %d key %d, app active %d", (long)w.windowNumber, w.title, w.isVisible, (w.occlusionState&NSWindowOcclusionStateVisible)!=0, w.isKeyWindow, NSApp.isActive].UTF8String; }
 static IMP swap(Class c, SEL s, id block) {
     Method m = class_getInstanceMethod(c, s);
     IMP old = method_getImplementation(m);
@@ -35,7 +35,8 @@ __attribute__((constructor)) static void begin(void) {
     front = swap(NSWindow.class, f, ^(NSWindow *w, id from) {
         say("front: %s", name(w));
         ((void(*)(id,SEL,id))front)(w, f, from);
-        say("  fronted: %s", name(w)); });
+        say("  fronted: %s", name(w));
+        if (getenv("ORDER_AGAIN") && [w.title isEqual:@"Settings"]) dispatch_async(dispatch_get_main_queue(), ^{ [w orderFront:nil]; say("ordered again"); }); });
     SEL n = @selector(nextEventMatchingMask:untilDate:inMode:dequeue:);
     static int rounds;
     next = swap(NSApplication.class, n, ^NSEvent *(NSApplication *a, NSEventMask mask, NSDate *until, NSRunLoopMode mode, BOOL take) {

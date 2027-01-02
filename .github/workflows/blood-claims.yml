@@ -20,7 +20,7 @@ jobs:
       matrix:
         system: [Mac]
         part: [nokeys]
-        turn: [1, 2, 3, 4]
+        turn: [1, 2, 3, 4, 5, 6, 7, 8]
         include:
           - {system: Mac, runner: macos-26, artifact: signed-mac-image, run: 53268724576, old: SimpleMD-0.5.0-mac-arm64.dmg}
     defaults:
