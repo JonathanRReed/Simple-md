@@ -12,7 +12,7 @@ On the [releases page](https://github.com/JonathanRReed/Simple-md/releases), loo
 
 You can keep SimpleMD installed. The two apps have separate settings and commands. If you've picked an app for your Markdown files, they keep opening there. If you never have, your computer may start opening them with this one.
 
-The Mac app is signed and Apple has checked it. The Windows installer is unsigned, so Windows shows a warning the first time. If you got the file from the releases page, choose More info and then Run anyway.
+The Mac app is signed and Apple has checked it. The Windows installer is unsigned, so Windows shows a warning the first time. If you got the file from the releases page, choose Run, or More info and then Run anyway.
 
 ## Mac
 
