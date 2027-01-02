@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         time.sleep(.7)
         assert app.poll() is None
-        query=["xdotool","search","--onlyvisible","--name","SimpleMD Blood"]
+        query=["xdotool","search","--onlyvisible","--name","SimpleMD"]
         assert subprocess.run(query,capture_output=True).returncode==1
         subprocess.run([sys.argv[1],"--new-window"],env=env,check=True,timeout=6)
         time.sleep(.5)

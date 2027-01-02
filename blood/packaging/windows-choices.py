@@ -30,7 +30,7 @@ def run():
     with windows_neighbor(None) as verify, cleanup_stack() as files:
         app.parent.mkdir()
         files.callback(shutil.rmtree,app.parent)
-        with zipfile.ZipFile("build/SimpleMD-Blood-Windows-x64.zip") as archive:
+        with zipfile.ZipFile("build/SimpleMD-Windows-x64.zip") as archive:
             app.write_bytes(archive.read("SimpleMD Blood/SimpleMD Blood.exe"))
         caps=r"Software\SimpleMD Blood\Capabilities"
         choices=[rf"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice" for ext in suffixes]
@@ -44,13 +44,13 @@ def run():
                 baseline=query_handlers(old,app,"before "+label)
                 with windows_keys() as write:
                     if "app" in parts:
-                        write(classes+application,"FriendlyAppName","SimpleMD Blood")
+                        write(classes+application,"FriendlyAppName","SimpleMD 0.6")
                         write(classes+application+r"\shell\open\command","",command)
                     if parts & {"caps","progids","none"}:
                         write(classes+program,"","Markdown document")
                         write(classes+program+r"\shell\open\command","",command)
                     if "caps" in parts:
-                        write(caps,"ApplicationName","SimpleMD Blood")
+                        write(caps,"ApplicationName","SimpleMD")
                         write(caps,"ApplicationDescription","Read Markdown and MDX files")
                         write(registered,"SimpleMD Blood",caps)
                     for ext in suffixes:

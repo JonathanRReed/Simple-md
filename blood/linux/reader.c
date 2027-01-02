@@ -159,7 +159,7 @@ static int show(uint8_t *pixels, unsigned w, unsigned h) {
         check(DefaultDepth(display, screen) == 24 && v->red_mask == 0xff0000 &&
               v->green_mask == 0xff00 && v->blue_mask == 0xff, "expected 24-bit TrueColor");
         win = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, w, h, 0, 0, 0);
-        XStoreName(display, win, "SimpleMD Blood");
+        XStoreName(display, win, "SimpleMD");
         XSelectInput(display, win, ExposureMask | ButtonPressMask | KeyPressMask);
         close = XInternAtom(display, "WM_DELETE_WINDOW", False);
         XSetWMProtocols(display, win, &close, 1);

@@ -8,7 +8,7 @@
 @end
 
 static NSModalResponse showSheet(NSAlert *alert, NSWindow *parent, NSString *picture) {
-    if (!parent || parent.attachedSheet) return [alert runModal];
+    if (!parent || parent.attachedSheet) return keepKeys(^{ return [alert runModal]; });
     [alert layout];
     SmTabs *tabs=tabsFor(parent);
     NSView *accessory=alert.accessoryView;
@@ -65,9 +65,11 @@ static NSModalResponse showSheet(NSAlert *alert, NSWindow *parent, NSString *pic
         framePicture(sheet,picture,NO);
         return NSModalResponseCancel;
     }
-    [parent beginSheet:sheet completionHandler:nil];
-    NSModalResponse result=[NSApp runModalForWindow:sheet];
-    [parent endSheet:sheet];
-    [sheet orderOut:nil];
-    return result;
+    return keepKeys(^{
+        [parent beginSheet:sheet completionHandler:nil];
+        NSModalResponse result=[NSApp runModalForWindow:sheet];
+        [parent endSheet:sheet];
+        [sheet orderOut:nil];
+        return result;
+    });
 }

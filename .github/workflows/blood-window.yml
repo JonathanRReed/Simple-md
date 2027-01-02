@@ -34,8 +34,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p blood/build
-          ditto -x -k "$RUNNER_TEMP/ci/SimpleMD-Blood-macOS-arm64.zip" blood/build
-          blood/bench/rivals/window-again "$PWD/blood/build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" "$RUNNER_TEMP/window"
+          ditto -x -k "$RUNNER_TEMP/ci/SimpleMD-macOS-arm64.zip" blood/build
+          blood/bench/rivals/window-again "$PWD/blood/build/SimpleMD.app/Contents/MacOS/simplemd-blood" "$RUNNER_TEMP/window"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
         with:

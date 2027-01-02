@@ -124,7 +124,7 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let height = footer+if rows==0 { 100.0 } else { 144.0+rows.to_f32()*44.0+if more { 44.0 } else { 0.0 } }
     let compact = home && space<height+24.0
     let y = p.top+std.f32.floor(std.num.max(if compact { 12.0 } else { 24.0 },(space-height)*0.45))
-    let _ = p.stage.say(if home { "SimpleMD Blood" } else { p.words.0.clone() },x,y+TITLE,TITLE,600,ink,box(x,y,w,ROW),false)
+    let _ = p.stage.say(if home { "SimpleMD" } else { p.words.0.clone() },x,y+TITLE,TITLE,600,ink,box(x,y,w,ROW),false)
     if !home { let _ = p.stage.say(p.words.1,x,y+48.0,LABEL,400,muted,all,false) }
     let action = y+if compact { 40.0 } else if home { 48.0 } else { 64.0 }
     let half = (w-PANEL)*0.5

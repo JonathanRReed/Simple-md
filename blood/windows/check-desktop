@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with (root/"trace").open("w") as output:
         app = sp.Popen(["wine",exe],cwd=root,env=env,stdout=output,stderr=sp.STDOUT)
     try:
-        window = xd("search","--sync","--onlyvisible","--name","SimpleMD Blood").splitlines()[0]
+        window = xd("search","--sync","--onlyvisible","--name","SimpleMD").splitlines()[0]
         xd("windowfocus","--sync",window)
         time.sleep(.5)
         xd("key","ctrl+o")

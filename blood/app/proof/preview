@@ -3,7 +3,7 @@
 set -eu
 : "${MAC_SLOT_HELD:?run in mac-slot}"
 app/build-app --unsigned
-plugins="build/SimpleMD Blood.app/Contents/PlugIns"
+plugins="build/SimpleMD.app/Contents/PlugIns"
 mkdir -p build/pictures
 fixtures=$(mktemp -d "$PWD/build/finder.XXXXXX")
 trap 'rm -rf "$fixtures"' EXIT

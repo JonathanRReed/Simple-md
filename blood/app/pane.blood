@@ -575,7 +575,7 @@ pub fn words_for(t: Trouble, path: str) -> (str, str) {
         .Forbidden => ("$name can't be read", "You don't have permission to read this file.")
         .Folder => ("$name isn't a file", "Open a Markdown file inside of it.")
         .Binary => ("$name isn't text", "It holds data that no reader can show as words.")
-        .Huge => ("$name is too large", "SimpleMD Blood reads files up to 64 MB.")
+        .Huge => ("$name is too large", "SimpleMD reads files up to 64 MB.")
         .Busy => ("$name is being written", "Try again in a moment.")
         _ => ("$name can't be opened", "The system reported an error while reading it.")
     }

@@ -29,7 +29,7 @@ printf '%s\n' libcurl.so.4 libpoppler-glib.so.8 libenchant-2.so.2 >>"$app/librar
 ldd "$exe" > "$stage/dependencies"
 if grep 'not found' "$stage/dependencies"; then exit 1; fi
 "$app/SimpleMD" --version
-file="$PWD/build/SimpleMD-Blood-Linux-x64.tar.gz"
+file="$PWD/build/SimpleMD-Linux-x64.tar.gz"
 tar -I 'gzip -9' -cf "$file" --owner=0 --group=0 -C "$stage" "$name"
 du -sb "$app"
 wc -c "$exe" "$file"
@@ -41,6 +41,7 @@ cp -R "$app/share" "$deb/usr/share"
 install -Dm644 THIRD-PARTY.txt "$deb/usr/share/doc/$name/copyright"
 install -m644 linux/APP.md "$deb/usr/share/doc/$name/README.md"
 version=$(python3 -c 'import plistlib; print(plistlib.load(open("app/Info.plist","rb"))["CFBundleShortVersionString"])')
+test "$("$exe" --version)" = "$name $version"
 mkdir "$deb/DEBIAN"
 cat > "$deb/DEBIAN/control" <<EOF
 Package: $name
@@ -52,18 +53,18 @@ Maintainer: Jonathan R. Reed <JonathanRReed@users.noreply.github.com>
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Depends: libatk1.0-0t64, libc6, libcairo2, libcurl4t64, libenchant-2-2, libfontconfig1, libgdk-pixbuf-2.0-0, libglib2.0-0t64, libgtk-3-0t64, libharfbuzz0b, libicu74, libpango-1.0-0, libpangocairo-1.0-0, libpangoft2-1.0-0, libpoppler-glib8t64, librsvg2-common, xdg-utils
 Recommends: webp-pixbuf-loader, desktop-file-utils, fonts-dejavu-core, libsodium23, xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-backend
-Description: SimpleMD Blood Markdown and MDX editor
+Description: SimpleMD Markdown and MDX editor
  Removal leaves your notes in place and keeps settings and recovery
  drafts under ~/.config/simplemd-blood or XDG_CONFIG_HOME/simplemd-blood.
 EOF
 cat > "$deb/DEBIAN/postrm" <<'SH'
 #!/bin/sh
 if [ "$1" = remove ]; then
-    echo 'SimpleMD Blood left your documents in place. Settings and drafts remain under ~/.config/simplemd-blood or $XDG_CONFIG_HOME/simplemd-blood.'
+    echo 'SimpleMD left your documents in place. Settings and drafts remain under ~/.config/simplemd-blood or $XDG_CONFIG_HOME/simplemd-blood.'
 fi
 SH
 chmod 755 "$deb/DEBIAN/postrm"
-package="$PWD/build/SimpleMD-Blood-Linux-x64.deb"
+package="$PWD/build/SimpleMD-Linux-x64.deb"
 dpkg-deb --root-owner-group -Zxz -z9 --build "$deb" "$package"
 du -sb "$deb/usr"
 wc -c "$package"

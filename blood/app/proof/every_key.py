@@ -84,7 +84,7 @@ else:
     front=ui.focus
 
     def windows():
-        ids=ui.tool("search","--onlyvisible","--pid",proc.pid,"--name","SimpleMD Blood").splitlines()
+        ids=ui.tool("search","--onlyvisible","--pid",proc.pid,"--name","SimpleMD").splitlines()
         return [ui.server.create_resource_object("window",int(i)) for i in ids]
 
 

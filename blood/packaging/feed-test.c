@@ -27,6 +27,6 @@ int main(int argc,char **argv) {
         assert(!sm_package_matches(&pkg));
         free(pkg.bytes);
     } else if(result==SM_AVAILABLE) {
-        assert(!downloads && !pkg.bytes && strstr(pkg.url,"/0.10.0/SimpleMD-Blood-Linux-x64.deb"));
+        assert(!downloads && !pkg.bytes && strstr(pkg.url,"/0.10.0/SimpleMD-Linux-x64.deb"));
     } else assert(!pkg.bytes);
 }

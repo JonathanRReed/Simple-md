@@ -30,11 +30,11 @@ def clipboard(value=None):
 
 def find(pid):
     try:
-        ids=tool("search","--onlyvisible","--pid",pid,"--name","SimpleMD Blood").splitlines()
+        ids=tool("search","--onlyvisible","--pid",pid,"--name","SimpleMD").splitlines()
     except sp.CalledProcessError:
         return None
     for wid in ids:
-        if "SimpleMD Blood" in tool("getwindowname",wid):
+        if "SimpleMD" in tool("getwindowname",wid):
             return server.create_resource_object("window",int(wid))
 
 

@@ -39,7 +39,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { Bell, ui.WindowHost, mactext.Na
 }
 
 pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
-    let sh = ui.Window.open(job.width, job.height, "SimpleMD Blood", if job.dark { .Dark } else { .Light }, .Headless {})
+    let sh = ui.Window.open(job.width, job.height, "SimpleMD", if job.dark { .Dark } else { .Light }, .Headless {})
     defer sh.close()
     if !sh.is_open() { return 2 }
     mactext.Native.connect()

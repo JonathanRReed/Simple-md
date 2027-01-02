@@ -1,7 +1,7 @@
-/// SimpleMD Blood.
+/// SimpleMD.
 namespace app
 
-const APP_VERSION: str = "0.1.0"
+const APP_VERSION: str = "0.6.0"
 
 priv fn number(s: str, otherwise: f64) -> f64 { std.num.parse_f64(s) ?? otherwise }
 
@@ -261,7 +261,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
     std.sync.Channel.close_drain(move news) { move n => n.close() }
     // Only a normal return after the existing quit and cleanup path can reach this point.
     if code==0 && !launch.failed && install!=0 && Mac.update_install(install-1)==0 {
-        std.sys.Stdio.eprintln("SimpleMD Blood could not start the update.")
+        std.sys.Stdio.eprintln("SimpleMD could not start the update.")
         code=1
     }
     code

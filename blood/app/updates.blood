@@ -116,7 +116,7 @@ fn update_error(code:u32) -> str {
         9 => "The update server took too long to respond."
         10 => "The update server redirected the request."
         11 => "The download did not match the signed update."
-        _ => "SimpleMD Blood could not check for updates."
+        _ => "SimpleMD could not check for updates."
     }
 }
 

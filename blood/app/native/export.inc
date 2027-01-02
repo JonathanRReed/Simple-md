@@ -210,7 +210,7 @@ uint64_t sm_export_panel(const uint8_t *root,size_t n,const uint8_t *prepared,si
         drag.stringValue = [@"Drag a copy of " stringByAppendingString:name];
         drag.file = url;
         panel.accessoryView = drag;
-        NSModalResponse result = [panel runModal];
+        NSModalResponse result = keepKeys(^{ return [panel runModal]; });
         drag.file = nil;
         finishPanel(file,drag.copied);
         if (result != NSModalResponseOK) return 0;

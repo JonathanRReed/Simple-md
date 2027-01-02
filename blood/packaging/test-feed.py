@@ -52,8 +52,8 @@ with tempfile.TemporaryDirectory() as tmp:
     url = f"https://127.0.0.1:{origin.server_port}"
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw).hex()
-    for name, data in [("SimpleMD-Blood-macOS-arm64.zip",b"apple"), ("SimpleMD-Blood-Windows-x64-Setup.exe",b"win32"),
-                       ("SimpleMD-Blood-Linux-x64.deb",b"linux")]:
+    for name, data in [("SimpleMD-macOS-arm64.zip",b"apple"), ("SimpleMD-Windows-x64-Setup.exe",b"win32"),
+                       ("SimpleMD-Linux-x64.deb",b"linux")]:
         (folder/name).write_bytes(data)
     for mode,system,result in [
         ("good",0,4), ("good",1,4), ("good",2,5), ("partial",1,11), ("short",0,11),

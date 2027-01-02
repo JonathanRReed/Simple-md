@@ -319,7 +319,7 @@ with tempfile.TemporaryDirectory() as tmp:
     print("SEC-71 passed: CLI wait lease rejects bad dir/slot modes, symlinks, FIFOs, and hardlinks.", flush=True)
 
     # ------------------------------------------------------------------
-    # 6. SEC-70: Inspect entitlements on SimpleMD Blood.app (zero allow-jit / extra entitlements)
+    # 6. SEC-70: Inspect entitlements on SimpleMD.app (zero allow-jit / extra entitlements)
     # ------------------------------------------------------------------
     app_bundle = exe.parents[2]
     if app_bundle.suffix == ".app":

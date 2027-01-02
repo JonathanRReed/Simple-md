@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Take definitions, plain captions, session-tap driver plans, and c/g fallback steps.
 
-All 8 takes launch SimpleMD Blood normally and drive it with real session-tap mouse and
+All 8 takes launch SimpleMD normally and drive it with real session-tap mouse and
 keyboard events (`video/reel/drive`), with the real macOS cursor recorded by
 `video/reel/window` (`showsCursor = YES`). `--window-drive` fallback steps are kept
 ONLY for takes `c` and `g`.

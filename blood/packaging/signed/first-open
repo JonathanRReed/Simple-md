@@ -3,7 +3,7 @@
 set -uo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || exit 1
 dmg=$1 pictures=$2 want=$3
-app="/Applications/SimpleMD Blood.app"
+app="/Applications/SimpleMD.app"
 mkdir -p "$pictures"
 bad=0
 # A question on the screen must not hold the job up.
@@ -27,7 +27,7 @@ judge Image within 60 spctl -a -vv -t open --context context:primary-signature "
 
 volume=$(mktemp -d "$RUNNER_TEMP/volume.XXXXXXXX")
 hdiutil attach -readonly -nobrowse -mountpoint "$volume" "$dmg" || exit 1
-ditto "$volume/SimpleMD Blood.app" "$app"
+ditto "$volume/SimpleMD.app" "$app"
 hdiutil detach "$volume"
 xattr -r -w com.apple.quarantine "$mark" "$app"
 xattr -p com.apple.quarantine "$app"
@@ -56,5 +56,5 @@ within 10 screencapture -x "$pictures/$want-after.png"
 note_shown() { [[ $(within 15 osascript -e 'tell application "System Events" to get name of every window of process "simplemd-blood"') == *Ferry* ]]; }
 judge "Note on the screen" note_shown
 within 60 log show --last 2m --style compact --predicate 'process == "syspolicyd"' 2>/dev/null | grep -i "simplemd\|notar\|GK evaluate" | cut -c1-240 | tail -20
-within 15 osascript -e 'quit app "SimpleMD Blood"' >/dev/null 2>&1 || true
+within 15 osascript -e 'quit app "SimpleMD"' >/dev/null 2>&1 || true
 exit "$bad"

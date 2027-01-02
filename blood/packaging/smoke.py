@@ -44,8 +44,8 @@ def kept():
 def linux():
     verify = linux_neighbor(root,note)
     verify()
-    archive = build/"SimpleMD-Blood-Linux-x64.tar.gz"
-    package = build/"SimpleMD-Blood-Linux-x64.deb"
+    archive = build/"SimpleMD-Linux-x64.tar.gz"
+    package = build/"SimpleMD-Linux-x64.deb"
     shutil.unpack_archive(archive, root)
     app = root/"simplemd-blood"
     prefix = root/".local"
@@ -96,15 +96,15 @@ def windows(verify):
     default = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.md\UserChoice"
     before, association = path(), value(default,"ProgId")
     folder = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
-    shortcut = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD Blood.lnk"
+    shortcut = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD 0.6.lnk"
     assert not folder.exists() and not shortcut.exists() and not value(key,"InstallLocation")
-    archive = build/"SimpleMD-Blood-Windows-x64.zip"
+    archive = build/"SimpleMD-Windows-x64.zip"
     shutil.unpack_archive(archive,root)
     portable = root/"SimpleMD Blood"
     check(portable/"SimpleMD Blood.exe",archive,portable.rglob("*"),portable/"THIRD-PARTY.txt")
     shutil.rmtree(portable)
     verify()
-    setup = build/"SimpleMD-Blood-Windows-x64-Setup.exe"
+    setup = build/"SimpleMD-Windows-x64-Setup.exe"
     def remove():
         if (folder/"Uninstall.exe").exists():
             run(folder/"Uninstall.exe","/S")
@@ -128,7 +128,7 @@ def windows(verify):
 
 def darwin(app,verify):
     for suffix in ("zip","dmg"):
-        archive = build/("SimpleMD-Blood-macOS-arm64."+suffix)
+        archive = build/("SimpleMD-macOS-arm64."+suffix)
         if suffix=="zip":
             run("ditto","-x","-k",archive,app.parent)
         else:

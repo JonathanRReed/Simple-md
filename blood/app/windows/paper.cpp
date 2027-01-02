@@ -120,7 +120,7 @@ bool assemble() {
     for (size_t i=0; i<job.sheets.size(); ++i) kids += to_string(5+2*i)+" 0 R ";
     add("<< /Type /Pages /Count "+to_string(job.sheets.size())+" /Kids ["+kids+"] >>");
     add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-    add("<< /Title "+job.title+" /Creator (SimpleMD Blood) >>");
+    add("<< /Title "+job.title+" /Creator (SimpleMD) >>");
     string fonts="/F 3 0 R ";
     for (size_t i=0;i<groups;++i) fonts+="/G"+to_string(i)+" "+to_string(first+i)+" 0 R ";
     for (size_t i=0;i<job.sheets.size();++i) {
@@ -418,7 +418,7 @@ u32 sm_print(const u8 *,size_t n) {
     unsigned first=(dlg.Flags&PD_PAGENUMS)?dlg.nFromPage:1;
     unsigned last=(dlg.Flags&PD_PAGENUMS)?dlg.nToPage:job.sheets.size();
     if (!first || last<first || last>job.sheets.size()) { DeleteDC(dlg.hDC); job=Job{}; return 3; }
-    DOCINFOW doc{sizeof(DOCINFOW),L"SimpleMD Blood"};
+    DOCINFOW doc{sizeof(DOCINFOW),L"SimpleMD"};
     HDC dc = dlg.hDC;
     int w = GetDeviceCaps(dc,HORZRES), h = GetDeviceCaps(dc,VERTRES);
     double scale = std::min(double(w)/job.w,double(h)/job.h);

@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env=dict(os.environ,HOME=tmp,SIMPLEMD_BLOOD_HOME=str(root/"profile"))
     proc=subprocess.Popen([sys.argv[1],note],env=env)
     try:
-        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD Blood").splitlines()[0]
+        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD").splitlines()[0]
         win=display.Display().create_resource_object("window",int(wid))
         sender=Gtk.Window()
         sender.set_default_size(150,100)

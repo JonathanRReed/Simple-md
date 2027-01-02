@@ -116,7 +116,7 @@ for z, mode in [(1, "light"), (2, "light"), (1, "dark"), (2, "dark")]:
         proc = subprocess.Popen([exe, other, path], env=env)
         try:
             wid = run(
-                "xdotool", "search", "--onlyvisible", "--sync", "--name", "SimpleMD Blood"
+                "xdotool", "search", "--onlyvisible", "--sync", "--name", "SimpleMD"
             ).splitlines()[0]
             win = server.create_resource_object("window", int(wid))
             run("xdotool", "windowfocus", "--sync", wid)

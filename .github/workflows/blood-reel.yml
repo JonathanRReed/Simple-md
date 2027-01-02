@@ -47,8 +47,8 @@ jobs:
           WORK="$RUNNER_TEMP/reel-work"
           mkdir -p "$WORK/signed-3" "$WORK/compare-3" "$WORK/video/record" "$WORK/video/reel/stills" "$WORK/video/reel/steps" "$WORK/video/reel/notes"
           mkdir -p "$RUNNER_TEMP/volume"
-          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume" "$RUNNER_TEMP/app/SimpleMD-Blood-macOS-arm64.dmg"
-          ditto "$RUNNER_TEMP/volume/SimpleMD Blood.app" "$WORK/signed-3/SimpleMD Blood.app"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume" "$RUNNER_TEMP/app/SimpleMD-macOS-arm64.dmg"
+          ditto "$RUNNER_TEMP/volume/SimpleMD.app" "$WORK/signed-3/SimpleMD.app"
           hdiutil detach "$RUNNER_TEMP/volume"
 
           cp "$SRC/heavy" "$WORK/heavy"
@@ -73,7 +73,7 @@ jobs:
           python3 -B "$WORK/video/reel/notes/make-5mb.py" "$WORK/video/reel/notes/AGENT-LOG-5mb.md"
           python3 -B "$WORK/video/reel/notes/make-git-repo.py" "$WORK/video/reel/notes/git-demo"
 
-          sha=$(shasum -a 256 "$WORK/signed-3/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" | awk '{print $1}')
+          sha=$(shasum -a 256 "$WORK/signed-3/SimpleMD.app/Contents/MacOS/simplemd-blood" | awk '{print $1}')
           echo "Launch binary sha256: $sha"
           echo "REEL_LAUNCH_SHA256=$sha" >> "$GITHUB_ENV"
           echo "REEL_WORK=$WORK" >> "$GITHUB_ENV"

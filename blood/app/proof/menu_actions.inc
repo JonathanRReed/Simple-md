@@ -102,7 +102,7 @@ void sm_menu_probe(uint32_t step) {
             assert(privateFind && !testBoard);
             [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
             recorder=[TestDesktop new];
-            build_native_menus(nil,@"SimpleMD Blood");
+            build_native_menus(nil,@"SimpleMD");
             return;
         }
         assert(recorder && !orders.count);
@@ -123,9 +123,9 @@ void sm_menu_probe(uint32_t step) {
         }
         privateFind=NO;
         NSEventModifierFlags cmd=NSEventModifierFlagCommand;
-        NSString *app=@"SimpleMD Blood";
-        systemCommand(app,@"About SimpleMD Blood",@"",0,@selector(orderFrontStandardAboutPanelWithOptions:));
-        systemCommand(app,@"Hide SimpleMD Blood",@"h",cmd,@selector(hide:));
+        NSString *app=@"SimpleMD";
+        systemCommand(app,@"About SimpleMD",@"",0,@selector(orderFrontStandardAboutPanelWithOptions:));
+        systemCommand(app,@"Hide SimpleMD",@"h",cmd,@selector(hide:));
         systemCommand(app,@"Hide Others",@"h",cmd|NSEventModifierFlagOption,@selector(hideOtherApplications:));
         systemCommand(app,@"Show All",@"",0,@selector(unhideAllApplications:));
         systemCommand(@"View",@"Enter Full Screen",@"f",cmd|NSEventModifierFlagControl,@selector(toggleFullScreen:));

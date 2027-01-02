@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as folder:
     env=dict(os.environ, HOME=str(home), SIMPLEMD_BLOOD_HOME=str(home))
     proc=subprocess.Popen([sys.argv[1], note],env=env)
     try:
-        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD Blood").splitlines()[0]
+        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD").splitlines()[0]
         call("xdotool","windowfocus","--sync",wid)
         time.sleep(.4)
         key("ctrl+a","ctrl+c")

@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as folder:
     app=sp.Popen([*runner,exe,path(note)],env=env)
     try:
         for _ in range(100):
-            found=sp.run(["xdotool","search","--onlyvisible","--name","SimpleMD Blood"],capture_output=True,text=True).stdout.split()
+            found=sp.run(["xdotool","search","--onlyvisible","--name","SimpleMD"],capture_output=True,text=True).stdout.split()
             if found: break
             time.sleep(.1)
         call("xdotool","windowactivate","--sync",found[0])

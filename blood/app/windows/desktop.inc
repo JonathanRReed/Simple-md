@@ -42,7 +42,6 @@ static void command(u64 host, int tag) {
     else if (tag>0) post(1,tag,host);
 }
 static const wchar_t *menu_title(const wstring &name) {
-    if (name==L"SimpleMD Blood") return L"SimpleMD";
     if (name==L"Open Recent") return L"Recent";
     return name.c_str();
 }
@@ -395,7 +394,7 @@ static bool create_window(Surface &s, u64 host) {
         return false;
     RECT r{0, 0, s.w, s.h};
     AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, TRUE, 0);
-    s.hwnd = CreateWindowW(cls.lpszClassName, L"SimpleMD Blood", WS_OVERLAPPEDWINDOW,
+    s.hwnd = CreateWindowW(cls.lpszClassName, L"SimpleMD", WS_OVERLAPPEDWINDOW,
                            CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr,
                            cls.hInstance, (void *)host);
     if (!s.hwnd)

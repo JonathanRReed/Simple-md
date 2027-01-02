@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
     dest.symlink_to("other")
     assert "already" in install(folder,code=1) and os.readlink(dest)=="other"
     dest.unlink()
-    dest.symlink_to(root/("Old/simplemd-blood/bin/simplemd-blood" if linux else "Old/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"))
+    dest.symlink_to(root/("Old/simplemd-blood/bin/simplemd-blood" if linux else "Old/SimpleMD.app/Contents/MacOS/simplemd-blood"))
     install(folder)
     assert dest.resolve()==exe
     relocated=root/(".mount_simplemd" if linux else "AppTranslocation")/tool

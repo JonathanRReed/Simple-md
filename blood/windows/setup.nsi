@@ -4,12 +4,15 @@ SetCompressor /SOLID lzma
 !include LogicLib.nsh
 !include FileFunc.nsh
 !include x64.nsh
-!define APP "SimpleMD Blood"
+!define APP "SimpleMD"
+; SimpleMD 0.5 has SimpleMD.lnk in the same Start menu folder. Folders and keys keep the working name.
+!define MENU "SimpleMD 0.6"
+!define INNER "SimpleMD Blood"
 !define ID "com.jonathanrreed.simplemd-blood"
 !define CHOICE "Software\Classes\Applications\SimpleMD Blood.exe"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 Name "${APP}"
-OutFile "../build/SimpleMD-Blood-Windows-x64-Setup.exe"
+OutFile "../build/SimpleMD-Windows-x64-Setup.exe"
 Icon "../build/simplemd.exe.obj/simplemd.ico"
 Page instfiles
 UninstPage uninstConfirm
@@ -20,7 +23,7 @@ AutoCloseWindow true
   SetShellVarContext current
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\SimpleMD Blood"
   ${IfNot} ${RunningX64}
-    Abort "SimpleMD Blood needs 64-bit Windows."
+    Abort "SimpleMD needs 64-bit Windows."
   ${EndIf}
   SetRegView 64
 !macroend
@@ -35,13 +38,13 @@ Function .onInit
     ${If} $2 == 0
       ; The reader may have exited between starting us and OpenProcess.
       ${If} $4 != 87
-        Abort "Windows could not confirm that SimpleMD Blood closed."
+        Abort "Windows could not confirm that SimpleMD closed."
       ${EndIf}
     ${Else}
       System::Call 'kernel32::WaitForSingleObject(p r2,i 60000)i.r3'
       System::Call 'kernel32::CloseHandle(p r2)'
       ${If} $3 != 0
-        Abort "SimpleMD Blood is still running."
+        Abort "SimpleMD is still running."
       ${EndIf}
     ${EndIf}
   ${EndIf}
@@ -103,15 +106,15 @@ Function recover
   ${EndIf}
   Return
 restoreFailed:
-  Abort "Close SimpleMD Blood and run setup again to finish restoring the previous version."
+  Abort "Close SimpleMD and run setup again to finish restoring the previous version."
 FunctionEnd
 
 Section
   ReadRegStr $5 HKCU "${KEY}" "InstallLocation"
   ${If} $5 != "$INSTDIR"
     IfFileExists "$INSTDIR\*.*" 0 +2
-      Abort "The SimpleMD Blood folder is in use."
-    IfFileExists "$SMPROGRAMS\SimpleMD Blood.lnk" 0 +2
+      Abort "The SimpleMD folder is in use."
+    IfFileExists "$SMPROGRAMS\${MENU}.lnk" 0 +2
       Abort "A shortcut with this name already exists."
   ${Else}
     Call recover
@@ -184,8 +187,8 @@ first:
     Goto rollback
   ; checkpoint path
   ; The shortcut target never changes. Do not remove or rewrite it on upgrade.
-  ${IfNot} ${FileExists} "$SMPROGRAMS\SimpleMD Blood.lnk"
-    CreateShortcut "$SMPROGRAMS\SimpleMD Blood.lnk" "$INSTDIR\SimpleMD Blood.exe" "--new-window"
+  ${IfNot} ${FileExists} "$SMPROGRAMS\${MENU}.lnk"
+    CreateShortcut "$SMPROGRAMS\${MENU}.lnk" "$INSTDIR\SimpleMD Blood.exe" "--new-window"
     IfErrors rollback
   ${EndIf}
   ${If} $5 != "$INSTDIR"
@@ -215,7 +218,7 @@ rollback:
     Delete "$INSTDIR\Uninstall.exe"
     Delete "$INSTDIR\user-path.exe"
     Delete "$INSTDIR\THIRD-PARTY.txt"
-    Delete "$SMPROGRAMS\SimpleMD Blood.lnk"
+    Delete "$SMPROGRAMS\${MENU}.lnk"
     DeleteRegKey HKCU "${KEY}"
   ${EndIf}
 fail:
@@ -226,12 +229,12 @@ fail:
     RMDir "$INSTDIR"
   ${EndIf}
 repairFailed:
-  Abort "Close SimpleMD Blood and try installing again."
+  Abort "Close SimpleMD and try installing again."
 success:
   !insertmacro discardStaging
   ; checkpoint cleaned
   ; Offer a reader without adding a competing ProgID to each extension.
-  WriteRegStr HKCU "${CHOICE}" "FriendlyAppName" "${APP}"
+  WriteRegStr HKCU "${CHOICE}" "FriendlyAppName" "${MENU}"
   WriteRegStr HKCU "${CHOICE}\shell\open\command" "" '"$INSTDIR\SimpleMD Blood.exe" --new-window -- "%1"'
   !macro addType suffix
     WriteRegStr HKCU "${CHOICE}\SupportedTypes" ".${suffix}" ""
@@ -255,21 +258,21 @@ Section "Uninstall"
   ClearErrors
   Delete "$INSTDIR\SimpleMD Blood.exe"
   IfErrors 0 +2
-    Abort "Close SimpleMD Blood before removing it."
+    Abort "Close SimpleMD before removing it."
   ExecWait '"$INSTDIR\user-path.exe" remove "$INSTDIR\bin"' $1
   IfErrors 0 +2
     Abort "The Path helper could not start."
   StrCmp $1 0 +2
-    Abort "Windows could not update your Path. Try removing SimpleMD Blood again."
+    Abort "Windows could not update your Path. Try removing SimpleMD again."
   Delete "$INSTDIR\user-path.exe"
   Delete "$INSTDIR\THIRD-PARTY.txt"
   Delete "$INSTDIR\bin\simplemd-blood.exe"
   RMDir "$INSTDIR\bin"
-  Delete "$SMPROGRAMS\SimpleMD Blood.lnk"
+  Delete "$SMPROGRAMS\${MENU}.lnk"
   DeleteRegKey HKCU "${KEY}"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP}"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${INNER}"
   DeleteRegKey HKCU "${CHOICE}"
-  DeleteRegValue HKCU "Software\RegisteredApplications" "${APP}"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "${INNER}"
   DeleteRegKey HKCU "Software\SimpleMD Blood\Capabilities"
   DeleteRegKey /ifempty HKCU "Software\SimpleMD Blood"
   DeleteRegKey HKCU "Software\Classes\SimpleMDBlood.Markdown"

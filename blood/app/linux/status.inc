@@ -3,7 +3,7 @@
 typedef struct { const char *label; int tag; } StatusAction;
 static const StatusAction status_actions[]={
     {"Settings…",97},{"New Window",2},{"New File",3},{"Open…",1},
-    {"Editing Mode",8},{"Appearance",0},{"Quit SimpleMD Blood",7}
+    {"Editing Mode",8},{"Appearance",0},{"Quit SimpleMD",7}
 };
 static const char *const status_modes[]={"Live Preview","Side by Side","Source"};
 static const char *const status_themes[]={"System","Light","Dark"};
@@ -59,7 +59,7 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme,uint32_t login
     }
     if (tray || !gdk_display_get_default()) return;
     tray=gtk_status_icon_new_from_icon_name("text-x-generic");
-    gtk_status_icon_set_tooltip_text(tray,"SimpleMD Blood");
+    gtk_status_icon_set_tooltip_text(tray,"SimpleMD");
     g_signal_connect(tray,"activate",G_CALLBACK(show_status),NULL);
     g_signal_connect(tray,"popup-menu",G_CALLBACK(status_popup),NULL);
 }

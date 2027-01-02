@@ -24,9 +24,9 @@ NOTES.mkdir(exist_ok=True)
 SETTINGS = HOME/".config/simplemd-blood"
 NAME = "SimpleMD Blood.exe" if win else "simplemd-blood"
 results, count, case_name = [], 0, ""
-SUMS = {"SimpleMD-Blood-macOS-arm64.dmg": "7dfc593ae74218ccd06fc7d98f16b8c894b69f1f6223af848e14e829722540da",
-        "SimpleMD-Blood-Windows-x64-Setup.exe": "afb9d2cd8bad4208ebfd922febe37148d2daaf4808d957a6cd2e5805c33af21e",
-        "SimpleMD-Blood-Linux-x64.deb": "3ce31f2f678597ca6ffc9bdc26accaa09825364f45a2b85ce6392ce27b52ee49"}
+SUMS = {"SimpleMD-macOS-arm64.dmg": "7dfc593ae74218ccd06fc7d98f16b8c894b69f1f6223af848e14e829722540da",
+        "SimpleMD-Windows-x64-Setup.exe": "afb9d2cd8bad4208ebfd922febe37148d2daaf4808d957a6cd2e5805c33af21e",
+        "SimpleMD-Linux-x64.deb": "3ce31f2f678597ca6ffc9bdc26accaa09825364f45a2b85ce6392ce27b52ee49"}
 
 
 def note(what, ok=None, **more):
@@ -100,7 +100,7 @@ def start(path=None):
     args = [str(path)] if path else []
     if mac:
         # The first time a Mac asks about an app from the internet, and open waits for the answer.
-        opening = sp.Popen(["open", "-a", "/Applications/SimpleMD Blood.app", *args])
+        opening = sp.Popen(["open", "-a", "/Applications/SimpleMD.app", *args])
         for _ in range(20):
             time.sleep(1)
             if opening.poll() is not None:
@@ -131,7 +131,7 @@ def to_end():
 def front():
     """Back to our window, as a click on its icon in the Dock does it. Edge's welcome page covers it on a new Windows."""
     if mac and alive():
-        run("open", "-a", "/Applications/SimpleMD Blood.app")
+        run("open", "-a", "/Applications/SimpleMD.app")
         time.sleep(1)
     elif win:
         import win32gui
@@ -144,7 +144,7 @@ def front():
                 win32gui.PostMessage(w, 16, 0, 0)
         time.sleep(1)
         for w, kind, title in found:
-            if title.endswith("| SimpleMD Blood") and win32gui.IsWindowVisible(w):
+            if title.endswith("| SimpleMD") and win32gui.IsWindowVisible(w):
                 left, top, right, _ = win32gui.GetWindowRect(w)
                 click((left+right)/2, top+12)
                 break
@@ -291,13 +291,13 @@ def install():
         place = Path(os.environ["RUNNER_TEMP"])/"blood-volume"
         place.mkdir()
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", place, package)
-        note("the image holds the app and a way to Applications", (place/"SimpleMD Blood.app").exists() and (place/"Applications").exists())
-        run("ditto", place/"SimpleMD Blood.app", "/Applications/SimpleMD Blood.app")
+        note("the image holds the app and a way to Applications", (place/"SimpleMD.app").exists() and (place/"Applications").exists())
+        run("ditto", place/"SimpleMD.app", "/Applications/SimpleMD.app")
         run("hdiutil", "detach", place)
-        run("xattr", "-r", "-w", "com.apple.quarantine", mark, "/Applications/SimpleMD Blood.app")
-        said = run("spctl", "-a", "-vv", "-t", "exec", "/Applications/SimpleMD Blood.app", check=False)
+        run("xattr", "-r", "-w", "com.apple.quarantine", mark, "/Applications/SimpleMD.app")
+        said = run("spctl", "-a", "-vv", "-t", "exec", "/Applications/SimpleMD.app", check=False)
         note("Apple has checked the app", "accepted" in said and "Notarized" in said, said=said)
-        size = sum(f.stat().st_size for f in Path("/Applications/SimpleMD Blood.app").rglob("*") if f.is_file() and not f.is_symlink())
+        size = sum(f.stat().st_size for f in Path("/Applications/SimpleMD.app").rglob("*") if f.is_file() and not f.is_symlink())
         note("installed size is 5.8 MB", size == 5812306, bytes=size)
     elif win:
         Path(str(package)+":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
@@ -326,7 +326,7 @@ def install():
             run(package, "/S", limit=120)
         place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
         note("installs for this account", (place/"SimpleMD Blood.exe").exists())
-        note("is in the Start menu", (Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD Blood.lnk").exists())
+        note("is in the Start menu", (Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD 0.6.lnk").exists())
         kill()
         fresh = run("powershell", "-NoProfile", "-Command",
                     "$env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User'); simplemd-blood --version")
@@ -522,7 +522,7 @@ def export():
 
 def paper():
     """Every piece of a page on paper, looked at as a picture."""
-    exe = "/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" if mac else "/usr/bin/simplemd-blood" if linux else \
+    exe = "/Applications/SimpleMD.app/Contents/MacOS/simplemd-blood" if mac else "/usr/bin/simplemd-blood" if linux else \
         str(Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood/SimpleMD Blood.exe")
     done = sp.run([sys.executable, "-B", str(Path(__file__).resolve().parents[2]/"app/proof/paper_picture.py"), exe, str(OUT/"paper")],
                   capture_output=True, text=True, encoding="utf-8", timeout=120)
@@ -825,7 +825,7 @@ def beside():
         quit_old()
         leave()
     if mac:
-        said = run("/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood", "--install-command")
+        said = run("/Applications/SimpleMD.app/Contents/MacOS/simplemd-blood", "--install-command")
         found = re.findall(r"(/\S*simplemd-blood)", said)
         note("the Terminal command gets installed", bool(found) and Path(found[0]).exists(), said=said)
         before["command"] = found[0] if found else ""
@@ -834,7 +834,7 @@ def beside():
 def remove():
     kept = fingerprint(NOTES)
     if mac:
-        shutil.rmtree("/Applications/SimpleMD Blood.app")
+        shutil.rmtree("/Applications/SimpleMD.app")
         note("only its link is left to remove", not before.get("command") or Path(before["command"]).is_symlink())
     elif win:
         place = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
@@ -852,13 +852,136 @@ def remove():
     note("the default editor is the same after removing", default_app() == before["default"], now=default_app())
 
 
+def dialogs():
+    """After every dialog the next letters belong to the note again, without a click."""
+    config("autosave = false\n")
+    top = ["ctrl", "g"] if mac else ["cmd", "g"]
+    serial = 0
+    path = put("Dialogs 0.md", "")
+
+    def fresh(extra=""):
+        """A note of its own per try, so nothing from one try can help the next."""
+        nonlocal path, serial
+        serial += 1
+        path = put(f"Dialogs {serial}.md", "".join(f"Line {i}.\n\n" for i in range(1, 12))+extra)
+        start(path)
+        seen = see("Line 3", 20)
+        keys("cmd", "alt", "1")
+        time.sleep(.8)
+        return seen
+
+    def typed(what, target=None):
+        """Letters, Save, and a look in the file. If they are missing, the same again after a click."""
+        time.sleep(1)
+        look(what.replace(" ", "-").replace(",", "")+"-closed")
+        write("zqk")
+        time.sleep(.6)
+        keys("cmd", "s")
+        time.sleep(1.2)
+        place = target or path
+        ok = place.exists() and "zqk" in place.read_text(encoding="utf-8")
+        more = {}
+        if not ok:
+            look(what.replace(" ", "-").replace(",", "")+"-missing")
+            press("Line 3") or press("Line 2")
+            write("wvx")
+            time.sleep(.6)
+            keys("cmd", "s")
+            time.sleep(1.2)
+            more["after a click"] = place.exists() and "wvx" in place.read_text(encoding="utf-8")
+        note("typing goes on after: "+what, ok, **more)
+        kill()
+        shutil.rmtree(SETTINGS/"drafts", ignore_errors=True)
+        for left in NOTES.glob(".drafts"):
+            shutil.rmtree(left, ignore_errors=True)
+
+    def opened(what, before):
+        """The dialog has to be there, or the try says nothing."""
+        time.sleep(1.5)
+        image = look(what.replace(" ", "-").replace(",", "")+"-open")
+        import numpy
+        change = float((abs(numpy.array(image).astype(int)-numpy.array(before).astype(int)).max(axis=2) > 24).mean())
+        if change < .004:
+            note("the dialog opens: "+what, False, change=change)
+
+    def attempt(what, show, close, extra="", target=None):
+        try:
+            fresh(extra)
+            before = screen()
+            show()
+            opened(what, before)
+            close()
+            typed(what, target() if target else None)
+        except Exception as error:
+            note("the try ran to its end: "+what, False, error=repr(error)[:300])
+            kill()
+
+    escape = lambda: keys("Escape")
+    cancel = lambda: press("Cancel") or note("a Cancel button is there", False)
+    enter = lambda: keys("Return")
+    palette = lambda name: lambda: command(name)
+
+    attempt("nothing", lambda: keys("cmd", "f"), escape)
+    attempt("Go to Line, OK", lambda: keys(*top), lambda: (write("5"), enter()))
+    attempt("Go to Line, Escape", lambda: keys(*top), escape)
+    attempt("Go to Line, Cancel", lambda: keys(*top), cancel)
+    attempt("Go to Line from the palette, OK", palette("Go to Line"), lambda: (write("5"), enter()))
+    attempt("Open, Escape", lambda: keys("cmd", "o"), escape)
+    attempt("Open, Cancel", lambda: keys("cmd", "o"), cancel)
+    attempt("Save As, Escape", lambda: keys("cmd", "shift", "s"), escape)
+    attempt("Save As, Cancel", lambda: keys("cmd", "shift", "s"), cancel)
+    attempt("Save As, OK", lambda: keys("cmd", "shift", "s"), lambda: (keys("cmd", "a"), write(f"Dialogs as {serial}"), enter(), time.sleep(1.5)),
+            target=lambda: max(NOTES.glob(f"Dialogs as {serial}*"), key=lambda p: p.stat().st_mtime, default=path))
+    attempt("Export as PDF, Escape", palette("Export as PDF"), escape)
+    attempt("Export as PDF, OK", palette("Export as PDF"), lambda: (enter(), time.sleep(3), win and front()))
+    attempt("Print, Escape", lambda: keys("cmd", "p"), lambda: (time.sleep(2), escape()))
+    attempt("Find, closed with Escape after a search", lambda: (keys("cmd", "f"), time.sleep(.5), write("Line 4")), escape)
+    attempt("Settings, closed", lambda: keys("cmd", "," if mac else "comma"), lambda: keys("cmd", "w") if mac else escape())
+
+    def conflict():
+        write("mine")
+        replace(path, path.read_text(encoding="utf-8").replace("Line 1.", "theirs Line 1."))
+        time.sleep(2.5)
+        command("Compare Versions")
+    attempt("Compare Versions, Escape", conflict, lambda: (escape(), time.sleep(.5), keys("cmd", "shift", "p"), time.sleep(.7), escape()))
+    attempt("Compare Versions, Save My Version", conflict, lambda: press("Save My Version"))
+
+    def unsaved():
+        write("new words")
+        time.sleep(.5)
+        keys("cmd", "w")
+    attempt("the question about unsaved words, Escape", unsaved, escape)
+    attempt("the question about unsaved words, Cancel", unsaved, cancel)
+
+    def elsewhere():
+        if mac:
+            run("open", "-a", "TextEdit" if Path("/System/Applications/TextEdit.app").exists() else "Finder")
+        elif win:
+            sp.Popen(["notepad.exe"])
+        else:
+            sp.Popen(["xterm"])
+        time.sleep(2)
+
+    def back():
+        if mac:
+            run("open", "-a", "/Applications/SimpleMD.app")
+        elif win:
+            keys("alt", "Tab")
+        else:
+            run("xdotool", "search", "--name", path.stem, "windowactivate", "--sync", check=False)
+        time.sleep(1)
+    attempt("another app and back", elsewhere, back)
+    config("")
+
+
 CASES = [("install", install), ("first", first), ("typing", typing), ("writing", writing), ("mdx", mdx), ("export", export), ("paper", paper),
          ("agent", agent), ("both", lambda: both("default", "")), ("both-manual", lambda: both("manual", "autosave = false\n")),
          ("commit", commit), ("crash", lambda: crash("default", "")), ("crash-manual", lambda: crash("manual", "autosave = false\n")),
-         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen)]
+         ("stale", stale), ("big", big), ("dark", dark), ("latest", latest), ("beside", beside), ("remove", remove), ("chosen", chosen), ("dialogs", dialogs)]
 # Two machines per system share the cases, so that each walk is half as long. Every machine installs the download itself.
 PARTS = dict(writing="install first typing writing mdx export paper big beside remove chosen",
-             changes="install agent both both-manual commit crash crash-manual stale dark latest")
+             changes="install agent both both-manual commit crash crash-manual stale dark latest",
+             dialogs="install dialogs")
 for case_name, job in CASES:
     if case_name not in PARTS[os.environ["PART"]].split():
         continue

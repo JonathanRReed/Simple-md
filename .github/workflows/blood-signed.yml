@@ -47,12 +47,12 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           mkdir plain signed
-          ditto -x -k ci/SimpleMD-Blood-macOS-arm64.zip plain
+          ditto -x -k ci/SimpleMD-macOS-arm64.zip plain
           tool="$GITHUB_WORKSPACE/blood/packaging/signed"
-          python3 -B "$tool/delta.py" apply "plain/SimpleMD Blood.app" "$tool/app.json" "signed/SimpleMD Blood.app"
-          codesign --verify --deep --strict --verbose=2 "signed/SimpleMD Blood.app"
+          python3 -B "$tool/delta.py" apply "plain/SimpleMD.app" "$tool/app.json" "signed/SimpleMD.app"
+          codesign --verify --deep --strict --verbose=2 "signed/SimpleMD.app"
           mkdir out
-          "$tool/image" "signed/SimpleMD Blood.app" "$RUNNER_TEMP/out/SimpleMD-Blood-macOS-arm64.dmg"
+          "$tool/image" "signed/SimpleMD.app" "$RUNNER_TEMP/out/SimpleMD-macOS-arm64.dmg"
           shasum -a 256 out/*
       - name: Read which image was signed
         id: made
@@ -73,13 +73,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/out"
-          python3 -B blood/packaging/signed/delta.py apply "$RUNNER_TEMP/made/SimpleMD-Blood-macOS-arm64.dmg" \
-            blood/packaging/signed/image.json "$RUNNER_TEMP/out/SimpleMD-Blood-macOS-arm64.dmg"
-          shasum -a 256 "$RUNNER_TEMP/out/SimpleMD-Blood-macOS-arm64.dmg"
+          python3 -B blood/packaging/signed/delta.py apply "$RUNNER_TEMP/made/SimpleMD-macOS-arm64.dmg" \
+            blood/packaging/signed/image.json "$RUNNER_TEMP/out/SimpleMD-macOS-arm64.dmg"
+          shasum -a 256 "$RUNNER_TEMP/out/SimpleMD-macOS-arm64.dmg"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: signed-mac-image
-          path: ${{ runner.temp }}/out/SimpleMD-Blood-macOS-arm64.dmg
+          path: ${{ runner.temp }}/out/SimpleMD-macOS-arm64.dmg
           if-no-files-found: error
           retention-days: 14
   # A Mac keeps the process of an app it refused, and that holds up the next one of the same name.
@@ -119,8 +119,8 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           WANT: ${{ matrix.want }}
         run: |
-          shasum -a 256 "$RUNNER_TEMP/download/SimpleMD-Blood-macOS-arm64.dmg"
-          blood/packaging/signed/first-open "$RUNNER_TEMP/download/SimpleMD-Blood-macOS-arm64.dmg" "$RUNNER_TEMP/pictures" "$WANT"
+          shasum -a 256 "$RUNNER_TEMP/download/SimpleMD-macOS-arm64.dmg"
+          blood/packaging/signed/first-open "$RUNNER_TEMP/download/SimpleMD-macOS-arm64.dmg" "$RUNNER_TEMP/pictures" "$WANT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

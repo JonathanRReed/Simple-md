@@ -212,7 +212,7 @@ static void quitFromStatus(NSStatusBarButton *button) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification
         object:nil queue:nil usingBlock:^(NSNotification *note) {
             NSMenu *menu=note.object;
-            if (![[menu itemWithTag:7].title isEqual:@"Quit SimpleMD Blood"]) return;
+            if (![[menu itemWithTag:7].title isEqual:@"Quit SimpleMD"]) return;
             dispatch_async(dispatch_get_main_queue(),^{
                 [menu cancelTracking];
                 press(menu,7);
@@ -240,7 +240,7 @@ static BOOL advance(void) {
             }
         }
         NSStatusBarButton *candidate=view(w.contentView,@"NSStatusBarButton");
-        if ([candidate.toolTip isEqual:@"SimpleMD Blood"]) status=candidate;
+        if ([candidate.toolTip isEqual:@"SimpleMD"]) status=candidate;
     }
     logState(@"documents=%ld panels=%ld policy=%ld key=%@ modal=%@ status=%@",
              (long)documents,(long)panels,(long)NSApp.activationPolicy,NSApp.keyWindow,NSApp.modalWindow,status);

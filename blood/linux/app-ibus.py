@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as folder:
     time.sleep(2)
     app=subprocess.Popen([sys.argv[1],note])
     try:
-        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD Blood").splitlines()[0]
+        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD").splitlines()[0]
         call("xdotool","windowfocus",wid)
         time.sleep(.5)
         keys("ctrl+alt+3")

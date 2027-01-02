@@ -127,7 +127,7 @@ def menus(editor, wid, note):
         bars=[n for n in objects(at.Registry.getDesktop(0)) if n.getRole()==at.ROLE_MENU_BAR]
         assert len(bars)==2,bars
         other=next(n for n in bars if n!=bar)
-        windows=call("xdotool","search","--onlyvisible","--name","SimpleMD Blood").splitlines()
+        windows=call("xdotool","search","--onlyvisible","--name","SimpleMD").splitlines()
         call("xdotool","windowfocus",next(w for w in windows if w!=wid))
         press(other[1])
         expect(other[1])
@@ -152,7 +152,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env=dict(os.environ,HOME=tmp,SIMPLEMD_BLOOD_HOME=str(root/"profile"),LANG="C.UTF-8")
     p=subprocess.Popen([sys.argv[1],note],env=env)
     try:
-        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD Blood").splitlines()[0]
+        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD").splitlines()[0]
         call("xdotool","windowfocus",wid)
         time.sleep(.45)
         assert target("Harbor").getRoleName()=="heading"
@@ -212,7 +212,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env=dict(os.environ,HOME=tmp,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=tmp,LANG="C.UTF-8")
     p=subprocess.Popen([sys.argv[1],note],env=env)
     try:
-        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD Blood").splitlines()[0]
+        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD").splitlines()[0]
         call("xdotool","windowfocus",wid)
         target("Markdown")
         at.Registry.registerEventListener(received,"object:announcement")
@@ -348,7 +348,7 @@ with tempfile.TemporaryDirectory() as tmp:
         print("AT-SPI tab order, state, switching and keyboard focus passed")
     at.Registry.registerEventListener(on_focus,"object:state-changed:focused")
     try:
-        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD Blood").splitlines()[0]
+        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD").splitlines()[0]
         call("xdotool","windowfocus",wid)
         target("Markdown")
         key("ctrl+1","ctrl+alt+3")

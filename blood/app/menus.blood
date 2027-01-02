@@ -208,11 +208,11 @@ fn menu_book(editable: bool) -> MenuBook { platform_menu(editable,std.os.target_
 fn platform_menu(editable: bool,os: u8) -> MenuBook {
     let book = MenuBook {}
     let mac=os==1
-    book.menu_again("SimpleMD Blood")
-    book.item(if os==1 { -1 } else { ABOUT }, "About SimpleMD Blood", "", 0)
+    book.menu_again("SimpleMD")
+    book.item(if os==1 { -1 } else { ABOUT }, "About SimpleMD", "", 0)
     book.item(SETTINGS, "Settings…", ",", CMD)
     if os==1 { book.item(-6, "Install Command…", "", 0) }
-    book.item(QUIT, "Quit SimpleMD Blood", "q", CMD)
+    book.item(QUIT, "Quit SimpleMD", "q", CMD)
     book.menu("File", 1, 0)
     book.item(NEW_DOCUMENT, "New", "n", CMD | HIDDEN)
     book.item(NEW_TAB, "New Tab", "t", CMD)

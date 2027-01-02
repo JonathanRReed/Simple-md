@@ -46,7 +46,7 @@ void sm_about(const uint8_t *version, size_t n) {
         if (logo) gtk_about_dialog_set_logo(GTK_ABOUT_DIALOG(panel), logo);
         else gtk_about_dialog_set_logo_icon_name(GTK_ABOUT_DIALOG(panel), "simplemd-blood");
     }
-    gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(panel), "SimpleMD Blood");
+    gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(panel), "SimpleMD");
     gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(panel), number);
     gtk_about_dialog_set_copyright(GTK_ABOUT_DIALOG(panel), "Jonathan Ray Reed\nMIT License");
     gtk_dialog_run(GTK_DIALOG(panel));

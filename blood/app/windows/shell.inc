@@ -21,7 +21,7 @@ static string choose_file(const wchar_t *filter, const wchar_t *ext = nullptr) {
     if (!(ext ? GetSaveFileNameW(&picker) : GetOpenFileNameW(&picker))) return {};
     auto path = slash(name.data());
     if (path.empty())
-        MessageBoxW(picker.hwndOwner, L"Choose a file on a local drive. Network shares are not supported.", L"SimpleMD Blood", MB_OK);
+        MessageBoxW(picker.hwndOwner, L"Choose a file on a local drive. Network shares are not supported.", L"SimpleMD", MB_OK);
     return path;
 }
 static void dropped(HDROP drop, u64 host) {
@@ -233,7 +233,7 @@ u32 sm_retry_export(const u8 *reason,size_t n) {
         fprintf(stderr,"export error: %.*s\n",int(n),reason);
         return sm_output_proof() && !strcmp(getenv("SIMPLEMD_BLOOD_OUTPUT_TEST"),"retry") && !retries++;
     }
-    return MessageBoxW(GetActiveWindow(),text.c_str(),L"SimpleMD Blood",MB_RETRYCANCEL|MB_ICONERROR)==IDRETRY;
+    return MessageBoxW(GetActiveWindow(),text.c_str(),L"SimpleMD",MB_RETRYCANCEL|MB_ICONERROR)==IDRETRY;
 }
 }
 static bool html_panel;

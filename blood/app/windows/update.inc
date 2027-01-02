@@ -76,9 +76,9 @@ extern "C" u32 sm_update_prompt() {
     TASKDIALOGCONFIG cfg{};
     cfg.cbSize=sizeof cfg;
     cfg.hwndParent=GetActiveWindow();
-    cfg.pszWindowTitle=L"SimpleMD Blood";
+    cfg.pszWindowTitle=L"SimpleMD";
     cfg.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION;
-    auto message=L"SimpleMD Blood "+wide(sm_package.version,strlen(sm_package.version))+L" is ready to install.";
+    auto message=L"SimpleMD "+wide(sm_package.version,strlen(sm_package.version))+L" is ready to install.";
     cfg.pszMainInstruction=message.c_str();
     cfg.pszContent=L"If you choose Later, the update will install when you quit.";
     cfg.cButtons=2;

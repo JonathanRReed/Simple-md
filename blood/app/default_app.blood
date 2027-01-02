@@ -83,7 +83,7 @@ fn association_result(raw:str) -> str {
         }
     }
     let messages:Vec<str>=[]
-    if !changed.is_empty() { messages.push("SimpleMD Blood now opens ${std.text.join(changed,", ")}.") }
+    if !changed.is_empty() { messages.push("SimpleMD now opens ${std.text.join(changed,", ")}.") }
     if !refused.is_empty() { messages.push("macOS declined ${std.text.join(refused,", ")}.") }
     if !missing.is_empty() { messages.push("macOS does not recognize ${std.text.join(missing,", ")}.") }
     if messages.is_empty() { return "Invalid default app result." }
