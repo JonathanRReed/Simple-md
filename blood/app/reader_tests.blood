@@ -159,5 +159,10 @@ test "scroll fade asks for no timer at rest and just one deadline with reduced m
         wait=std.u64.MAX
         assert scroll.update(20.0,1120,motion,mut wait)==0
         assert scroll.until==0 && wait==std.u64.MAX
+        // Scroll bars that always show need no timer either.
+        scroll.always=true
+        assert scroll.update(20.0,1200,motion,mut wait)==255
+        assert scroll.update(40.0,1300,motion,mut wait)==255
+        assert scroll.until==0 && wait==std.u64.MAX
     }
 }

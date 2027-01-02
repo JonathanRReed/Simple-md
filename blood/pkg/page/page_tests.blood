@@ -477,8 +477,9 @@ test "deleted text contrast is at least 4.5:1 across all eight palettes on paper
                 }
                 for system in [t.back,0u32,0xffffffu32,0xcc3300u32,0x888888u32] {
                     let resolved=t.resolve_accent(system)
-                    assert wcag_contrast(resolved,t.back)>=3.0
-                    if wcag_contrast(system,t.back)>=3.0 { assert resolved==system }
+                    let least=if family==3 { 7.0 } else { 4.5 }
+                    assert wcag_contrast(resolved,t.back)>=least
+                    if wcag_contrast(system,t.back)>=least { assert resolved==system }
                 }
                 assert t.underline_ink()==if family==0 { t.accent } else { t.link }
                 if family==0 { assert t.link==t.ink }

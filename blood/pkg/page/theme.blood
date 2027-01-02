@@ -220,19 +220,21 @@ priv fn brightness(rgb:u32) -> f64 {
     0.05+0.2126*linear_channel(rgb>>16)+0.7152*linear_channel(rgb>>8)+0.0722*linear_channel(rgb)
 }
 
+// Names and labels take the accent too, so it has the contrast of text.
 // Keep the hue, mixing only as far towards white or black as necessary.
 pub fn Theme.resolve_accent(t:Theme,system:u32) -> u32 {
     let ink=t.custom_accent ?? system
+    let least=if t.family==3 { 7.0f64 } else { 4.5 }
     let paper=brightness(t.back)
     let value=brightness(ink)
-    if value>=3.0*paper || paper>=3.0*value { return ink }
+    if value>=least*paper || paper>=least*value { return ink }
     let end=if paper<0.23 { 0xffffffu32 } else { 0u32 }
     let low=0u32
     let high=100u32
     while low+1<high {
         let mid=(low+high)/2
         let candidate=brightness(mix(end,ink,mid))
-        if candidate>=3.0*paper || paper>=3.0*candidate { high=mid } else { low=mid }
+        if candidate>=least*paper || paper>=least*candidate { high=mid } else { low=mid }
     }
     mix(end,ink,high)
 }

@@ -328,6 +328,7 @@ uint32_t sm_increase_contrast(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
 }
 
+uint32_t sm_always_scroll(void) { return NSScroller.preferredScrollerStyle==NSScrollerStyleLegacy; }
 uint32_t sm_reduce_motion(void) {
     const char *setting=getenv("SIMPLEMD_BLOOD_TEST_REDUCE");
     if (privateFind && setting && getenv("SIMPLEMD_BLOOD_EDIT_ONLY")) return !strcmp(setting,"1");

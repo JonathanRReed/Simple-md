@@ -38,6 +38,7 @@ void sm_start(uint32_t testing) {
     if (!offscreen) follow_dark();
 }
 uint32_t sm_increase_contrast(void) { return getenv("SIMPLEMD_BLOOD_TEST_CONTRAST") != NULL; }
+uint32_t sm_always_scroll(void) { return 0; }
 uint32_t sm_reduce_motion(void) {
     if (offscreen) {
         const char *test=getenv("SIMPLEMD_BLOOD_TEST_REDUCE");
