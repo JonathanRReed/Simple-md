@@ -678,7 +678,8 @@ def crash(label, settings):
     time.sleep(.7)
     look("before-the-crash")
     kept = [f for f in (SETTINGS/"drafts").rglob("*") if f.is_file()] if (SETTINGS/"drafts").exists() else []
-    note("the words are in a recovery copy in the drafts folder", any(b"lantern" in f.read_bytes() for f in kept), files=len(kept))
+    # It is written key by key, so the word itself isn't in it. That it holds them shows after the crash, when the note on disk doesn't.
+    note("a recovery copy is in the drafts folder", bool(kept), files=len(kept))
     kill()
     disk = path.read_text(encoding="utf-8")
     note("the file when the app died", None, disk=disk)

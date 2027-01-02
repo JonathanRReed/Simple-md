@@ -3034,8 +3034,9 @@ static bool event_is_close_key(NSEvent *e) {
 }
 
 // Only the document app knows which menu items it validates itself.
-static bool (*document_shortcut)(NSMenu *, NSEvent *);
-__attribute__((visibility("hidden"))) void blood_ui_document_shortcuts(bool (*dispatch)(NSMenu *, NSEvent *)) {
+// 0: not the app's, 1: done, 2: no menu may take this key, it goes to the window with the letters.
+static int (*document_shortcut)(NSMenu *, NSEvent *);
+__attribute__((visibility("hidden"))) void blood_ui_document_shortcuts(int (*dispatch)(NSMenu *, NSEvent *)) {
     document_shortcut = dispatch;
 }
 
@@ -3128,7 +3129,8 @@ static bool menu_bar_perform_key(NSEvent *e, bool skip_close_key) {
         NSMenu *sub = top.submenu;
         if (!sub || sub == skip_menu) continue;
         if (document_mode && sub == g_edit_menu) continue;
-        if (document_shortcut && document_shortcut(sub, e)) return true;
+        int shortcut = document_shortcut ? document_shortcut(sub, e) : 0;
+        if (shortcut) return shortcut == 1;
         if (sub == g_edit_menu && match_blood_edit_key(e, NULL, NULL)) return false;
         if ([sub performKeyEquivalent:e]) return true;
     }

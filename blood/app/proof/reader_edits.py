@@ -1,5 +1,4 @@
 """Resolve links, notes and prose again after in-memory edits and undo."""
-import sys
 from drive_cases import prove, source
 
 def replace(text, old, new):
@@ -53,6 +52,6 @@ prove([
         "menu 51","menu 54","menu 187","to 750 585","reader-idle","info-has 2 words · 10 characters"]),
 ])
 
-if sys.platform != "darwin":
-    prove([(f"edges{mode}", ["North"], [f"menu {mode}", "menu 33", "carets 5,5", "menu 32", "carets 0,0"])
-           for mode in (51, 59, 84)])
+keys = ["key 63233 1", "carets 5,5", "key 63232 1", "carets 0,0"]
+prove([(f"edges{mode}", ["North"], [f"menu {mode}", "menu 33", "carets 5,5", "menu 32", "carets 0,0", *keys])
+       for mode in (51, 59, 84)])
