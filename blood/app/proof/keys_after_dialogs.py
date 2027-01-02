@@ -27,6 +27,12 @@ def page(show):
     time.sleep(.5)
     show()
     time.sleep(3)
+    # The first look for printers makes macOS ask about the local network, in a window of its own.
+    asked = run("osascript", "-e", 'tell application "System Events" to tell process "UserNotificationCenter" to '
+                'click (first button of window 1 whose name starts with "Don")', check=False)
+    if "button" in asked and "rror" not in asked:
+        print("    answered a question from macOS", flush=True)
+        time.sleep(1)
     keys("Escape")
     time.sleep(1)
     keys("cmd", "alt", "1")
@@ -49,6 +55,8 @@ TRIES = {
     "Go to Line, Escape": lambda: line(lambda: keys("Escape")),
     "Open": lambda: panel("cmd", "o"),
     "Save As": lambda: panel("cmd", "shift", "s"),
+    "Save As from the Find bar": lambda: (keys("cmd", "f"), time.sleep(.5), panel("cmd", "shift", "s"), time.sleep(.8), keys("Escape")),
+    "Second window": lambda: (palette("New Window"), time.sleep(2), keys("cmd", "w")),
     "Settings": lambda: (keys("cmd", ","), time.sleep(1.5), keys("cmd", "w")),
     "Print": lambda: page(lambda: keys("cmd", "p")),
     "Export": lambda: page(lambda: palette("Export as PDF")),

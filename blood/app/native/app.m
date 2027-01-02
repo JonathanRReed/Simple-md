@@ -56,16 +56,17 @@ static NSInteger popupTag;
 static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally]; [testFindBoard releaseGlobally]; } }
 static NSWindow *current(void) { return testBoard ? testWindow : NSApp.keyWindow; }
 // When a dialog or a window closes, AppKit leaves the keyboard with no window, and typing would go nowhere until a click.
-static void giveKeys(NSWindow *window, NSResponder *field) {
-    if (!window.visible) return;
-    [window makeKeyWindow];
-    if (window.firstResponder == window && field) [window makeFirstResponder:field];
-}
 static NSModalResponse keepKeys(NSModalResponse (^dialog)(void)) {
     NSWindow *before = NSApp.keyWindow;
     NSResponder *field = before.firstResponder;
+    // A text field types through a view that AppKit takes away again.
+    if ([field isKindOfClass:NSTextView.class] && [(NSTextView *)field isFieldEditor])
+        field = (NSResponder *)[(NSTextView *)field delegate];
     NSModalResponse answer = dialog();
-    giveKeys(before,field);
+    if (before.visible && before.onActiveSpace) {
+        [before makeKeyWindow];
+        if (before.firstResponder == before && field) [before makeFirstResponder:field];
+    }
     return answer;
 }
 static NSMutableDictionary<NSNumber *, NSArray *> *watches;
@@ -355,8 +356,9 @@ void sm_attach(uint64_t host) {
                         // Spotlight and the like take the keyboard too, but then the window is still there.
                         if (left.visible || !NSApp.active || NSApp.keyWindow || NSApp.modalWindow) return;
                         for (NSWindow *window in NSApp.orderedWindows) {
-                            if (!window.visible || !host_of(window)) continue;
-                            giveKeys(window,nil);
+                            // Never a note on another desktop: words would land where nobody sees them.
+                            if (!window.visible || !window.onActiveSpace || !window.canBecomeMainWindow) continue;
+                            [window makeKeyWindow];
                             return;
                         }
                     });
@@ -673,11 +675,7 @@ void sm_open_panel(void) {
         }
         NSOpenPanel *p = NSOpenPanel.openPanel;
         p.allowsMultipleSelection = YES;
-        NSWindow *before = NSApp.keyWindow;
-        NSResponder *field = before.firstResponder;
         [p beginWithCompletionHandler:^(NSModalResponse r) {
-            // The note stayed in reach meanwhile, so another window may have the keyboard by now.
-            if (!NSApp.keyWindow || NSApp.keyWindow == p) giveKeys(before,field);
             if (r == NSModalResponseOK) openSelection(p.URLs);
         }];
     }

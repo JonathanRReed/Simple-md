@@ -56,7 +56,7 @@ Use local files for these checks.
   with an emoji. Confirm that only the intended text changed.
 * Turn Launch at Login on. Sign out and back in. Check for one reader window,
   then turn it off and repeat. Try Set default. Check that Default apps lets you
-  choose SimpleMD Blood. Try all five suffixes and check the recent list.
+  choose SimpleMD 0.6. Try all five suffixes and check the recent list.
 * Run `--install-command` with a new folder on the same NTFS volume. Check
   `simplemd-blood.exe --version`, paths with spaces and non-English letters,
   and the exit status in a terminal. The command leaves your PATH alone.
