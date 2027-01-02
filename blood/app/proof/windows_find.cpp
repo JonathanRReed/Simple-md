@@ -8,7 +8,7 @@ struct Surface {
     FindPanel find;
     HWND hwnd;
     int w, scale, zen;
-    unsigned back,ink;
+    unsigned back,ink,accent;
 } window;
 static Surface *surface(u64 host) { return host == 1 ? &window : nullptr; }
 static vector<string> status_lines;

@@ -12,7 +12,6 @@
     <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.preview</string>
     <key>NSExtensionPrincipalClass</key><string>BloodPreview</string>
     <key>NSExtensionAttributes</key><dict>
-      <key>QLIsDataBasedPreview</key><true/>
       <key>QLSupportsSearchableItems</key><false/>
       <key>QLSupportedContentTypes</key>
       <array><string>net.daringfireball.markdown</string><string>public.markdown</string>

@@ -1,8 +1,10 @@
 #!/bin/sh
 # Builds "blood/build/SimpleMD.app", signed ad hoc and not installed: ./build-app
 # --unsigned adds both Finder extensions and signs nothing, for proof/preview only.
+# --check-extensions checks signing of a separate bundle on GitHub only.
+# --with-extensions builds SimpleMD.app with both Finder extensions on GitHub only.
 # macOS registers a preview as soon as its app is opened, next to the one of
-# the installed SimpleMD. So the app people open does not contain it yet.
+# the installed SimpleMD. So the local app people open does not contain it yet.
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
@@ -20,35 +22,52 @@ cp "$here/../THIRD-PARTY.txt" "$app/Contents/Resources/"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
 cp "$here/../../resources/icon0.icns" "$app/Contents/Resources/icon0.icns"
 plutil -lint -s "$app/Contents/Info.plist"
-if [ "$1" = --unsigned ] || [ "$1" = --check-extensions ]; then
-    # Check a separate bundle on GitHub. Never launch it or register its providers.
+
+build_extensions() {
+    target_app=$1
+    src="$here/native/preview"
+    prev_contents="$target_app/Contents/PlugIns/BloodPreview.appex/Contents"
+    mkdir -p "$prev_contents/MacOS"
+    cp "$src/Info.plist" "$prev_contents/Info.plist"
+    plutil -lint -s "$prev_contents/Info.plist"
+    xcrun clang -O2 -fobjc-arc -Wall -Werror -target arm64-apple-macos13.0 \
+        -fapplication-extension -e _NSExtensionMain \
+        -framework Foundation -framework AppKit -framework QuickLookUI \
+        -framework CoreGraphics -framework CoreText -framework ImageIO \
+        "$src/BloodPreview.m" "$src/PreviewMarkdown.m" \
+        "$src/PreviewPictures.m" "$src/PreviewSource.m" \
+        -o "$prev_contents/MacOS/BloodPreview"
+    strip -x "$prev_contents/MacOS/BloodPreview" 2>/dev/null || true
+
+    thumb_contents="$target_app/Contents/PlugIns/BloodThumbnail.appex/Contents"
+    mkdir -p "$thumb_contents/MacOS"
+    cp "$src/Thumbnail.plist" "$thumb_contents/Info.plist"
+    plutil -lint -s "$thumb_contents/Info.plist"
+    xcrun swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$here/../build/swift-cache" \
+        -parse-as-library -application-extension -module-name BloodThumbnail \
+        -Xlinker -e -Xlinker _NSExtensionMain \
+        "$src/RegularFile.swift" "$src/Thumbnail.swift" "$src/ThumbnailCard.swift" \
+        -o "$thumb_contents/MacOS/BloodThumbnail"
+    strip -x "$thumb_contents/MacOS/BloodThumbnail" 2>/dev/null || true
+}
+
+if [ "$1" = --unsigned ] || [ "$1" = --check-extensions ] || [ "$1" = --with-extensions ]; then
     host="$app"
-    if [ "$1" = --check-extensions ]; then
+    if [ "$1" = --check-extensions ] || [ "$1" = --with-extensions ]; then
         [ "$GITHUB_ACTIONS" = true ] && [ "$RUNNER_OS" = macOS ] || exit 1
+    fi
+    if [ "$1" = --check-extensions ]; then
         check=$(mktemp -d "$RUNNER_TEMP/preview.XXXXXXXX")
         trap 'rm -rf "$check"' EXIT
         app="$check/SimpleMD.app"
         ditto "$host" "$app"
     fi
-    src="$here/native/preview"
-    extension() {
-        name=$1
-        plist=$2
-        shift 2
-        contents="$app/Contents/PlugIns/$name.appex/Contents"
-        mkdir -p "$contents/MacOS"
-        cp "$src/$plist" "$contents/Info.plist"
-        plutil -lint -s "$contents/Info.plist"
-        xcrun swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$here/../build/swift-cache" \
-            -parse-as-library -application-extension -module-name "$name" \
-            -Xlinker -e -Xlinker _NSExtensionMain "$src/RegularFile.swift" "$@" \
-            -o "$contents/MacOS/$name"
-    }
-    extension BloodPreview Info.plist "$src/Preview.swift" "$src/PreviewSource.swift" "$src/Pages.swift" "$src/Pictures.swift"
-    extension BloodThumbnail Thumbnail.plist "$src/Thumbnail.swift" "$src/ThumbnailCard.swift"
+    build_extensions "$app"
     if [ "$1" = --unsigned ]; then exit 0; fi
-    python3 "$here/../packaging/sign-mac.py" "$app"
-    app="$host"
+    if [ "$1" = --check-extensions ]; then
+        python3 "$here/../packaging/sign-mac.py" "$app"
+        app="$host"
+    fi
 fi
 if grep -q '^#define SM_UPDATE_ROOT ' "$here/shared/update_config.h"; then
     mkdir -p "$app/Contents/Frameworks"
