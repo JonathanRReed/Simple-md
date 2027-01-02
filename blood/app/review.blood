@@ -1,0 +1,108 @@
+/// A review owns no document edits. Restore still goes through the editor's
+/// checked replacement. Hold the disk comparison while that edit runs.
+namespace app
+
+@derive(std.Eq)
+enum ReviewPhase { Idle, Restoring, Restored, Cleared, Undoing }
+
+struct Review {
+    phase:ReviewPhase=.Idle
+    revision:u64=0
+    saved:page.ChangesOnDisk=page.ChangesOnDisk {}
+    hash:u64=0
+    length:u64=0
+}
+
+fn Pane.review_undo_available(p:Pane) -> bool {
+    p.review.revision==p.revision && !p.git_compare && !p.locked &&
+        ((p.review.phase==.Cleared && p.toast=="Marks cleared") ||
+         (p.review.phase==.Restored && p.toast=="Restored removed text."))
+}
+
+fn Pane.restore_change(mut p:Pane,o:Office) -> bool {
+    if p.pending_restore.is_some() || !p.restore_removal(o) { return false }
+    if !p.git_compare {
+        let saved=std.mem.replace(mut p.changes,page.ChangesOnDisk {})
+        p.review=Review { phase:.Restoring,revision:p.revision,hash:p.changes_hash,length:p.changes_len,saved:move saved }
+    }
+    true
+}
+
+fn Pane.clear_review(mut p:Pane) needs { page.Shaper,ui.WindowHost } {
+    if !p.page.changed.is_some() || p.pending_restore.is_some() { return }
+    let saved=std.mem.replace(mut p.changes,page.ChangesOnDisk {})
+    saved.span=p.page.changed
+    saved.marks=std.mem.take(mut p.page.marks)
+    saved.word_marks=std.mem.take(mut p.page.word_marks)
+    saved.removals=std.mem.take(mut p.page.removals)
+    p.review=Review { phase:.Cleared,revision:p.revision,hash:p.changes_hash,length:p.changes_len,saved:move saved }
+    p.page.clear_changes()
+    p.page.forget_all()
+    p.dismiss_removal()
+    p.changes_hash=0
+    p.changes_len=0
+    p.tell_action("Marks cleared")
+}
+
+fn Pane.mount_changes(mut p:Pane) needs { page.Shaper } {
+    p.page.changed=p.changes.span
+    p.page.marks=std.mem.take(mut p.changes.marks)
+    p.page.word_marks=std.mem.take(mut p.changes.word_marks)
+    p.page.removals=std.mem.take(mut p.changes.removals)
+    p.page.mark_index=.None
+    p.page.forget_all()
+    p.dirty=true
+}
+
+fn Pane.undo_review(mut p:Pane) needs { page.Shaper } {
+    if !p.review_undo_available() || !p.editor.commands.is_empty() || p.pending_restore.is_some() { return }
+    p.toast=""
+    p.toast_until=0
+    if p.review.phase==.Cleared {
+        p.changes=std.mem.replace(mut p.review.saved,page.ChangesOnDisk {})
+        p.changes_hash=p.review.hash
+        p.changes_len=p.review.length
+        p.review=Review {}
+        p.mount_changes()
+        return
+    }
+    // Read has no text client. Send the existing Undo in one desk turn,
+    // returning to Read before the frame is presented.
+    p.review.saved=std.mem.replace(mut p.changes,page.ChangesOnDisk {})
+    p.review.phase=.Undoing
+    let reading=p.editor.client==0
+    if reading { p.editor.commands.push(LIVE) }
+    p.editor.commands.push(UNDO)
+    if reading { p.editor.commands.push(EDIT) }
+    p.dirty=true
+}
+
+fn Pane.finish_review(mut p:Pane,papers:Vec<Paper>) needs { page.Shaper } {
+    let phase=p.review.phase
+    if phase==.Idle { return }
+    if phase==.Cleared || phase==.Restored {
+        if !p.review_undo_available() { p.review=Review {} }
+        return
+    }
+    if p.pending_restore.is_some() || !p.editor.commands.is_empty() { return }
+    let receipt=std.mem.replace(mut p.review,Review {})
+    if p.git_compare { return }
+    if p.revision==receipt.revision {
+        p.changes=move receipt.saved
+        return
+    }
+    if p.revision!=receipt.revision+1 || p.page.changed.is_some() { return }
+    let i=paper_of(papers,p.id) ?? { return }
+    let content=papers[i].content()
+    let hash=content_hash(content)
+    if phase==.Undoing && (receipt.length!=content.len() || receipt.hash!=hash) { return }
+    if phase==.Restoring && p.toast!="Restored removed text." { return }
+    p.changes=move receipt.saved
+    p.changes.recompare(content,papers[i].syntax())
+    p.changes_hash=hash
+    p.changes_len=content.len()
+    p.mount_changes()
+    if phase==.Restoring {
+        p.review=Review {phase:.Restored,revision:p.revision,hash:receipt.hash,length:receipt.length}
+    }
+}

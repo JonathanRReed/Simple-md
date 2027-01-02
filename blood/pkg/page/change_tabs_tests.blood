@@ -1,0 +1,59 @@
+namespace page
+
+test "four separate replacements stay inline and five collapse to one reversible paragraph" {
+    let before="A red boat went past a tall tree in the old port at high tide.\r\n"
+    let four="A blue boat came past a short tree in the new port at high tide.\r\n"
+    let five="A blue boat came past a short tree in the new port at low tide.\r\n"
+    let a=diff_document_changes(std.bytes.of_str(before),std.bytes.of_str(four),.None,.None,true)
+    assert a.removals.len()==4 && a.word_marks.len()==4
+    for r in a.removals { assert !r.grouped && r.tab_kind()==REPLACEMENT_TAB }
+    let b=diff_document_changes(std.bytes.of_str(before),std.bytes.of_str(five),.None,.None,true)
+    assert b.removals.len()==1 && b.word_marks.is_empty() && b.marks.len()==1
+    let r:view Removal=b.removals[0]
+    assert r.grouped && r.tab_kind()==GROUP_TAB && r.can_restore
+    assert r.expected_text==five[r.replace_from..r.replace_to]
+    assert "${five[0..r.replace_from]}${r.restore_text}${five[r.replace_to..five.len()]}"==before
+}
+
+test "group only above half and keep the paragraph's exact previous bytes" {
+    let before="Rain fell all day"
+    let a=diff_document_changes(std.bytes.of_str(before),std.bytes.of_str("Snow fell all night"),.None,.None,true)
+    assert a.removals.len()==2 && !a.removals[0].grouped
+    let b=diff_document_changes(std.bytes.of_str(before),std.bytes.of_str("Snow covered every trail"),.None,.None,true)
+    assert b.removals.len()==1 && b.removals[0].grouped && b.removals[0].restore_text==before
+}
+
+test "a removed word takes one box with a space on either side and no copyable bytes" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="Read the station log."
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.theme.inline_marks=true
+        let diff=diff_document_changes(std.bytes.of_str("Read the old station log."),std.bytes.of_str(raw),.None,.None,true)
+        p.removals=move diff.removals
+        while !p.settle(tree,doc.text()) {}
+        let hits=p.visible_removals()
+        assert hits.len()==1 && hits[0].hit.w>=28.0 && hits[0].hit.h>=28.0
+        let s:view Shown=p.blocks[0].laid.shown
+        assert s.text.view_of()==std.bytes.of_str("Read the \u{fffc} station log.")
+        assert s.plain(0,s.here())==raw
+    }
+}
+
+test "an adjacent rewrite and replacement have independent restore targets" {
+    let before="Red boats cross the lake.\n\nRecord local time on every chart.\n"
+    let after="New fixtures belong in a temporary directory.\n\nRecord UTC on every chart.\n"
+    let a=diff_document_changes(std.bytes.of_str(before),std.bytes.of_str(after),.None,.None,true)
+    assert a.removals.len()==2 && a.removals[0].grouped && !a.removals[1].grouped
+    let first:view Removal=a.removals[0]
+    assert first.restore_text=="Red boats cross the lake.\n"
+    assert first.expected_text==after[first.replace_from..first.replace_to]
+    assert "${first.restore_text}${after[first.replace_to..after.len()]}"=="Red boats cross the lake.\n\nRecord UTC on every chart.\n"
+    assert a.removals[1].expected_text.trim()=="UTC"
+}

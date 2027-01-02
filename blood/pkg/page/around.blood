@@ -116,7 +116,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         let paragraphs = out.shown.block_deleted.clone()
         for bd in paragraphs {
             let y = if out.height>0.0 { out.height+gap } else { 0.0 }
-            out.height = lay_deleted_paragraph(mut out,bd.index,bd.text,0.0,y,room.width,text_style(t,t.size,me),gap,t)
+            out.height = lay_deleted_paragraph(mut out,bd.index,bd.text,bd.tab,0.0,y,room.width,text_style(t,t.size,me),gap,t)
         }
         return out
     }
@@ -219,7 +219,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         let block_dels = out.shown.block_deleted.clone()
         for bd in block_dels {
             if bd.after { continue }
-            y = lay_deleted_paragraph(mut out, bd.index, bd.text, del_x, y, del_w, del_style, del_gap, t)
+            y = lay_deleted_paragraph(mut out, bd.index, bd.text, bd.tab, del_x, y, del_w, del_style, del_gap, t)
             y += del_gap
         }
         let extra = if t.github && me.leaf.kind == markdown.HEADING && me.frames.is_empty() { 8.0 } else if above > del_gap { above - del_gap } else { 0.0 }
@@ -309,7 +309,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         for bd in block_dels {
             if !bd.after { continue }
             y += del_gap
-            y = lay_deleted_paragraph(mut out, bd.index, bd.text, 0.0, y, room.width, del_style, del_gap, t)
+            y = lay_deleted_paragraph(mut out, bd.index, bd.text, bd.tab, 0.0, y, room.width, del_style, del_gap, t)
         }
     }
     out.height = if continues { y } else { std.f32.ceil(y) }
@@ -480,9 +480,14 @@ priv fn more(mut out: Laid,i: u64,right: f32,top: f32,s: Style,t: Theme) needs {
 
 /// Lays out one or more deleted paragraphs on their own lines (muted red, struck through, no box)
 /// using `out.labels` so caret, selection, copying, search and reading aloud never see them.
-priv fn lay_deleted_paragraph(mut out: Laid, index: u64, text: str, x: f32, y: f32, width: f32, style: Style, para_gap: f32, t: Theme) -> f32 needs { Shaper } {
+priv fn lay_deleted_paragraph(mut out: Laid, index: u64, text: str, tab:bool, x: f32, y: f32, width: f32, style: Style, para_gap: f32, t: Theme) -> f32 needs { Shaper } {
     let font = named_face(style, 0, t.custom, t.custom_code)
     let (up, down) = strut(style, font)
+    if tab {
+        let rect=Rect { x,y,w:std.num.min(width,t.changes.tab_width(PARAGRAPH_TAB)),h:style.line }
+        out.deleted_hits.push(DeletedHit { index,rect,area:0,block:true })
+        return y+style.line
+    }
     let del_rgb = t.deleted_ink()
     let del_ink = solid(del_rgb, OPAQUE)
     let strike_ink = solid(del_rgb, 205)
