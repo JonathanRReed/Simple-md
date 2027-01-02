@@ -265,7 +265,7 @@ def roots(app, identifier=None):
     name = dict(vscode='Code', obsidian='obsidian').get(app, Path(SOURCE[app]).stem)
     paths = set(EXTRA.get(app, []))
     for folder in ('Application Support', 'Caches', 'Logs', 'HTTPStorages', 'WebKit'):
-        for key in (name, ident):
+        for key in ((ident,) if app == 'compare' else (name, ident)):
             paths.add(f'Library/{folder}/{key}')
     paths.update([f'Library/Containers/{ident}', f'Library/Preferences/{ident}.plist',
                   f'Library/Saved Application State/{ident}.savedState', f'Library/LaunchAgents/{ident}.plist',
@@ -440,6 +440,7 @@ def remove_new(home, app, before, after, intervals=(), *, guard):
     current = snapshot(home, app)
     # macOS protects sandbox containers. They stay and are named.
     allowed = [home/name for name in roots(app) if not recent(name) and name not in PRIVATE and not name.startswith('Library/Containers/')
+               and (app != 'compare' or Path(name).name.startswith('com.jonathanrreed.simplemd-compare'))
                and str(home/name) not in before[app] and created_during(home/name, intervals, birth_only=True)]
     # Check timestamps before removing any children, since removal changes
     # their parent's modification time. Recheck identity at deletion.

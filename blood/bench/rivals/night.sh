@@ -102,13 +102,13 @@ windows() {
 run() { "$@"; rc=$?; [ $rc = 0 ] && return 0; [ $rc = 2 ] && { say "call me again"; exit 2; }; say "STOPPED at $*"; exit 1; }
 if [ -n "${SHORT:-}" ]; then
     # A short trial of a repaired tool: one rival and the old app's diary. Nothing of it counts.
-    run measure open-1 --part open --only vscode
+    run measure open-1 --part open --only vscode compare
     ROUNDS=10 run measure diary --part diary
     say "NIGHT DONE"; exit 0
 fi
 if [ -n "${CLOCKS:-}" ]; then
     # CLOCKS="HH:MM HH:MM": opening, memory and the diary only. Each opening set ends at its own time, after a whole round.
-    CLOCK=${CLOCKS% *} run measure open-1 --part open --only vscode zettlr obsidian markedit
+    CLOCK=${CLOCKS% *} run measure open-1 --part open --only vscode zettlr obsidian markedit compare
     ROUNDS=10 run measure diary --part diary
     CLOCK=${CLOCKS#* } run measure open-2 --part open --only macdown
     [ -f "$D/steps/scroll" ] || steps mark scroll "not run, no time left" || { say "STOPPED: scrolling could not be left out"; exit 1; }
@@ -116,7 +116,7 @@ if [ -n "${CLOCKS:-}" ]; then
     steps summary || { say "STOPPED: could not verify final results"; exit 1; }
     say "NIGHT DONE"; exit 0
 fi
-run measure open-1 --part open --only vscode zettlr obsidian markedit
+run measure open-1 --part open --only vscode zettlr obsidian markedit compare
 run measure open-2 --part open --only macdown
 ROUNDS=10 run measure diary --part diary
 run measure scroll --part scroll --only vscode zettlr obsidian markedit macdown
