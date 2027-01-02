@@ -34,7 +34,7 @@ def probe(args):
     if mode:
         start.append(f"menu {mode}")
         if action == "undo":
-            start += ["type x", exact("x"+raw)]
+            start += [select(raw,0,0), "type x", exact("x"+raw)]
             raw_now = "x"+raw
         a = raw_now.index("Ship")
         start.append(select(raw_now,a,a+4))

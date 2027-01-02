@@ -10,6 +10,8 @@ from drive_cases import wait_marker, source
 from frame_step import profile
 
 assert os.environ["MAC_SLOT_HELD"]
+# The title bar in the pictures is drawn by AppKit, so only a Mac makes them. The steps run everywhere.
+MAC=sys.platform=="darwin"
 exe=Path(sys.argv[1]).resolve()
 before="""# Working on Tidepool
 
@@ -61,7 +63,7 @@ def check(folder,name,old,new,count,steps,dark=False,width=1100):
             log=proc.communicate(timeout=25)[1]
         finally:
             if proc.poll() is None: proc.kill()
-    if page.exists():
+    if MAC and page.exists():
         with Image.open(page) as im: rgb=im.convert("RGB")
         assert rgb.size==(max(420,width-16)*2,1408)
         if width==420:
@@ -85,8 +87,9 @@ with tempfile.TemporaryDirectory() as tmp:
     out=Path(sys.argv[2]).resolve() if len(sys.argv)>2 else folder/"frames"
     out.mkdir(parents=True,exist_ok=True)
     tool=folder/"controls"
-    subprocess.run(["clang","-fobjc-arc","-framework","Cocoa","-framework","QuartzCore",
-                    Path(__file__).with_name("frame_mac.m"),"-o",tool],check=True)
+    if MAC:
+        subprocess.run(["clang","-fobjc-arc","-framework","Cocoa","-framework","QuartzCore",
+                        Path(__file__).with_name("frame_mac.m"),"-o",tool],check=True)
     cases=[
         ("light",before,after,4,["at-button Change 1, Replaced local with UTC","click","reader-idle",
           "removal-state true true false","at-button Restore change 2, Removed old","click","reader-idle",

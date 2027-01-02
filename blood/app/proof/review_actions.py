@@ -23,6 +23,8 @@ Run the full test suite before opening a pull request.
 """
 after=before.replace("old ","").replace("original","shared").replace("full ","")
 dense=before.replace("Read the old station log before you change the importer.","Download the latest readings from the harbor office and check the dates.").replace("Keep sample readings in the original folder for the entire week.","Write new fixtures to a temporary directory and remove them after the test.").replace("local time","UTC")
+# The title bar in the pictures is drawn by AppKit, so only a Mac makes them. The steps run everywhere.
+MAC=sys.platform=="darwin"
 exe,out=[Path(p).resolve() for p in sys.argv[1:3]]
 out.mkdir(parents=True,exist_ok=True)
 
@@ -75,7 +77,7 @@ def test(folder,tool,mode,updated,dark=False,initial=before,count=3):
         stamp=note.stat().st_mtime_ns
         (root/".writer-done").touch()
         log=proc.communicate(timeout=20)[1]
-        for name,frame in frames.items():
+        for name,frame in frames.items() if MAC else []:
             if not frame.exists(): continue
             with Image.open(frame) as im:
                 assert im.size==(2168,1408)
@@ -91,8 +93,9 @@ def test(folder,tool,mode,updated,dark=False,initial=before,count=3):
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     tool=root/"controls"
-    subprocess.run(["clang","-fobjc-arc","-framework","Cocoa","-framework","QuartzCore",
-                    Path(__file__).with_name("frame_mac.m"),"-o",tool],check=True)
+    if MAC:
+        subprocess.run(["clang","-fobjc-arc","-framework","Cocoa","-framework","QuartzCore",
+                        Path(__file__).with_name("frame_mac.m"),"-o",tool],check=True)
     test(root,tool,"review",after)
     test(root,tool,"many",dense,True)
 

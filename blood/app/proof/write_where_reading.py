@@ -87,5 +87,7 @@ good(LONG, ["key 32 0", "key 63233 0", "reader-idle", "in-read"])
 good(short, ["menu 44", "type q", "reader-idle", "in-read"])
 good(short, ["type q", "reader-idle", "in-read"], mode=0o444)
 good(short, ["type q", "reader-idle", "in-read"], config="vim = true\n")
+# Vim starts on a letter of the line, where its commands work.
+good("# Title\n\n41\n", ["menu 59", "reader-idle", "vim-mode NORMAL", "key 97 8", source("# Title\n\n42\n"), "type u", source("# Title\n\n41\n")], config="vim = true\n")
 good(short, ["menu 14", "type He", "reader-idle", "in-read"])
 print("ok: reading keys, locked and protected notes, Vim, Find")

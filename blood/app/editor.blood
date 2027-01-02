@@ -215,19 +215,21 @@ fn Pane.to_reader(mut p: Pane, s: session.Session) needs { page.Shaper } {
 }
 
 /// Where Write puts its caret when the last click or selection is out of sight, or there was none:
-/// at the end of the line being read, a third down the window. A line that goes on below it gets the caret in front.
-fn Pane.reading_caret(p: Pane, now: text.Content) -> Option<u64> needs { page.Shaper } {
+/// at the end of the line being read, a third down the window. A line that goes on below it gets the caret in front,
+/// and so does Vim, where no command works behind the last letter.
+fn Pane.reading_caret(p: Pane, now: text.Content, vim: bool) -> Option<u64> needs { page.Shaper } {
     let right = p.page.left + p.page.room.width
     let first = p.page.place_at(p.page.left, 0.0) ?? { return .None }
     let last = p.page.place_at(right, p.room() - p.theme.line) ?? { return .None }
     if p.page.picked is .Some(sel) && (sel.0 != sel.1 || (sel.1 >= first && sel.1 <= last)) { return .None }
     let place = p.page.place_at(p.page.left, p.room() / 3.0) ?? { return .None }
     let at = p.page.source_of(place)
-    let end = now.line_span(now.point_at(at).line).to
-    .Some(if p.page.display_place(end) <= last { end } else { at })
+    let line = now.line_span(now.point_at(at).line)
+    if vim { return .Some(if at == line.to { line.from } else { at }) }
+    .Some(if p.page.display_place(line.to) <= last { line.to } else { at })
 }
 
-fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacTextHost, page.Shaper, ui.WindowHost } {
+fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool, vim: bool) needs { ui.MacTextHost, page.Shaper, ui.WindowHost } {
     if edit && p.editor.client == 0 {
         p.close_find()
         p.outline.focus = false
@@ -247,7 +249,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.editor.stop_blink = p.editor.blink + 4500
         if !p.editor.live { p.to_source() }
         if p.page.picked is .Some(sel) { s.place.selection = text.Selection { anchor: p.page.source_of(sel.0), head: p.page.source_of(sel.1) } }
-        if p.editor.live && p.reading_caret(s.text()) is .Some(at) { s.place.selection = text.Selection.caret(at) }
+        if p.editor.live && p.reading_caret(s.text(), vim) is .Some(at) { s.place.selection = text.Selection.caret(at) }
         if p.editor.at is .Some(at) { s.place.selection = text.Selection.caret(at) }
         p.editor.reveal = p.editor.at is .Some(_)
         p.editor.at = .None
@@ -599,7 +601,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.editor.preview_leads=false
             }
             if p.editor.search { p.end_search() }
-            p.mode(mut s, tag != EDIT || p.editor.client == 0)
+            p.mode(mut s, tag != EDIT || p.editor.client == 0, o.settings.prefs.vim)
             if p.editor.client==0 && p.editor.vim.enabled { Mac.picker(p.host,0) }
             if p.page.width != p.preview_width() {
                 let anchor = p.editor.source.top

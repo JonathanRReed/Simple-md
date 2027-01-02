@@ -25,7 +25,8 @@ with tempfile.TemporaryDirectory() as tmp:
         note = root/f"lake{i}.md"
         note.write_text(body)
         for omit in (True, False):
-            start = [f"open {note}", *([f"menu {mode}"] if mode else []), "reader-idle", "picture closed"]
+            start = [f"open {note}", *([f"menu {mode}"] if mode else []), "reader-idle",
+                     *(["writing-select 0 0"] if mode==59 else []), "picture closed"]
             finish = ["picture moon.png", f"info-has 160 × 80    {caption}", "key 27 0", "picture closed"]
             if mode:
                 finish.append("carets 0,0")
