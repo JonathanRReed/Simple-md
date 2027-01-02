@@ -128,7 +128,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .Undo => "Undo"
             }
             let at = if b.act.is_removal() || b.act is .Undo { page.Rect { x:p.left()+b.at.x, ..b.at } } else { b.at }
-            let removal:Option<u64>=if b.act is .OpenRemoval { index } { .Some(index) } else { .None }
+            let removal:Option<u64>=if b.act is .OpenRemoval { index,.. } { .Some(index) } else { .None }
             out.push(Control { label, role:.Button, at, disabled:b.disabled, removal })
         }
         if p.find.open {

@@ -1,7 +1,24 @@
 /// The reader uses the sizes and colors of the old app.
 namespace page
 
+// A color outside RGB means that the current palette chooses the ink.
+pub const THEME_MARK:u32=0x1000000
+
+@derive(Copy, Eq)
+pub struct ChangeStyle {
+    pub visible:bool=true
+    pub size:u32=1
+    pub added:u32=THEME_MARK
+    pub removed:u32=THEME_MARK
+}
+
+pub fn ChangeStyle.bar(s:ChangeStyle) -> f32 { 3.0+s.size.to_f32() }
+pub fn ChangeStyle.line(s:ChangeStyle) -> f32 { 1.5+s.size.to_f32()*0.75 }
+pub fn ChangeStyle.dot(s:ChangeStyle) -> f32 { 3.5+s.size.to_f32()*3.0 }
+pub fn ChangeStyle.target(s:ChangeStyle) -> f32 { 28.0+s.size.to_f32()*3.0 }
+
 pub struct Theme {
+    pub changes:ChangeStyle=ChangeStyle {}
     pub family: u32 = 0
     pub github: bool = false
     pub reading_face: u32 = 0
@@ -158,7 +175,9 @@ pub fn solid(rgb: u32, alpha: u32) -> u32 { (rgb << 8) | alpha }
 
 /// Muted red for deleted text, calibrated for >= 4.5:1 WCAG AA contrast
 /// against `back`, `code_back`, and `table_back` in all eight palettes.
-pub fn Theme.deleted_ink(t: Theme) -> u32 { t.removed }
+pub fn Theme.deleted_ink(t: Theme) -> u32 {
+    if t.changes.removed==THEME_MARK { t.removed } else { t.changes.removed }
+}
 
 fn default_removed(family:u32,dark:bool) -> u32 {
     match family * 2 + if dark { 1u32 } else { 0u32 } {
@@ -243,7 +262,20 @@ priv fn brightness(rgb:u32) -> f64 {
 pub fn Theme.resolve_accent(t:Theme,system:u32) -> u32 {
     let ink=t.custom_accent ?? system
     let least=if t.family==3 { 7.0f64 } else { 4.5 }
-    let paper=brightness(t.back)
+    readable_ink(ink,t.back,least)
+}
+
+// Resolve overrides once per settings change. Keep the configured RGB intact
+// so the same preference can be applied again when the paper changes.
+pub fn Theme.mark_style(t:Theme, style:ChangeStyle) -> ChangeStyle {
+    let result=style
+    if style.added!=THEME_MARK { result.added=readable_ink(style.added,t.back,4.5) }
+    if style.removed!=THEME_MARK { result.removed=readable_ink(style.removed,t.back,4.5) }
+    result
+}
+
+priv fn readable_ink(ink:u32,back:u32,least:f64) -> u32 {
+    let paper=brightness(back)
     let value=brightness(ink)
     if value>=least*paper || paper>=least*value { return ink }
     let end=if paper<0.23 { 0xffffffu32 } else { 0u32 }
@@ -261,7 +293,9 @@ pub fn Theme.underline_ink(t:Theme) -> u32 {
     if t.family==0 { t.accent } else { t.link }
 }
 
-pub fn Theme.added_ink(t:Theme) -> u32 { t.added }
+pub fn Theme.added_ink(t:Theme) -> u32 {
+    if t.changes.added==THEME_MARK { t.added } else { t.changes.added }
+}
 
 fn default_added(family:u32,dark:bool) -> u32 {
     match family {

@@ -633,7 +633,7 @@ fn removal_label(r: page.Removal) -> str {
 fn Pane.focus_removal(mut p: Pane, back: bool) -> bool {
     let marks: Vec<u64>=[]
     for b in p.buttons {
-        if b.act is .OpenRemoval { index } && index<p.page.removals.len() && !marks.contains(index) { marks.push(index) }
+        if b.act is .OpenRemoval { index,.. } && index<p.page.removals.len() && !marks.contains(index) { marks.push(index) }
     }
     if marks.is_empty() { p.dismiss_removal(); return false }
     let next=if back { marks.len()-1 } else { 0u64 }
@@ -651,12 +651,22 @@ fn Pane.focus_removal(mut p: Pane, back: bool) -> bool {
     true
 }
 
+fn Pane.source_letters(p:Pane,x:f32,y:f32) -> bool needs { page.Shaper } {
+    let pitch=p.editor.source.pitch
+    for r in p.editor.source.rows {
+        if y<r.y || y>r.y+pitch*0.74+1.0 { continue }
+        let a=r.caret(r.from)
+        let b=r.caret(r.to)
+        if x>=std.num.min(a,b) && x<=std.num.max(a,b) { return true }
+    }
+    false
+}
+
 // The popup is painted over the note. Handle it before the preview, editor or Zen
 // takes the same click or key. It never takes the native text client's focus.
 fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
     if !p.ready || p.source_view.is_some() || (p.picker.kind!=0 && !p.picker.docked) ||
-        p.editor.search || p.editor.marked.at!=ui.MAC_NONE ||
-        (p.editor.client!=0 && !p.editor.live && !p.editor.split && !p.git_compare) { return false }
+        p.editor.search || p.editor.marked.at!=ui.MAC_NONE || !p.theme.changes.visible { return false }
     if ev.kind==6 {
         if p.removal_popup.is_some() && p.removed.limit>0.0 && p.removal_bounds.holds(p.mouse.0,p.mouse.1) {
             p.removed.offset=std.num.clamp(p.removed.offset-ev.b.to_f32()/16.0,0.0,p.removed.limit)
@@ -708,10 +718,23 @@ fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bo
     if ev.kind==5 { return false }
     let act:Option<Act> = .None
     let anchor=box(0.0,0.0,0.0,0.0)
+    let distance=std.f32.MAX
     for b in p.buttons {
         if !b.act.is_removal() || !b.at.holds(x,y) { continue }
-        if b.act is .OpenRemoval { .. } {
-            if inside { continue }
+        if b.act is .OpenRemoval { mark,source,.. } {
+            if inside || y<p.down() || y>=p.down()+p.room() || x<0.0 || x>=p.column() { continue }
+            let dx=x-mark.x-mark.w*0.5
+            let dy=y-mark.y-mark.h*0.5
+            if dx*dx+dy*dy>=distance { continue }
+            if !mark.holds(x,y) {
+                if source {
+                    if x>=p.source_width() || p.source_letters(x,y-p.down()) { continue }
+                } else {
+                    let offset=if p.editor.client!=0 && p.editor.split { p.source_width() } else { 0.0f32 }
+                    if x<offset || !p.page.removal_hit(page.Rect { x:mark.x-offset,y:mark.y-p.down(),..mark },x-offset,y-p.down()) { continue }
+                }
+            }
+            distance=dx*dx+dy*dy
             anchor=b.at
         } else if !inside { continue }
         act=.Some(b.act.clone())
@@ -721,7 +744,7 @@ fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bo
         p.hover=""
         let _=ui.WindowHost.set_cursor(p.host,if act.is_some() { 1 } else { 0 })
         if click && ((ev.mods>>16)&3!=0 || ev.mods&8!=0) { return true }
-        if act is .Some(a) && a is .OpenRemoval { index } {
+        if act is .Some(a) && a is .OpenRemoval { index,.. } {
             if (click || (!p.removal_pinned && p.removal_focus.is_none())) && index<p.page.removals.len() &&
                 (click || p.removal_anchor is .None || !(p.removal_anchor ?? anchor).holds(x,y)) {
                 p.removed=RemovalBody {}
@@ -741,8 +764,9 @@ fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bo
     }
     if p.removal_popup is .Some(_) && (click || (!p.removal_pinned &&
         !box(panel.x-6.0,panel.y-10.0,panel.w+12.0,panel.h+20.0).holds(x,y))) {
+        let pinned=p.removal_pinned
         p.dismiss_removal()
-        return click
+        return click && pinned
     }
     false
 }

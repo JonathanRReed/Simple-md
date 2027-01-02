@@ -793,15 +793,25 @@ priv fn Page.shown_hits(p: Page, b: Block, y: f32, clip: Rect, mut out: Vec<Visi
     }
 }
 
+// x is the caret for a word and the left margin for a paragraph.
+// Both Source and the rendered page use this geometry for drawing and input.
+pub fn ChangeStyle.removal(s:ChangeStyle,index:u64,block:bool,x:f32,y:f32,anchor:Rect) -> VisibleRemoval {
+    let w=if block { 18.0+s.size.to_f32()*4.0 } else { s.dot() }
+    let h=if block { 2.0+s.size.to_f32() } else { w }
+    let mark=Rect { x:if block { x } else { x-w*0.5 },y,w,h }
+    let width=if block { 48.0f32 } else { s.target() }
+    let hit=Rect { x:mark.x+(w-width)*0.5,y:y+(h-s.target())*0.5,w:width,h:s.target() }
+    VisibleRemoval { index,block,mark,hit,anchor:if anchor.h==0.0 { hit } else { anchor } }
+}
+
 /// Visible removals with their page-space mark, popup anchor, and pointer hit rect.
 pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
     let out: Vec<VisibleRemoval> = []
-    if p.removals.is_empty() { return out }
+    if !p.theme.changes.visible || p.removals.is_empty() { return out }
     if p.blocks.is_empty() {
         let mark = Rect { x: p.left, y: p.theme.top + 6.0, w: 18.0, h: 2.0 }
-        let hit = Rect { x: p.left - 4.0, y: p.theme.top, w: 48.0, h: 16.0 }
         for i in 0..p.removals.len() {
-            out.push(VisibleRemoval { index: i, mark, anchor: mark, hit, block: p.removals[i].block })
+            out.push(p.theme.changes.removal(i,true,p.left,mark.y,mark))
         }
         return out
     }
@@ -833,14 +843,12 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
                         if r.block {
                             if r.at < p.len && r.at >= prev_end && r.at < end {
                                 let gap_y = y + std.num.max(b.laid.top - para_gap * 0.5, 2.0)
-                                let mark = Rect { x: p.left, y: p.snap(gap_y) - 1.0, w: 18.0, h: 2.0 }
-                                let hit = Rect { x: p.left - 4.0, y: gap_y - 7.0, w: 48.0, h: 14.0 }
-                                out.push(VisibleRemoval { index: i, mark, anchor: Rect { x: p.left, y: gap_y - 4.0, w: 18.0, h: 8.0 }, hit, block: true })
+                                let anchor=Rect { x:p.left,y:gap_y-4.0,w:18.0,h:8.0 }
+                                out.push(p.theme.changes.removal(i,true,p.left,p.snap(gap_y)-1.0,anchor))
                             } else if is_last_body && r.at >= end {
                                 let gap_y = y + b.laid.height + 6.0
-                                let mark = Rect { x: p.left, y: p.snap(gap_y) - 1.0, w: 18.0, h: 2.0 }
-                                let hit = Rect { x: p.left - 4.0, y: gap_y - 7.0, w: 48.0, h: 14.0 }
-                                out.push(VisibleRemoval { index: i, mark, anchor: Rect { x: p.left, y: gap_y - 4.0, w: 18.0, h: 8.0 }, hit, block: true })
+                                let anchor=Rect { x:p.left,y:gap_y-4.0,w:18.0,h:8.0 }
+                                out.push(p.theme.changes.removal(i,true,p.left,p.snap(gap_y)-1.0,anchor))
                             }
                         } else {
                             let mine = (r.at >= prev_end && r.at < end) || (is_last_body && r.at >= end)
@@ -860,16 +868,15 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
                                 }
                                 let mx = p.left + row.x - shift + cx
                                 let dot_y = p.snap(y + row.base + 2.0)
-                                let mark = Rect { x: p.snap(mx - 1.75), y: dot_y, w: 3.5, h: 3.5 }
-                                let anchor = Rect { x: mx - 1.75, y: y + row.top, w: 3.5, h: row.height }
+                                let dot=p.theme.changes.dot()
+                                let anchor=Rect { x:mx-dot*0.5,y:y+row.top,w:dot,h:row.height }
                                 let viewport = clip
                                 if row.area!=0 {
                                     let a=b.laid.areas[row.area.to_u64()-1]
                                     viewport=meet(clip,Rect { x:p.left+a.x, y:y+a.y, w:a.w, h:a.h })
                                 }
-                                let hit = meet(viewport,Rect { x:mx-7.0, y:dot_y-4.0, w:14.0, h:11.0 })
                                 if viewport.holds(mx,dot_y) {
-                                    out.push(VisibleRemoval { index:i, mark, anchor, hit, block:false })
+                                    out.push(p.theme.changes.removal(i,false,mx,dot_y,anchor))
                                 }
                                 found = true
                                 break
@@ -878,8 +885,7 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
                                 let row_y = y + b.laid.top
                                 let mark = Rect { x: p.left, y: p.snap(row_y + p.theme.size * 0.8), w: 4.0, h: 4.0 }
                                 let anchor = Rect { x: p.left, y: row_y, w: 4.0, h: p.theme.line }
-                                let hit = Rect { x: p.left - 5.0, y: row_y, w: 14.0, h: p.theme.line }
-                                out.push(VisibleRemoval { index: i, mark, anchor, hit, block: false })
+                                out.push(p.theme.changes.removal(i,false,mark.x+2.0,mark.y,anchor))
                             }
                         }
                     }
@@ -966,7 +972,7 @@ pub fn Page.change(mut p: Page, tree: markdown.Tree, now: text.Content, move the
         theme.custom==p.theme.custom && theme.custom_code==p.theme.custom_code && theme.code_face==p.theme.code_face && theme.code_size==p.theme.code_size &&
         theme.code_line==p.theme.code_line && theme.code_measure==p.theme.code_measure &&
         theme.line == p.theme.line && theme.reading_face == p.theme.reading_face
-    let same_palette = theme.dark == p.theme.dark && theme.family == p.theme.family && theme.accent == p.theme.accent
+    let same_palette = theme.dark == p.theme.dark && theme.family == p.theme.family && theme.accent == p.theme.accent && theme.changes.removed == p.theme.changes.removed
     let old = p.room.width
     let was = p.theme.size
     p.theme = theme
