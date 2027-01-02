@@ -118,9 +118,27 @@ def start(path=None):
         sp.Popen(["gtk-launch", "com.jonathanrreed.simplemd-blood"], cwd=HOME, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 
 
+def to_end():
+    """The cursor at the end of the note. On a Mac, Command+Down only scrolls there in this version."""
+    if mac:
+        keys("cmd", "a")
+        time.sleep(.3)
+        keys("Right")
+    else:
+        keys("ctrl", "End")
+
+
+def front():
+    """Back to our window, as a click on its icon in the Dock does it."""
+    if mac and alive():
+        run("open", "-a", "/Applications/SimpleMD Blood.app")
+        time.sleep(1)
+
+
 def leave():
     if not alive():
         return
+    front()
     keys("cmd", "q")
     for _ in range(40):
         if not alive():
@@ -369,7 +387,7 @@ def typing():
         keys("cmd", "alt", str(number))
         time.sleep(1.2)
         look(f"{view}-before")
-        keys("cmd", "Down") if mac else keys("ctrl", "End")
+        to_end()
         time.sleep(.4)
         write(f"\n\nThe {view} view took this line.")
         time.sleep(1)
@@ -389,17 +407,17 @@ def writing():
     see("A walk", 20)
     keys("cmd", "alt", "1")
     time.sleep(1)
-    keys("cmd", "Down") if mac else keys("ctrl", "End")
+    to_end()
     write("\n\n## At the harbour\n\nBring the **blue** lamp.\n\n| Stop | Time |\n| --- | --- |\n| Pier | 18:30 |")
     time.sleep(1)
     look("live-while-writing")
-    keys("cmd", "Down") if mac else keys("ctrl", "End")
+    to_end()
     write("\n\nDone.")
     time.sleep(1)
     look("live-after")
     keys("cmd", "alt", "2")
     time.sleep(1)
-    keys("cmd", "Down") if mac else keys("ctrl", "End")
+    to_end()
     write("\n\n```mermaid\nflowchart LR\nPier --> Cove\nCove --> Lighthouse")
     time.sleep(2)
     look("diagram-while-writing")
@@ -435,9 +453,22 @@ The last line.
     keys("cmd", "alt", "2")
     time.sleep(1.5)
     look("side")
-    leave()
-    note("no code in it ran", not ran.exists())
     note("looking at it changed nothing", path.read_bytes() == first_bytes)
+    keys("cmd", "alt", "3")
+    time.sleep(1)
+    to_end()
+    write("\n\nThree and two is {3 + 2}.")
+    time.sleep(1)
+    keys("cmd", "s")
+    time.sleep(1.5)
+    look("written")
+    leave()
+    after = path.read_bytes()
+    note("the saved MDX file holds the old page and the new line", after.startswith(first_bytes.rstrip(b"\r\n")) and b"Three and two is {3 + 2}." in after)
+    start(path)
+    note("the MDX file opens again with the new line", see("Three and two", 20))
+    leave()
+    note("no code in it ran, also while writing", not ran.exists())
 
 
 def export():
@@ -445,6 +476,8 @@ def export():
     start(path)
     see("North Pier", 20)
     for kind, name in (("pdf", "Export as PDF"), ("html", "Export as HTML")):
+        # After an export the Mac shows the new file in the Finder.
+        front()
         command(name)
         time.sleep(1.5)
         look(f"{kind}-dialog")
@@ -585,7 +618,7 @@ def both(label, settings):
     see("bakery at eleven", 20)
     keys("cmd", "alt", "3")
     time.sleep(1)
-    keys("cmd", "Down") if mac else keys("ctrl", "End")
+    to_end()
     keys("Up")
     keys("cmd", "Right") if mac else keys("End")
     time.sleep(.3)
@@ -637,10 +670,12 @@ def crash(label, settings):
     see("Monday was quiet", 20)
     keys("cmd", "alt", "3")
     time.sleep(1)
-    keys("cmd", "Down") if mac else keys("ctrl", "End")
+    to_end()
     write("\nTuesday the lantern went out and")
     time.sleep(.7)
     look("before-the-crash")
+    kept = [f for f in (SETTINGS/"drafts").rglob("*") if f.is_file()] if (SETTINGS/"drafts").exists() else []
+    note("the words are in a recovery copy in the drafts folder", any(b"lantern" in f.read_bytes() for f in kept), files=len(kept))
     kill()
     disk = path.read_text(encoding="utf-8")
     note("the file when the app died", None, disk=disk)
@@ -667,7 +702,7 @@ def stale():
     see("row to the island", 20)
     keys("cmd", "alt", "3")
     time.sleep(1)
-    keys("cmd", "Down") if mac else keys("ctrl", "End")
+    to_end()
     write("Then we look for the lantern.")
     keys("cmd", "s")
     time.sleep(2)
