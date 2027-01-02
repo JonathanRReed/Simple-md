@@ -73,6 +73,25 @@ For a [check by eye](eye.py), a second recorder filmed the whole screen with a c
 
 The [report](results/report.txt) and every start are in [results](results). By the rules above, SimpleMD Blood lost to none of the five apps in opening, memory or size. Opening the small note was too close to call with MacDown 3000. Memory with the 5,000,000-byte note has no result for VS Code's preview and MacDown 3000, because our tool couldn't read the list of their helper programs in three tries.
 
+### The app we measured and the app you download
+
+We measured the signed Mac app from commit [`e202de0e`](https://github.com/JonathanRReed/Simple-md/commit/e202de0e5077a87e6340addb8fe02a9be837608c). Afterwards we found that Command+Up and Command+Down scrolled without moving the cursor and repaired that, so the Mac app you download is built from [`f54dcfab`](https://github.com/JonathanRReed/Simple-md/commit/f54dcfab1db0083f806337ffbabe7ace07a681b8). That's the only change in the Mac app. Every Mac result for SimpleMD Blood on this page comes from the first file, except the right column below.
+
+Before publishing, we started the two files in turns, 12 times each with each note, on the same Mac. One memory reading of the first file with the small note failed, so that one has 11 values. We decided beforehand that the two middle values may differ by 2 percent or by the spread of the middle half of the first file's starts, whichever is more.
+
+| Middle value | File we measured | File you download |
+| --- | ---: | ---: |
+| Opening the small note | 388 ms | 374 ms |
+| Opening the 5,000,000-byte note | 388 ms | 386 ms |
+| Memory 3 s after the window, small note | 51.5 MB | 51.4 MB |
+| Memory once settled, small note | 51.2 MB | 51.2 MB |
+| Memory 3 s after the window, 5,000,000-byte note | 77.2 MB | 77.1 MB |
+| Memory once settled, 5,000,000-byte note | 76.9 MB | 77.0 MB |
+
+Opening the small note fell outside that rule. The difference was 15 ms and the limit was about 9 ms. We don't know the cause, so we kept the numbers from the file we measured. The other five pairs were within the rule. The installed size is the same, and the download grew from 2,458,381 to 2,458,636 bytes.
+
+The Windows and Linux files come from the earlier commit [`7f22eb66`](https://github.com/JonathanRReed/Simple-md/commit/7f22eb664c8e24105ae788573eec8b6d2a2bbccb), which doesn't have that Mac repair.
+
 ## Typing
 
 We don't compare typing speed. The test can mistake another change on the line for a new letter, and the gap between pictures can hide small differences in typing delay.
